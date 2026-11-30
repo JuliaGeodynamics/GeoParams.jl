@@ -874,9 +874,11 @@ end
     @test compute_enthalpy(whittington, (; T = 900.0f0)) isa Float32
     @test compute_enthalpy(convert_precision(Float32, PD), (; T = 900.0f0, P = 2.0f7)) isa Float32
     @test isbits(whittington) && isbits(latent) && isbits(T_HeatCapacity_Moitra())
+    # a function barrier, so that the boxed return value of a dynamic call does not count
+    allocations(s::S, xs::X) where {S, X} = @allocated compute_enthalpy(s, xs...)
     for (s, x) in ((whittington, a), (latent, a), (PD, a), (PD, (; T = 2000.0, P = 2.0e7)), (rheology, 2), (rheology, SA[0.25, 0.75, 0.0]))
-        f = s isa Tuple ? () -> compute_enthalpy(s, x, a) : () -> compute_enthalpy(s, x)
-        f()
-        @test (@allocated f()) == 0
+        xs = s isa Tuple ? (x, a) : (x,)
+        allocations(s, xs)
+        @test allocations(s, xs) == 0
     end
 end
