@@ -96,6 +96,8 @@ c_visc_τII(l, a) = compute_viscosity_τII(l, a.τII, a)
         )
         # read from an `index` into a user vector; tested below
         vector_laws = (:Vector_Density, :Vector_HeatCapacity, :Vector_MeltingParam)
+        # have no default constructor because they wrap another law; tested below
+        wrapping_laws = (:MeltWeakening, :Suspension)
         concrete_laws(family) = sort!(
             Type[
                 t for t in (getfield(GeoParams, n) for n in names(GeoParams; all = true) if isdefined(GeoParams, n))
@@ -105,6 +107,7 @@ c_visc_τII(l, a) = compute_viscosity_τII(l, a.τII, a)
         )
         for (name, family, f) in cases
             @testset "$name/$(nameof(T))" for T in concrete_laws(family)
+                nameof(T) in wrapping_laws && continue
                 (nameof(T) in vector_laws || (name === :creep_τII && T === NonLinearPeierlsCreep)) && continue  # no compute_τII method
                 test_gpu(f, (f32(nd(T())), a))
             end
@@ -175,6 +178,21 @@ c_visc_τII(l, a) = compute_viscosity_τII(l, a.τII, a)
         # runtime grain size overrides the stored one
         dif = f32(nd(SetDiffusionCreep(GeoParams.Diffusion.dry_olivine_Hirth_2003)))
         test_gpu((l, a, d) -> compute_εII(l, a.τII; a.T, a.P, d), (dif, aT, Float32(nd(1.0e-4m))))
+    end
+
+    @testset "laws wrapping a law" begin
+        hirth = SetDislocationCreep(GeoParams.Dislocation.dry_olivine_Hirth_2003)
+        a_mix = merge(a, (; ϕ_x = 0.3f0, ϕ_gas = 0.1f0))
+        @testset "$(nameof(typeof(law)))" for law in (
+                MeltWeakening(hirth; α = 31),
+                Suspension(hirth; crystals = Roscoe1952_Crystals(), bubbles = IshiiZuber1979_Bubbles()),
+                # rate-dependent relative viscosities: compute_εII iterates
+                Suspension(LinearViscous(); crystals = Vona2011_Crystals(), bubbles = Mader2013_Bubbles()),
+            )
+            l = f32(nd(law))
+            test_gpu(c_εII, (l, a_mix))
+            test_gpu(c_τII, (l, a_mix))
+        end
     end
 
     @testset "water fugacity" begin
