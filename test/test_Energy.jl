@@ -789,3 +789,94 @@ end
     # vararg compute_conductivity entry point
     @test compute_conductivity(ConstantConductivity(); T = 500.0) == 3.0
 end
+
+@testset "compute_enthalpy" begin
+    PD = MAGEMin_Diagram(joinpath(@__DIR__, "test_data", "MAGEMin_Rhyolite.in"))
+    whittington = T_HeatCapacity_Whittington()
+    latent = Latent_HeatCapacity(T_HeatCapacity_Whittington(), 400.0e3J / kg)
+    args = (; P = 2.0e7, index = 3)
+    h(s, T) = compute_enthalpy(s, (; args..., T))
+    Cp(s, T) = compute_heatcapacity(s, (; args..., T))
+
+    # analytic laws: dh/dT = Cp on both sides of a branch point, and h is continuous across it
+    for (name, s, Ts, Tb) in (
+            ("constant", ConstantHeatCapacity(), (300.0, 900.0), nothing),
+            ("vector", Vector_HeatCapacity(Cp = [1000.0, 1100.0, 1200.0]), (300.0, 900.0), nothing),
+            ("Whittington", whittington, (700.0, 1100.0), 846.0),
+            ("Moitra", T_HeatCapacity_Moitra(), (800.0, 1200.0), 1000.0),
+            ("latent wraps its sensible law", latent, (700.0, 1100.0), 846.0),
+        )
+        @testset "$name" begin
+            for T in Ts
+                @test FD.derivative(T -> h(s, T), T) ≈ Cp(s, T)
+            end
+            if !isnothing(Tb)
+                @test h(s, prevfloat(Tb)) ≈ h(s, nextfloat(Tb)) rtol = 1.0e-12
+            end
+            @test (@inferred compute_enthalpy(s, (; args..., T = 900.0))) isa Float64
+        end
+    end
+    @test h(latent, 1000.0) - h(latent, 700.0) == h(whittington, 1000.0) - h(whittington, 700.0)
+
+    # phase diagram: h at the table nodes is the trapezoid sum of the tabulated Cp, and it
+    # continues linearly with the boundary Cp outside the table (773.15–1473.15 K)
+    T0, dT, nT = PD.SpecificCp.T0, PD.SpecificCp.dT, PD.SpecificCp.numT
+    P = PD.SpecificCp.P0 + 3 * PD.SpecificCp.dP
+    Cp_nodes = [compute_heatcapacity(PD, (; T = T0 + (i - 1) * dT, P)) for i in 1:nT]
+    h_nodes = [compute_enthalpy(PD, (; T = T0 + (i - 1) * dT, P)) for i in 1:nT]
+    @test h_nodes[1] == 0
+    @test diff(h_nodes) ≈ dT .* (Cp_nodes[1:(end - 1)] .+ Cp_nodes[2:end]) ./ 2
+    # between nodes, h is linear in T
+    @test compute_enthalpy(PD, (; T = T0 + 4.25dT, P)) ≈ 0.75h_nodes[5] + 0.25h_nodes[6]
+    @test compute_enthalpy(PD, (; T = T0 - 100, P)) ≈ -100Cp_nodes[1]
+    @test compute_enthalpy(PD, (; T = T0 + (nT - 1) * dT + 50, P)) ≈ h_nodes[end] + 50Cp_nodes[end]
+    @test FD.derivative(T -> compute_enthalpy(PD, (; T, P)), T0 + (nT - 1) * dT + 50) ≈ Cp_nodes[end]
+
+    # a Perple_X file without an Enthalpy column gets one built from SpecificCp; an Enthalpy column is used as is
+    mktempdir() do dir
+        function perplex_diagram(columns, rows)
+            file = joinpath(dir, "diagram.in")
+            # 48 comment lines, the column names, then T0, dT, numT, P0, dP, numP
+            header = [fill("comment", 48); columns; "300.0"; "100.0"; "3"; "1.0e5"; "1.0e5"; "2"]
+            write(file, join([header; rows], '\n'))
+            return PerpleX_LaMEM_Diagram(file)
+        end
+        grid = [(T, P) for P in (1.0e5, 2.0e5) for T in (300.0, 400.0, 500.0)]
+        columns = "[SpecificCp, cp, J/kg/K] [Temperature, T, K] [Pressure, P, Pa]"
+        rows = ["$(800 + T) $T $P" for (T, P) in grid]
+
+        built = perplex_diagram(columns, rows)
+        @test [compute_enthalpy(built, (; T, P = 1.0e5)) for T in (300.0, 400.0, 500.0)] ≈ [0.0, 115000.0, 240000.0]
+
+        read = perplex_diagram("[Enthalpy, h, J/kg] " * columns, ["$(2000T) $row" for ((T, P), row) in zip(grid, rows)])
+        @test compute_enthalpy(read, (; T = 450.0, P = 1.5e5)) ≈ 2000 * 450.0
+        @test compute_enthalpy(read, (; T = 600.0, P = 1.5e5)) ≈ 2000 * 500.0 + 1300 * 100
+    end
+
+    # MaterialParams, phase index and phase ratios
+    rheology = (
+        SetMaterialParams(; Phase = 1, HeatCapacity = ConstantHeatCapacity()),
+        SetMaterialParams(; Phase = 2, HeatCapacity = whittington),
+        SetMaterialParams(; Phase = 3, HeatCapacity = PD),
+    )
+    a = (; T = 900.0, P = 2.0e7)
+    @test compute_enthalpy(rheology[2], a) == compute_enthalpy(whittington, a)
+    @test compute_enthalpy(rheology, 2, a) == compute_enthalpy(whittington, a)
+    @test compute_enthalpy(rheology, 3, a) == compute_enthalpy(PD, a)
+    @test compute_enthalpy(rheology, SA[0.25, 0.75, 0.0], a) ≈
+        0.25 * compute_enthalpy(rheology[1], a) + 0.75 * compute_enthalpy(whittington, a)
+    @test_throws MethodError compute_enthalpy(T_HeatCapacity_Moitra_smoothed(), a)
+    @test_throws MethodError compute_enthalpy(ThreePhase_HeatCapacity(), a)
+
+    # units, precision, isbits and allocations
+    @test ustrip(J / kg, compute_enthalpy(whittington, (; T = 900.0K)) - compute_enthalpy(whittington, (; T = 700.0K))) ≈
+        compute_enthalpy(whittington, (; T = 900.0)) - compute_enthalpy(whittington, (; T = 700.0))
+    @test compute_enthalpy(whittington, (; T = 900.0f0)) isa Float32
+    @test compute_enthalpy(convert_precision(Float32, PD), (; T = 900.0f0, P = 2.0f7)) isa Float32
+    @test isbits(whittington) && isbits(latent) && isbits(T_HeatCapacity_Moitra())
+    for (s, x) in ((whittington, a), (latent, a), (PD, a), (PD, (; T = 2000.0, P = 2.0e7)), (rheology, 2), (rheology, SA[0.25, 0.75, 0.0]))
+        f = s isa Tuple ? () -> compute_enthalpy(s, x, a) : () -> compute_enthalpy(s, x)
+        f()
+        @test (@allocated f()) == 0
+    end
+end
