@@ -62,6 +62,7 @@ const a = map(
 c_density(l, a) = compute_density(l, a)
 c_conductivity(l, a) = compute_conductivity(l, a)
 c_heatcapacity(l, a) = compute_heatcapacity(l, a)
+c_enthalpy(l, a) = compute_enthalpy(l, a)
 c_radioactive(l, a) = compute_radioactive_heat(l, a)
 c_latent(l, a) = compute_latent_heat(l, a)
 c_meltfraction(l, a) = compute_meltfraction(l, a)
@@ -95,6 +96,8 @@ c_visc_τII(l, a) = compute_viscosity_τII(l, a.τII, a)
         )
         # read from an `index` into a user vector; tested below
         vector_laws = (:Vector_Density, :Vector_HeatCapacity, :Vector_MeltingParam)
+        # have no default constructor because they wrap another law; tested below
+        wrapping_laws = (:MeltWeakening, :Suspension)
         concrete_laws(family) = sort!(
             Type[
                 t for t in (getfield(GeoParams, n) for n in names(GeoParams; all = true) if isdefined(GeoParams, n))
@@ -104,10 +107,15 @@ c_visc_τII(l, a) = compute_viscosity_τII(l, a.τII, a)
         )
         for (name, family, f) in cases
             @testset "$name/$(nameof(T))" for T in concrete_laws(family)
+                nameof(T) in wrapping_laws && continue
                 (nameof(T) in vector_laws || (name === :creep_τII && T === NonLinearPeierlsCreep)) && continue  # no compute_τII method
                 test_gpu(f, (f32(nd(T())), a))
             end
         end
+    end
+
+    @testset "enthalpy/$(nameof(typeof(law)))" for law in (ConstantHeatCapacity(), T_HeatCapacity_Whittington(), T_HeatCapacity_Moitra(), Latent_HeatCapacity())
+        test_gpu(c_enthalpy, (f32(nd(law)), a))
     end
 
     @testset "dislocation database" begin
@@ -170,6 +178,21 @@ c_visc_τII(l, a) = compute_viscosity_τII(l, a.τII, a)
         # runtime grain size overrides the stored one
         dif = f32(nd(SetDiffusionCreep(GeoParams.Diffusion.dry_olivine_Hirth_2003)))
         test_gpu((l, a, d) -> compute_εII(l, a.τII; a.T, a.P, d), (dif, aT, Float32(nd(1.0e-4m))))
+    end
+
+    @testset "laws wrapping a law" begin
+        hirth = SetDislocationCreep(GeoParams.Dislocation.dry_olivine_Hirth_2003)
+        a_mix = merge(a, (; ϕ_x = 0.3f0, ϕ_gas = 0.1f0))
+        @testset "$(nameof(typeof(law)))" for law in (
+                MeltWeakening(hirth; α = 31),
+                Suspension(hirth; crystals = Roscoe1952_Crystals(), bubbles = IshiiZuber1979_Bubbles()),
+                # rate-dependent relative viscosities: compute_εII iterates
+                Suspension(LinearViscous(); crystals = Vona2011_Crystals(), bubbles = Mader2013_Bubbles()),
+            )
+            l = f32(nd(law))
+            test_gpu(c_εII, (l, a_mix))
+            test_gpu(c_τII, (l, a_mix))
+        end
     end
 
     @testset "water fugacity" begin
@@ -266,6 +289,13 @@ c_visc_τII(l, a) = compute_viscosity_τII(l, a.τII, a)
             test_gpu((pd, T, P) -> compute_density(pd, (; T, P)), (f32(pd), 1500.0f0, 1.0f9))
             test_gpu((ph, T, P) -> compute_density(ph, 1, (; T, P)), ((f32(SetMaterialParams(; Phase = 1, Density = pd)),), 1500.0f0, 1.0f9))
         end
+        # enthalpy needs the specific heat, which the MAGEMin table has; inside and above its temperature range
+        pd = MAGEMin_Diagram(joinpath(td, "MAGEMin_Rhyolite.in"))
+        for T in (1000.0f0, 3000.0f0)
+            test_gpu((pd, T, P) -> compute_enthalpy(pd, (; T, P)), (f32(pd), T, 1.0f8))
+        end
+        test_gpu((ph, T, P) -> compute_enthalpy(ph, 1, (; T, P)), ((f32(SetMaterialParams(; Phase = 1, HeatCapacity = pd)),), 1000.0f0, 1.0f8))
+        test_gpu((v, i) -> compute_enthalpy(v, (; T = 900.0f0, index = i)), (Vector_HeatCapacity(; Cp = Float32[1000, 1100]), 2))
         test_gpu((v, i) -> compute_density(v, (; index = i)), (Vector_Density(; rho = Float32[2900, 3000]), 2))
         test_gpu((v, i) -> compute_heatcapacity(v, (; index = i)), (Vector_HeatCapacity(; Cp = Float32[1000, 1100]), 2))
         test_gpu((v, i) -> compute_meltfraction(v, (; index = i)), (Vector_MeltingParam(; ϕ = Float32[0.1, 0.2]), 2))

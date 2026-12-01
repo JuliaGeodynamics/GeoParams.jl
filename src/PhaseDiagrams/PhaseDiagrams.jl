@@ -41,8 +41,11 @@ export PhaseDiagram_LookupTable, PerpleX_LaMEM_Diagram, MAGEMin_Diagram, MAGEMin
 - `solid_shearModulus::Union{T, Nothing}` : Interpolation object for solid shear modulus
 - `Vp_uncorrected::Union{T, Nothing}` : Interpolation object for uncorrected P-wave velocity
 - `Vs_uncorrected::Union{T, Nothing}` : Interpolation object for uncorrected S-wave velocity
+- `Enthalpy::Union{T, Nothing}` : Interpolation object for specific enthalpy. Read from an `Enthalpy` column when
+  the file has one; otherwise built from `SpecificCp` as its integral over temperature from the lowest
+  temperature of the table, so it is zero there.
 """
-struct PhaseDiagram_LookupTable{T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20, T21} <: AbstractPhaseDiagramsStruct
+struct PhaseDiagram_LookupTable{T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20, T21, T22} <: AbstractPhaseDiagramsStruct
     Type::Ptr{UInt8}  # using Ptr{UInt8} to avoid issues with String on GPU
     # HeaderText::Ptr{S}
     Name::Ptr{UInt8}
@@ -67,6 +70,7 @@ struct PhaseDiagram_LookupTable{T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T1
     solid_shearModulus::T19
     Vp_uncorrected::T20           # will hold Vs velocity corrected for pores, fluids, & melt
     Vs_uncorrected::T21
+    Enthalpy::T22
 end
 
 # Make PhaseDiagram_LookupTable adaptable for GPU arrays
@@ -210,6 +214,10 @@ function PerpleX_LaMEM_Diagram(fname::String; CharDim = nothing, type::AbstractS
     Struct_Fields = ComputeTotalField_withMeltFraction(
         :VpVs, :meltVpVs, :rockVpVs, :meltFrac, Struct_Fields, Struct_Fieldnames
     )
+    i_H, i_Cp = findfirst(==(:Enthalpy), Struct_Fieldnames), findfirst(==(:SpecificCp), Struct_Fieldnames)
+    if isnothing(Struct_Fields[i_H]) && !isnothing(Struct_Fields[i_Cp])
+        Struct_Fields[i_H] = enthalpy_from_heatcapacity(Struct_Fields[i_Cp])
+    end
 
     # Store in phase diagram structure
     PD_data = PhaseDiagram_LookupTable(
@@ -291,6 +299,17 @@ function CreateInterpolationObject_PhaseDiagram(
     return intp_data
 end
 
+# Specific enthalpy on the grid of `Cp`: the integral of `Cp` over temperature from the lowest temperature of the
+# table, by the trapezoid rule along each pressure column.
+function enthalpy_from_heatcapacity(Cp::LinearInterpolator)
+    H = similar(Cp.coefs)
+    H[1, :] .= 0
+    for i in 2:size(H, 1)
+        H[i, :] .= H[i - 1, :] .+ Cp.dT .* (Cp.coefs[i - 1, :] .+ Cp.coefs[i, :]) ./ 2
+    end
+    return interpolate(Cp.T0, Cp.dT, Cp.numT, Cp.Tmax, Cp.P0, Cp.dP, Cp.numP, Cp.Pmax, H)
+end
+
 # Internal routine, which combines solid & melt properties with melt fraction
 function ComputeTotalField_withMeltFraction(
         totalData::Symbol,
@@ -352,8 +371,9 @@ end
     MAGEMin_LookupTable{T} <: AbstractPhaseDiagramsStruct
 
 Holds a precomputed MAGEMin phase-diagram lookup table, storing the melt density, melt fraction,
-rock density, P- and S-wave velocities, specific heat, and bulk density as functions of pressure
-and temperature. Construct one with [`MAGEMin_Diagram`](@ref).
+rock density, P- and S-wave velocities, specific heat, bulk density and specific enthalpy as functions of
+pressure and temperature. The enthalpy is the integral of the specific heat over temperature from the lowest
+temperature of the table. Construct one with [`MAGEMin_Diagram`](@ref).
 """
 struct MAGEMin_LookupTable{T} <: AbstractPhaseDiagramsStruct
     Type::Ptr{UInt8}  # using Ptr{UInt8} to avoid issues with String on GPU
@@ -365,6 +385,7 @@ struct MAGEMin_LookupTable{T} <: AbstractPhaseDiagramsStruct
     Vs::T
     SpecificCp::T
     Rho::T
+    Enthalpy::T
 end
 
 Adapt.@adapt_structure MAGEMin_LookupTable
@@ -452,6 +473,8 @@ function MAGEMin_Diagram(fname::String; CharDim = nothing, type::AbstractString 
     Struct_Fields = ComputeTotalField_withMeltFraction(
         :Rho, :meltRho, :rockRho, :meltFrac, Struct_Fields, Struct_Fieldnames
     )
+    Struct_Fields[findfirst(==(:Enthalpy), Struct_Fieldnames)] =
+        enthalpy_from_heatcapacity(Struct_Fields[findfirst(==(:SpecificCp), Struct_Fieldnames)])
 
     PD_data = MAGEMin_LookupTable(
         type_ptr, name, Struct_Fields...

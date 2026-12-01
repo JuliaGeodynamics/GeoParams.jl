@@ -19,6 +19,7 @@ abstract type AbstractHeatCapacity{T} <: AbstractMaterialParam end
 
 export compute_heatcapacity, # calculation routines
     compute_heatcapacity!, # in-place routine
+    compute_enthalpy, # specific enthalpy, the integral of Cp
     ConstantHeatCapacity, # constant
     T_HeatCapacity_Whittington, # T-dependent heat capacity
     T_HeatCapacity_Moitra, # T-dependent glass/melt heat capacity
@@ -459,6 +460,82 @@ compute_heatcapacity!()
 
 compute_heatcapacity(MatParam, arg, args::Vararg{Any, N}) where {N} = compute_param(compute_heatcapacity, MatParam, arg, args...)
 compute_heatcapacity!(args::Vararg{Any, N}) where {N} = compute_param!(compute_heatcapacity, args...)
+
+# Specific enthalpy ------------------------------------------------------
+"""
+    h = compute_enthalpy(s, args)
+    h = compute_enthalpy(MatParam, phase, args)
+
+Return the specific enthalpy `h` [J/kg] carried by the heat capacity law `s` at the temperature `args.T`: the
+integral of `Cp` over temperature, so that `h(T2) - h(T1)` is the heat per unit mass that raises the
+temperature from `T1` to `T2` at fixed values of the other arguments, such as `P`. The additive constant differs
+between laws and is not a thermodynamic reference state: only differences of `h` at equal other arguments are
+meaningful, and enthalpies of different laws must not be compared directly.
+
+- `ConstantHeatCapacity`, `Vector_HeatCapacity`: `Cp T`.
+- `T_HeatCapacity_Whittington`, `T_HeatCapacity_Moitra`: the integral of each temperature branch, joined
+  continuously at the cutoff or glass-transition temperature.
+- `Latent_HeatCapacity`: the enthalpy of the wrapped law only. The latent heat `Q_L Δϕ` follows from the melt
+  fraction, which this law does not hold.
+- A phase diagram: the table field `Enthalpy` at `(T, P)`, continued linearly with the boundary value of
+  `SpecificCp` outside the temperature range of the table. Tabulated `Cp` from MAGEMin already contains latent heat.
+
+`T_HeatCapacity_Moitra_smoothed` and `ThreePhase_HeatCapacity` have no closed-form integral and no method.
+
+`MatParam` is a `MaterialParams` struct, or a tuple of them with a phase index or phase ratios, as for
+[`compute_heatcapacity`](@ref).
+
+# Example
+```jldoctest
+julia> cp = ConstantHeatCapacity();
+
+julia> compute_enthalpy(cp, (; T = 400.0)) - compute_enthalpy(cp, (; T = 300.0))
+105000.0
+```
+"""
+function compute_enthalpy end
+
+@inline function compute_enthalpy(a::ConstantHeatCapacity; P = 0, T, kwargs...)
+    return compute_heatcapacity(a; P, T, kwargs...) * T
+end
+
+@inline compute_enthalpy(s::Vector_HeatCapacity; T, index::Int64 = 1, kwargs...) = s.Cp[index] * T
+
+# Integral of Cp that equals `h_low` up to `Tb` and continues with the slope of `h_high` above it.
+@inline _two_branch_enthalpy(h_low::F1, h_high::F2, Tb, T) where {F1, F2} =
+    T ≤ Tb ? h_low(T) : h_low(Tb) + h_high(T) - h_high(Tb)
+
+@inline function compute_enthalpy(a::T_HeatCapacity_Whittington; T, kwargs...)
+    Tc = precision_of(T)
+    @unpack_like T Tc a0, a1, b0, b1, c0, c1, molmass, Tcutoff = a
+    h_low(T) = (a0 * T + b0 * T^2 / 2 + c0 / T) / molmass
+    h_high(T) = (a1 * T + b1 * T^2 / 2 + c1 / T) / molmass
+    return _two_branch_enthalpy(h_low, h_high, Tcutoff, T)
+end
+
+@inline function compute_enthalpy(a::T_HeatCapacity_Moitra; T, kwargs...)
+    Tc = precision_of(T)
+    @unpack_like T Tc a0, b0, c0, d0, a1, b1, Tg = a
+    h_glass(T) = a0 * T + b0 * T^2 / 2 - c0 / T + 2 * d0 * sqrt(T)
+    h_melt(T) = a1 * T + b1 * T^2 / 2
+    return _two_branch_enthalpy(h_glass, h_melt, Tg, T)
+end
+
+@inline compute_enthalpy(a::Latent_HeatCapacity; dϕdT = 0, kwargs...) = compute_enthalpy(a.Cp, kwargs)
+
+@inline function compute_enthalpy(s::AbstractPhaseDiagramsStruct; P, T, kwargs...)
+    T_table = clamp(T, s.Enthalpy.T0, s.Enthalpy.Tmax)
+    h = s.Enthalpy(T_table, P)
+    T == T_table && return h
+    return h + s.SpecificCp(T_table, P) * (T - T_table)
+end
+
+for myType in (:ConstantHeatCapacity, :T_HeatCapacity_Whittington, :T_HeatCapacity_Moitra, :Latent_HeatCapacity, :Vector_HeatCapacity, :AbstractPhaseDiagramsStruct)
+    @eval compute_enthalpy(s::$(myType), args) = compute_enthalpy(s; args...)
+end
+
+compute_enthalpy(s::AbstractMaterialParamsStruct, args) = compute_enthalpy(s.HeatCapacity[1], args)
+compute_enthalpy(MatParam::Tuple, phase, args) = compute_param(compute_enthalpy, MatParam, phase, args)
 
 # extractor methods
 for type in (ConstantHeatCapacity, T_HeatCapacity_Whittington, T_HeatCapacity_Moitra, T_HeatCapacity_Moitra_smoothed, ThreePhase_HeatCapacity, Latent_HeatCapacity, Vector_HeatCapacity)
