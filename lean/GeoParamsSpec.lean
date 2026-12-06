@@ -1,0 +1,15 @@
+module
+
+public import GeoParamsSpec.Scalar
+public import GeoParamsSpec.CreepLaw.Dislocation
+public import GeoParamsSpec.CreepLaw.Diffusion
+public import GeoParamsSpec.TensorAlgebra
+public import GeoParamsSpec.Plasticity.DruckerPrager
+public import GeoParamsSpec.MeltFraction
+public import GeoParamsSpec.Elasticity
+public import GeoParamsSpec.Composite
+public import GeoParamsSpec.Scaling
+public import GeoParamsSpec.CreepLaw.GrainBoundarySliding
+public import GeoParamsSpec.CreepLaw.Peierls
+public import GeoParamsSpec.CreepLaw.VolumeBoundaryDiffusion
+public import GeoParamsSpec.Softening

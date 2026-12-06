@@ -1,0 +1,39 @@
+name: Lean
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    paths:
+      - 'lean/**'
+      - 'test/lean_golden/**'
+      - '.github/workflows/Lean.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lean:
+    name: Lean spec proofs and golden vectors
+    # Lean's Float calls the C libm; the committed golden CSVs are bit-exact
+    # for Apple's libm, and glibc can differ in the last bit.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      # Installs elan, fetches the Mathlib cache and runs `lake build`.
+      # --wfail turns `declaration uses 'sorry'` into a failure.
+      - uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: lean
+          build-args: '--wfail'
+          test: false
+      # Interpreted: compiling an executable links all of Mathlib (~20 min).
+      - name: Regenerate golden vectors
+        working-directory: lean
+        run: lake env lean --run Golden.lean ../test/lean_golden
+      - name: Golden vectors are up to date
+        run: |
+          git status --porcelain test/lean_golden
+          test -z "$(git status --porcelain test/lean_golden)"
