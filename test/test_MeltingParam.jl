@@ -156,10 +156,20 @@ using LaTeXStrings
     @test param_info(p).Equation === L"$\phi = f(T_S,T_l,a) taking crustal assimilation into account.$"
     @test sprint(show, p) == "Quadratic melting assimilation parameterisation after Spera & Bohrson (2001)"
     compute_meltfraction!(phi_dim, p, args)
-    @test sum(phi_dim) ≈ 4.995
+    @test sum(phi_dim) ≈ 5.0
     dϕdT_dim = zeros(size(T))
     compute_dϕdT!(dϕdT_dim, p, args)
-    @test sum(abs.(dϕdT_dim)) ≈ 0.004605170185988078
+    @test sum(abs.(dϕdT_dim)) ≈ 0.004638138717073775
+    # ϕ and dϕ/dT are continuous at X = 1/2 and ϕ reaches 0 and 1 at T_s and T_l, for any a
+    for q in (p, MeltingParam_Assimilation(; a = 0.05))
+        T_s, T_l = NumValue(q.T_s), NumValue(q.T_l)
+        T_m, δ = (T_s + T_l) / 2, 1.0e-9
+        @test compute_meltfraction(q, (; T = T_s)) == 0
+        @test compute_meltfraction(q, (; T = T_l)) ≈ 1
+        @test compute_meltfraction(q, (; T = T_m - δ)) ≈ 0.5 atol = 1.0e-8
+        @test compute_meltfraction(q, (; T = T_m + δ)) ≈ 0.5 atol = 1.0e-8
+        @test compute_dϕdT(q, (; T = T_m - δ)) ≈ compute_dϕdT(q, (; T = T_m + δ)) rtol = 1.0e-8
+    end
     #------------------------------
 
     #------------------------------
