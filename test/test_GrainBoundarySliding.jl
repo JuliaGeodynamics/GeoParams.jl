@@ -14,6 +14,8 @@ allocs(f::F, args::Vararg{Any, N}) where {F, N} = (f(args...); @allocated f(args
     # Define a linear viscous creep law ---------------------------------
     x1 = GrainBoundarySliding()
     @test isbits(x1)
+    # the default A carries Pa^-n m^-p for any n, p
+    @test GrainBoundarySliding(; n = 3, p = -3).A.unit == Pa^-3 * s^-1 * m^3
     @test param_info(x1).Equation === L"$\tau_{ij} = 2 \eta  \dot{\varepsilon}_{ij}$"
     str = sprint(show, x1)
     @test occursin("GrainBoundarySliding:", str)

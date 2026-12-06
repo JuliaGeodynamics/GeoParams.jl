@@ -28,7 +28,7 @@ The (isotropic) dislocation creep law, as used by experimentalists, is given by
 where
 - ``n`` is the power law exponent
 - ``r`` is the exponent of fugacity dependence
-- ``A`` is a pre-exponential factor ``[\\mathrm{MPa}^{-n}s^{-1}]`` (if manually defined, ``n`` and ``r`` must be either pre-defined or substituted)
+- ``A`` is a pre-exponential factor ``[\\mathrm{MPa}^{-(n+r)}s^{-1}]``; the water fugacity ``f_\\mathrm{H2O}`` is a stress (if manually defined, ``n`` and ``r`` must be either pre-defined or substituted)
 - ``E`` is the activation energy ``\\mathrm{[kJ/mol]}``
 - ``V`` is the activation volume ``\\mathrm{[m^3/mol]}``
 - ``\\dot{\\gamma}`` is the strain rate ``\\mathrm{[1/s]}``
@@ -57,7 +57,7 @@ struct DislocationCreep{T, U1, U2, U3, U4, U5} <: AbstractCreepLaw{T}
             Name = "",
             n = 1NoUnits,
             r = 0NoUnits,
-            A = 1.5e6Pa^(-n) / s,
+            A = 1.5e6Pa^(-n - r) / s,
             E = 476.0e3J / mol,
             V = 6.0e-6m^3 / mol,
             R = 8.3145J / mol / K,
