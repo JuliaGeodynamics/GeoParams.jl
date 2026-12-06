@@ -49,10 +49,14 @@ ConstantElasticity(args...) = promote_construct(ConstantElasticity, args...)
     SetConstantElasticity(; G=nothing, ν=nothing, E=nothing, Kb=nothing)
 
 This allows setting elastic parameters by specifying 2 out of the 4 elastic parameters `G` (Elastic shear modulus), `ν` (Poisson's ratio), `E` (Young's modulus), or `Kb` (bulk modulus).
+Supported pairs are (G, ν), (Kb, ν), (E, ν) and (Kb, G). With no arguments, `G = 26 GPa` and `ν = 0.4`.
 """
 function SetConstantElasticity(; G = nothing, ν = nothing, E = nothing, Kb = nothing)
-    if all(isnothing, (G, ν, E, Kb))
+    given = count(!isnothing, (G, ν, E, Kb))
+    if given == 0
         G, ν = 26.0e9Pa, 0.4
+    elseif given != 2
+        throw(ArgumentError("SetConstantElasticity needs exactly 2 of G, ν, E, Kb; got $given"))
     end
     if (!isnothing(G) && !isnothing(ν))
         Kb = 2 * G * (1 + ν) / (3 * (1 - 2 * ν))     # Bulk modulus
@@ -66,6 +70,8 @@ function SetConstantElasticity(; G = nothing, ν = nothing, E = nothing, Kb = no
     elseif (!isnothing(Kb) && !isnothing(G))
         E = 9 * Kb * G / (3 * Kb + G)
         ν = (3 * Kb - 2 * G) / (2 * (3 * Kb + G))  # Poisson's ratio
+    else
+        throw(ArgumentError("SetConstantElasticity does not support the pair (G, E) or (E, Kb); give ν, or both G and Kb"))
     end
 
     if !isa(G, Quantity)
