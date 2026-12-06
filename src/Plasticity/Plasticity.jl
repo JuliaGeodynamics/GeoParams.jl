@@ -164,10 +164,15 @@ function plastic_strain(εvp::T, p::AbstractPlasticity{T}, τij, λ̇::T, dt::T;
 end
 
 @inline function plastic_strain(p::AbstractPlasticity, τij, λ̇::Number; kwargs...)
-    εvp_ij = plastic_strain_rate(p, τij, λ̇; kwargs...)
-    εvp = √(2 * dot(εvp_ij, εvp_ij) / 3)
+    εvp_ij = tensor_shear(plastic_strain_rate(p, τij, λ̇; kwargs...))
+    # √(2/3 ε:ε); `doubledot` adds the plane-strain `zz` term for 2D tensors
+    εvp = √(2 * doubledot(εvp_ij, εvp_ij) / 3)
     return εvp
 end
+
+# `∂Q∂τ` holds engineering shear strains, twice the tensor components.
+@inline tensor_shear(ε::Union{NTuple{3}, SVector{3}}) = (ε[1], ε[2], ε[3] / 2)
+@inline tensor_shear(ε::Union{NTuple{6}, SVector{6}}) = (ε[1], ε[2], ε[3], ε[4] / 2, ε[5] / 2, ε[6] / 2)
 
 @inline plastic_strain_rate(p::AbstractPlasticity, τij, λ̇::Number; kwargs...) = ∂Q∂τ(p, τij; kwargs...) .* λ̇
 #-------------------------------------------------------------------------

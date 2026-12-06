@@ -546,6 +546,14 @@ using LaTeXStrings
         denom = 1.0e20 + 1.0e19 + 2.0e10 * 1.0e10 * sind(10) * sind(30) + 1.0e10 * cosd(30) * 1.0e10 * mod.plastic_strain(p, τij, 1.0)
         @test λ_h ≈ 1.0e6 / denom
 
+        # √(2/3 ε:ε) of Drucker-Prager flow is λ̇/√3 for every stress state
+        for τ in ((0.0, 0.0, 3.0e6), (1.0e6, -1.0e6, 0.0), (2.0e6, 5.0e5, -7.0e5))
+            @test mod.plastic_strain(p, τ, 1.0) ≈ 1 / √3
+        end
+        for τ in ((0.0, 0.0, 0.0, 2.0e6, 0.0, 0.0), (1.0e6, -1.0e6, 0.0, 0.0, 0.0, 0.0))
+            @test mod.plastic_strain(p, τ, 1.0) ≈ 1 / √3
+        end
+
         # ∂Q∂τ with a NamedTuple argument (dispatches on args.τij)
         @test ∂Q∂τ(p, (; τij = (1.0, 2.0, 3.0))) == ∂Q∂τ(p, (1.0, 2.0, 3.0))
     end
