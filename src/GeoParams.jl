@@ -343,7 +343,7 @@ export Rutile,
 # Energy parameters: Heat Capacity, Thermal conductivity, latent heat, radioactive heat
 using .MaterialParameters.HeatCapacity
 export compute_heatcapacity,
-    compute_heatcapacity!, ConstantHeatCapacity, T_HeatCapacity_Whittington, T_HeatCapacity_Moitra, T_HeatCapacity_Moitra_smoothed, ThreePhase_HeatCapacity, Latent_HeatCapacity, Vector_HeatCapacity
+    compute_heatcapacity!, compute_enthalpy, ConstantHeatCapacity, T_HeatCapacity_Whittington, T_HeatCapacity_Moitra, T_HeatCapacity_Moitra_smoothed, ThreePhase_HeatCapacity, Latent_HeatCapacity, Vector_HeatCapacity
 
 using .MaterialParameters.Conductivity
 export compute_conductivity,

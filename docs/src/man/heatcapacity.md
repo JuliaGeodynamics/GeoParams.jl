@@ -59,3 +59,9 @@ To compute, use this:
 GeoParams.MaterialParameters.HeatCapacity.compute_heatcapacity
 GeoParams.MaterialParameters.HeatCapacity.compute_heatcapacity!
 ```
+
+The specific enthalpy is the integral of `Cp` over temperature. An energy-conserving thermal solver uses its
+change over a time step, `h(T) - h(T_old)`, as the stored heat:
+```@docs
+GeoParams.MaterialParameters.HeatCapacity.compute_enthalpy
+```
