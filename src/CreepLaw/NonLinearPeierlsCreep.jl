@@ -30,7 +30,7 @@ either `AxialCompression`, `SimpleShear` or `Invariant`. If the flow law paramet
 # Example
 ```jldoctest
 julia> x2 = NonLinearPeierlsCreep(n=1)
-NonLinearPeierlsCreep: Name = , n=1.0, q=1.0, o=0.5, TauP=8.5e9 Pa, A=0.57 Pa⁻²·⁰ s⁻¹·⁰, E=476000.0 J mol⁻¹·⁰, FT=1.7320508075688772, FE=1.1547005383792517, Apparatus=1
+NonLinearPeierlsCreep: Name = , n=1.0, q=1.0, o=0.5, TauP=8.5e9 Pa, A=0.57 Pa⁻¹·⁰ s⁻¹·⁰, E=476000.0 J mol⁻¹·⁰, FT=1.7320508075688772, FE=1.1547005383792517, Apparatus=1
 ```
 """
 struct NonLinearPeierlsCreep{T, U1, U2, U3, U4, U5} <: AbstractCreepLaw{T}
