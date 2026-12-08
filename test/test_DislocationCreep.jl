@@ -16,6 +16,8 @@ import GeoParams.Dislocation
     @test occursin("DislocationCreep:", str)
     @test x1.n.val == 1.0
     @test x1.A.val == 1.5e6
+    # fugacity is a stress, so the default A carries Pa^-(n+r), as in DiffusionCreep
+    @test DislocationCreep(; n = 3, r = 1).A.unit == Pa^-4 / s
 
     x2 = DislocationCreep(; n = 3)
     @test x2.A.val == 1.5e6

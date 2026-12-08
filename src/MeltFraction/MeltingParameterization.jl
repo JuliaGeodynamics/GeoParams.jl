@@ -201,6 +201,9 @@ The default values are for a composite liquid-line-of-descent:
 - the upper part is for Andesite from: (Blatter, D. L. & Carmichael, I. S. (2001) Hydrous phase equilibria of a Mexican highsilica andesite: a candidate for a mantle origin? Geochim. Cosmochim. Acta 65, 4043–4065
 - the lower part is extrapolated to the granitic minimum using the Marxer & Ulmer LLD for Andesite (Marxer, F. & Ulmer, P. (2019) Crystallisation and zircon saturation of calc-alkaline tonalite from the Adamello Batholith at upper crustal conditions: an experimental study. *Contributions Mineral. Petrol.* 174, 84)
 
+!!! warning
+    The default fit is not monotone: ``\\phi`` decreases from 0.9070 to 0.9006 between about 1298 K and 1337 K, where `compute_dϕdT` is negative.
+
 """
 @with_kw_noshow struct MeltingParam_5thOrder{T, U, U1, U2, U3, U4, U5, U6} <:
     AbstractMeltingParam{T}
@@ -281,6 +284,9 @@ Temperature `T` is in Kelvin.
 
 The default values are for Tonalite experiments from Marxer and Ulmer (2019):
 - Marxer, F. & Ulmer, P. (2019) Crystallisation and zircon saturation of calc-alkaline tonalite from the Adamello Batholith at upper crustal conditions: an experimental study. *Contributions Mineral. Petrol.* 174, 84
+
+!!! warning
+    The default fit gives ``\\phi ≈ 0.0097`` at ``T_s`` and ``\\phi ≈ 0.9978`` at ``T_l``, so with `apply_bounds = true` ``\\phi`` jumps to 0 below ``T_s`` and to 1 above ``T_l``.
 
 """
 @with_kw_noshow struct MeltingParam_4thOrder{T, U, U2, U3, U4, U5, U6} <: AbstractMeltingParam{T}
@@ -424,14 +430,15 @@ Melt fraction parameterisation that takes the assimilation of crustal host rocks
 
 Here, the fraction of molten and assimilated host rocks ``\\phi`` depends on the solidus (``T_s``) and liquidus (``T_l``) temperatures of the rocks, as well as on a parameter ``a=0.005``
 ```math
-    X = \\frac{T - T_s}{T_l - T_s}
+    X = \\frac{T - T_s}{T_l - T_s}, \\qquad k = 2 \\ln\\left(1 + \\frac{1}{2a}\\right)
 ```
 ```math
-    \\phi = a \\cdot \\left( \\exp^{2ln(100)X} - 1.0 \\right) \\textrm{ if } X ≤ 0.5
+    \\phi = a \\left( e^{kX} - 1 \\right) \\textrm{ if } X ≤ 0.5
 ```
 ```math
-    \\phi = 1- a \\cdot \\exp^{2ln(100)(1-X)}  \\textrm{ if } X > 0.5
+    \\phi = 1 - a \\left( e^{k(1-X)} - 1 \\right)  \\textrm{ if } X > 0.5
 ```
+The choice of ``k`` gives ``\\phi(1 - X) = 1 - \\phi(X)``, so ``\\phi = 0`` at ``T_s``, ``1/2`` at ``X = 1/2`` and ``1`` at ``T_l``, with ``\\phi`` and ``d\\phi/dT`` continuous for any ``a > 0``.
 ```math
     \\phi = 1.0 \\textrm{ if } T>T_l
 ```
@@ -473,11 +480,12 @@ function (p::MeltingParam_Assimilation)(; T, kwargs...)
     @unpack_val Tc T_s, T_l, a = p
 
     X = (T - T_s) / (T_l - T_s)
+    k = 2 * log(1 + 1 / (2a))
 
     if X <= 0.5
-        ϕ = a * (exp(2 * log(Tc(100)) * X) - 1)
+        ϕ = a * (exp(k * X) - 1)
     else
-        ϕ = 1 - a * exp(2 * log(Tc(100)) * (1 - X))
+        ϕ = 1 - a * (exp(k * (1 - X)) - 1)
     end
     if p.apply_bounds
         if T > T_l
@@ -494,23 +502,8 @@ function compute_dϕdT(p::MeltingParam_Assimilation; T, kwargs...)
     @unpack_val Tc T_s, T_l, a = p
 
     X = (T - T_s) / (T_l - T_s)
-    dϕdT =
-        (
-        Tc(9.210340371976184) *
-            a *
-            exp((Tc(9.210340371976184) * T - Tc(9.210340371976184) * T_s) / (T_l - T_s))
-    ) / (T_l - T_s)
-    if X > 0.5
-        dϕdT =
-            (
-            Tc(9.210340371976184) *
-                a *
-                exp(
-                Tc(9.210340371976184) +
-                    (Tc(9.210340371976184) * T_s - Tc(9.210340371976184) * T) / (T_l - T_s),
-            )
-        ) / (T_l - T_s)
-    end
+    k = 2 * log(1 + 1 / (2a))
+    dϕdT = k * a * exp(k * min(X, 1 - X)) / (T_l - T_s)
 
     if p.apply_bounds && (T > T_l || T < T_s)
         dϕdT = Tc(0.0)

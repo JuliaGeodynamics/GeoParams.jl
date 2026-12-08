@@ -166,6 +166,9 @@ import GeoParams.Dislocation
     @test SetConstantElasticity(; Kb = 1.0e11, ν = 0.3) isa ConstantElasticity
     @test SetConstantElasticity(; E = 1.0e11, ν = 0.3) isa ConstantElasticity
     @test SetConstantElasticity(; Kb = 1.0e11, G = 3.0e10) isa ConstantElasticity
+    @test_throws "exactly 2 of G, ν, E, Kb; got 3" SetConstantElasticity(; G = 3.0e10, ν = 0.25, E = 1.0)
+    @test_throws "exactly 2 of G, ν, E, Kb; got 1" SetConstantElasticity(; G = 3.0e10)
+    @test_throws "does not support the pair (G, E)" SetConstantElasticity(; G = 3.0e10, E = 7.0e10)
 
     # compute_εII / compute_εvol on a phase without elasticity (isempty branch)
     no_el = SetMaterialParams(; Phase = 2, Density = ConstantDensity())

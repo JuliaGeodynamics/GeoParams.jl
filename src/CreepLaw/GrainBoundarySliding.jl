@@ -28,7 +28,7 @@ The grain boundary sliding, as used by experimentalists, is given by
 where
 - ``d`` is the grain size ``[\\mathrm{m}]`` (default 1 mm), stored in the law
 - ``p`` is the exponent of grain size
-- ``A`` is a pre-exponential factor ``[\\mathrm{MPa}^{-n}s^{-1}]`` (if manually defined, ``n`` must be either pre-defined or substituted)
+- ``A`` is a pre-exponential factor ``[\\mathrm{MPa}^{-n}m^{-p}s^{-1}]`` (if manually defined, ``n`` and ``p`` must be either pre-defined or substituted)
 - ``E`` is the activation energy ``\\mathrm{[kJ/mol]}``
 - ``V`` is the activation volume ``\\mathrm{[m^3/mol]}``
 - ``\\dot{\\gamma}`` is the strain rate ``\\mathrm{[1/s]}``
@@ -66,7 +66,7 @@ struct GrainBoundarySliding{T, U0, U1, U2, U3, U4, U5} <: AbstractCreepLaw{T}
             d = 1.0e-3m,
             n = (7 // 2)NoUnits,
             p = -2NoUnits,
-            A = 6.5e-30Pa^(-n) * s^(-1.0) * m^(2),
+            A = 6.5e-30Pa^(-n) * s^(-1.0) * m^(-p),
             E = 400.0e3J / mol,
             V = 18.0e-6m^3 / mol,
             R = 8.3145J / mol / K,

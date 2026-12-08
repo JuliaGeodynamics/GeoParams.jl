@@ -10,6 +10,8 @@ import GeoParams.NonLinearPeierls
     # Define a linear viscous creep law ---------------------------------
     x1 = NonLinearPeierlsCreep()
     @test isbits(x1)
+    # the default A carries Pa^-n for any n
+    @test NonLinearPeierlsCreep(; n = 3).A.unit == Pa^-3 * s^-1
     str = sprint(show, x1)
     @test occursin("NonLinearPeierlsCreep:", str)
     @test Value(x1.n) == 2.0
