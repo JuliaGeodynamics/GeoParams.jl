@@ -57,6 +57,28 @@ jobs:
       - name: Test GeoParamsUnits
         run: julia --startup-file=no -e 'using Pkg; Pkg.activate(; temp=true); Pkg.develop(PackageSpec(path="lib/GeoParamsUnits")); Pkg.test("GeoParamsUnits")'
 
+  quantities_tests:
+    name: GeoParamsQuantities - Julia ${{ matrix.version }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        version:
+          - 'lts'
+          - '1'
+          - 'pre'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.version }}
+          arch: x64
+      - uses: julia-actions/cache@v3
+        with:
+          include-matrix: false
+      - name: Test GeoParamsQuantities
+        run: julia --startup-file=no -e 'using Pkg; Pkg.activate(; temp=true); Pkg.develop(PackageSpec(path="lib/GeoParamsQuantities")); Pkg.test("GeoParamsQuantities")'
+
   units_integration_tests:
     name: GeoParams unit extension - Julia ${{ matrix.version }}
     runs-on: ubuntu-latest
