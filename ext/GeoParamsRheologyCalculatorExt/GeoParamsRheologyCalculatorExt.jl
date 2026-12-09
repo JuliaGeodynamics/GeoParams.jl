@@ -7,6 +7,8 @@ const RC = RheologyCalculator
 const RM = RheologyCalculator.RheologyModels
 
 to_rcmodel(x, args::NamedTuple = (;)) =
-    throw(ArgumentError("$(typeof(x)) has no RheologyCalculator equivalent"))
+    throw(ArgumentError("$(nameof(typeof(x))) has no RheologyCalculator equivalent"))
+
+include("viscous.jl")
 
 end
