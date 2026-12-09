@@ -1,6 +1,6 @@
 using Documenter
 using DocumenterVitepress
-using GeoParams, Makie
+using GeoParams, Makie, RheologyCalculator
 # push!(LOAD_PATH, "../src/")
 
 # Unitful defaults to unicode exponents (e.g. `m⁻³·⁰`) only on macOS unless this
@@ -20,6 +20,7 @@ makedocs(;
         isdefined(Base, :get_extension) ?
             Base.get_extension(GeoParams, :GeoParamsMakieExt) :
             GeoParams.GeoParamsMakieExt,
+        Base.get_extension(GeoParams, :GeoParamsRheologyCalculatorExt),
     ],
     checkdocs = :exports,
     warnonly = [:missing_docs],
@@ -56,6 +57,7 @@ makedocs(;
                 "Viscosity" => "man/viscosity.md",
                 "Elasticity" => "man/elasticity.md",
                 "Plasticity" => "man/plasticity.md",
+                "RheologyCalculator.jl" => "man/rheologycalculator.md",
             ],
             "Chemical Diffusion" => Any[
                 "Computational routines" => "man/chemicaldiffusion.md",
