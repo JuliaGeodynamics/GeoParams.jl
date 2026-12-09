@@ -10,5 +10,6 @@ to_rcmodel(x, args::NamedTuple = (;)) =
     throw(ArgumentError("$(nameof(typeof(x))) has no RheologyCalculator equivalent"))
 
 include("viscous.jl")
+include("elastic_plastic.jl")
 
 end

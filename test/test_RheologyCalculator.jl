@@ -34,3 +34,33 @@ end
     @test !RC.viscosity_depends_on_state(to_rcmodel(LinearViscous()))
     @test RC.viscosity_depends_on_state(to_rcmodel(dislocation))
 end
+
+@testset "elastic and plastic conversion" begin
+    @test to_rcmodel(ConstantElasticity()) isa RM.IncompressibleElasticity
+    e = to_rcmodel(ConstantElasticity(; G = 5.0e10, ν = 0.3))
+    @test e isa RM.Elasticity
+    @test e.G == 5.0e10
+    @test e.K ≈ 2 * 5.0e10 * 1.3 / (3 * 0.4)
+
+    p = to_rcmodel(DruckerPrager(; C = 1.0e6, ϕ = 30))
+    @test p isa RM.DruckerPrager
+    @test p.η_vp == 0
+    @test p.C == 1.0e6
+    @test p.ϕ == 30
+    @test p.ψ == 0
+    @test to_rcmodel(DruckerPrager_regularised(; η_vp = 1.0e20)).η_vp == 1.0e20
+    cap = to_rcmodel(DruckerPragerCap(; pT = -2.0e5Pa, η_vp = 1.0e19Pa * s))
+    @test cap isa RM.DruckerPragerCap
+    @test cap.Pt == -2.0e5
+    @test cap.η_vp == 1.0e19
+
+    # softened parameters are evaluated at the accumulated plastic strain `EII`
+    soft = DruckerPrager(;
+        ϕ = 30, softening_ϕ = LinearSoftening(15.0, 30.0, 0.0, 1.0),
+        softening_C = LinearSoftening((0.0, 1.0e7), (0.0, 1.0)),
+    )
+    @test to_rcmodel(soft).ϕ == 30
+    @test to_rcmodel(soft, (; EII = 1.0)).ϕ ≈ 15
+    @test to_rcmodel(soft, (; EII = 1.0)).C ≈ 0
+    @test to_rcmodel(DruckerPragerCap(; Ψ = 10, softening_Ψ = LinearSoftening(0.0, 10.0, 0.0, 1.0)), (; EII = 1.0)).ψ ≈ 0
+end
