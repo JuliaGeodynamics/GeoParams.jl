@@ -93,3 +93,51 @@ end
     inverse = InverseCreepLaw(LinearViscous(), LinearViscous())
     @test_throws "has no RheologyCalculator equivalent" to_rcmodel(CompositeRheology(LinearViscous(), inverse))
 end
+
+@testset "conformance with GeoParams engine" begin
+    dislocation = SetDislocationCreep(GeoParams.Dislocation.dry_olivine_Hirth_2003)
+    diffusion = SetDiffusionCreep(GeoParams.Diffusion.dry_anorthite_Rybacki_2006)
+    peierls = SetPeierlsCreep(GeoParams.Peierls.dry_olivine_Goetze_1979)
+    args = (; T = 1400.0, P = 1.0e9, d = 1.0e-3, dt = 1.0e11, τII_old = 1.0e6, P_old = 1.0e9)
+
+    cases = (
+        (dislocation, args),
+        (CompositeRheology(diffusion, dislocation), args),
+        (CompositeRheology(dislocation, ConstantElasticity()), args),
+        (CompositeRheology(dislocation, ConstantElasticity(; ν = 0.3)), args),
+        (CompositeRheology(LinearViscous(), Parallel(LinearViscous(; η = 1.0e21), ConstantElasticity())), args),
+        (CompositeRheology(LinearViscous(; η = 1.0e22), ConstantElasticity(), DruckerPrager_regularised(; C = 1.0e6, η_vp = 1.0e19)), args),
+        (CompositeRheology(peierls, dislocation), merge(args, (; T = 1000.0))),
+    )
+    for (c, a) in cases, εII in (1.0e-15, 1.0e-13)
+        @test compute_τII_rc(c, εII, a) ≈ first(compute_τII(c, εII, a)) rtol = 1.0e-6
+    end
+
+    # nondimensional parameters and arguments
+    CharDim = GEO_units()
+    mp = SetMaterialParams(;
+        Phase = 1, CharDim,
+        CompositeRheology = CompositeRheology(dislocation, ConstantElasticity()),
+    )
+    c = mp.CompositeRheology[1]
+    nd = (;
+        T = nondimensionalize(1400.0K, CharDim), P = nondimensionalize(1.0e9Pa, CharDim),
+        d = nondimensionalize(1.0e-3m, CharDim), dt = nondimensionalize(1.0e11s, CharDim),
+        τII_old = nondimensionalize(1.0e6Pa, CharDim), P_old = nondimensionalize(1.0e9Pa, CharDim),
+    )
+    εII = nondimensionalize(1.0e-15 / s, CharDim)
+    @test compute_τII_rc(mp, εII, nd) ≈ compute_τII(c, εII, nd) rtol = 1.0e-6
+
+    # zero strain rate
+    @test compute_τII_rc(CompositeRheology(diffusion, dislocation), 0.0, args) == 0
+    @test compute_τII_rc(dislocation, 0.0, args) == 0
+    maxwell = CompositeRheology(dislocation, ConstantElasticity())
+    @test compute_τII_rc(maxwell, 0.0, args) ≈ compute_τII(maxwell, 0.0, args) rtol = 1.0e-6
+    kelvin = CompositeRheology(LinearViscous(), Parallel(LinearViscous(; η = 1.0e21), ConstantElasticity()))
+    @test compute_τII_rc(kelvin, 0.0, args) ≈ first(compute_τII(kelvin, 0.0, args)) rtol = 1.0e-6
+end
+
+@testset "compute_τII_rc argument checks" begin
+    maxwell = CompositeRheology(LinearViscous(), ConstantElasticity())
+    @test_throws "must contain the time step `dt`" compute_τII_rc(maxwell, 1.0e-15, (; T = 1000.0))
+end
