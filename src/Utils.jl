@@ -58,7 +58,9 @@ Base.@propagate_inbounds argument_at(x, i) = x[i]
 
 @inline function fastpow(x::Number, n::AbstractFloat)
     isinteger(n) && return x^Int(n)
-    x > 0 && return exp(log(x) * n)
+    # The plain value decides: a dual number at zero with a positive partial compares
+    # greater than zero, and `log` of it gives a NaN derivative.
+    _plain(x) > 0 && return exp(log(x) * n)
     return x^n
 end
 

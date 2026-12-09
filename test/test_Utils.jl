@@ -12,6 +12,8 @@ import GeoParams: fastpow, pow_check, find_ind, find_max_tuple, max_length_tuple
     @test fastpow(2.0, 3.0) == 8.0                     # integer-valued float -> x^Int(n)
     @test fastpow(2.0, 2.5) ≈ exp(log(2.0) * 2.5)      # positive base -> exp(log(x)*n)
     @test fastpow(0.0, 2.5) == 0.0                     # non-positive base -> x^n fallback
+    # derivative at a zero base is finite: d(x^2.5)/dx = 0 at x = 0
+    @test GeoParams.ForwardDiff.derivative(x -> fastpow(x, 2.5), 0.0) == 0
 
     # fastpow(::Quantity, ::AbstractFloat)
     @test fastpow((2.0)u"m", 2.0) == (4.0)u"m^2"       # integer-valued float -> x^Int(n)
