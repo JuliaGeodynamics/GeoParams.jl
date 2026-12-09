@@ -31,6 +31,10 @@ end
         @test ForwardDiff.derivative(t -> RC.compute_strain_rate(r; τ = t, args...), τ) ≈
             dεII_dτII(law, τ, args)
     end
+    # a linear law has a finite viscosity at zero strain rate and zero stress
+    lin = to_rcmodel(LinearViscous(; η = 1.0e21))
+    @test RC.compute_viscosity(lin; ε = 0.0, args...) == 1.0e21
+    @test RC.compute_viscosity_parallel(lin; τ = 0.0, args...) == 1.0e21
     @test !RC.viscosity_depends_on_state(to_rcmodel(LinearViscous()))
     @test RC.viscosity_depends_on_state(to_rcmodel(dislocation))
 end
