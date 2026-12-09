@@ -64,3 +64,28 @@ end
     @test to_rcmodel(soft, (; EII = 1.0)).C ≈ 0
     @test to_rcmodel(DruckerPragerCap(; Ψ = 10, softening_Ψ = LinearSoftening(0.0, 10.0, 0.0, 1.0)), (; EII = 1.0)).ψ ≈ 0
 end
+
+@testset "composite conversion" begin
+    m = to_rcmodel(CompositeRheology(LinearViscous(), ConstantElasticity()))
+    @test m isa RC.SeriesModel
+    @test size(m) == (2, 0)
+    @test m.leafs[1] isa RC.AbstractViscosity
+    @test m.leafs[2] isa RM.IncompressibleElasticity
+
+    m = to_rcmodel(CompositeRheology(LinearViscous(), Parallel(LinearViscous(; η = 1.0e21), ConstantElasticity())))
+    @test size(m) == (1, 1)
+    @test m.branches[1] isa RC.ParallelModel
+    @test size(m.branches[1]) == (2, 0)
+
+    # args reach every element
+    soft = DruckerPrager(; ϕ = 30, softening_ϕ = LinearSoftening(15.0, 30.0, 0.0, 1.0))
+    m = to_rcmodel(CompositeRheology(LinearViscous(), soft), (; EII = 1.0))
+    @test m.leafs[2].ϕ ≈ 15
+
+    mp = SetMaterialParams(; Phase = 1, CompositeRheology = CompositeRheology(LinearViscous(), ConstantElasticity()))
+    @test to_rcmodel(mp) isa RC.SeriesModel
+    @test_throws "has no RheologyCalculator equivalent" to_rcmodel(SetMaterialParams(; Phase = 1))
+
+    inverse = InverseCreepLaw(LinearViscous(), LinearViscous())
+    @test_throws "has no RheologyCalculator equivalent" to_rcmodel(CompositeRheology(LinearViscous(), inverse))
+end

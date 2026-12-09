@@ -11,5 +11,6 @@ to_rcmodel(x, args::NamedTuple = (;)) =
 
 include("viscous.jl")
 include("elastic_plastic.jl")
+include("composite.jl")
 
 end
