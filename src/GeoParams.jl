@@ -770,4 +770,35 @@ export get_G, get_Kb
 const get_shearmodulus = get_G
 const get_bulkmodulus = get_Kb
 
+# RheologyCalculator.jl bridge: stubs implemented in the
+# `GeoParamsRheologyCalculatorExt` package extension, which loads with `RheologyCalculator`.
+
+"""
+    to_rcmodel(x, args::NamedTuple = (;))
+
+Converts the GeoParams rheology `x` into the equivalent RheologyCalculator.jl element or
+composite model. Creep laws are wrapped and keep their GeoParams flow law; elasticity and
+plasticity become native RheologyCalculator elements; `CompositeRheology` becomes a
+`SeriesModel` and `Parallel` becomes a `ParallelModel`.
+
+`args` supplies state-dependent parameters evaluated at conversion time, such as the
+accumulated plastic strain `EII` used by strain softening.
+
+Requires `using RheologyCalculator`. Throws an `ArgumentError` for types without an equivalent.
+"""
+function to_rcmodel end
+
+"""
+    compute_τII_rc(c, εII, args; kwargs...)
+
+Computes the second invariant of the deviatoric stress of rheology `c` at strain-rate
+invariant `εII` with RheologyCalculator.jl, using the same `args` as [`compute_τII`](@ref)
+(`T`, `P`, `dt`, `τII_old`, `P_old`, …). `kwargs` are passed to `RheologyCalculator.solve`.
+
+Requires `using RheologyCalculator`.
+"""
+function compute_τII_rc end
+
+export to_rcmodel, compute_τII_rc
+
 end # module GeoParams
