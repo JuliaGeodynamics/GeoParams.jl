@@ -5,6 +5,7 @@ public import GeoParamsSpec.CreepLaw.Dislocation
 public import GeoParamsSpec.CreepLaw.Diffusion
 public import GeoParamsSpec.TensorAlgebra
 public import GeoParamsSpec.Plasticity.DruckerPrager
+public import GeoParamsSpec.Plasticity.DruckerPragerCap
 public import GeoParamsSpec.MeltFraction
 public import GeoParamsSpec.Elasticity
 public import GeoParamsSpec.Composite
