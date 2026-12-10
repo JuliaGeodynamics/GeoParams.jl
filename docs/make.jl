@@ -79,9 +79,11 @@ makedocs(;
     ],
 )
 
-DocumenterVitepress.deploydocs(
-    repo = "github.com/JuliaGeodynamics/GeoParams.jl",
-    devbranch = "main",
-    branch = "gh-pages",
-    push_preview = true,
-)
+if get(ENV, "DOCS_BUILD_ONLY", "false") != "true"
+    DocumenterVitepress.deploydocs(
+        repo = "github.com/JuliaGeodynamics/GeoParams.jl",
+        devbranch = "main",
+        branch = "gh-pages",
+        push_preview = true,
+    )
+end

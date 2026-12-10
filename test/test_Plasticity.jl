@@ -364,7 +364,7 @@ using LaTeXStrings
 
         # test cohesion perturbation
         @test compute_yieldfunction(p, (τII = τII, P = P, perturbation_C = 1.0)) ≈ 1.0991085617509069e7  # no perturbation
-        @test compute_yieldfunction(p, (τII = τII, P = P, perturbation_C = 0.0)) ≈ 2.2490074976691682e7  # cohesion = 0.0
+        @test compute_yieldfunction(p, (τII = τII, P = P, perturbation_C = 0.0)) ≈ 1.95e7  # cohesion and pT = 0.0
         @test compute_yieldfunction(p, (τII = τII, P = P, perturbation_C = 0.5)) ≈ 1.5169872981077807e7  # midway
 
         args_f = (P = P, τII = τII, Pf = 0.5e6)
