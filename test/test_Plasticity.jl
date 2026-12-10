@@ -364,7 +364,7 @@ using LaTeXStrings
 
         # test cohesion perturbation
         @test compute_yieldfunction(p, (τII = τII, P = P, perturbation_C = 1.0)) ≈ 1.0991085617509069e7  # no perturbation
-        @test compute_yieldfunction(p, (τII = τII, P = P, perturbation_C = 0.0)) ≈ 2.2490074976691682e7  # cohesion = 0.0
+        @test compute_yieldfunction(p, (τII = τII, P = P, perturbation_C = 0.0)) ≈ 1.95e7  # cohesion and pT = 0.0
         @test compute_yieldfunction(p, (τII = τII, P = P, perturbation_C = 0.5)) ≈ 1.5169872981077807e7  # midway
 
         args_f = (P = P, τII = τII, Pf = 0.5e6)
@@ -593,6 +593,19 @@ using LaTeXStrings
         sC = LinearSoftening(0.0e0, 1.0e7, 0.0e0, 1.0e0)
         sϕ = LinearSoftening(15.0e0, 30.0e0, 0.0e0, 1.0e0)
         sΨ = LinearSoftening(0.0e0, 20.0e0, 0.0e0, 1.0e0)
+
+        p_soft = DruckerPragerCap(; C = 1.0e7, pT = -5.0e6, softening_C = sC)
+        p_equiv = DruckerPragerCap(; C = 5.0e6, pT = -2.5e6)
+        cap_args = (; P = -1.0e6, τII = 1.0e6, EII = 0.5)
+        @test compute_yieldfunction(p_soft; cap_args...) ≈ compute_yieldfunction(p_equiv; cap_args...)
+        @test compute_flowpotential(p_soft; cap_args...) ≈ compute_flowpotential(p_equiv; cap_args...)
+        @test ∂Q∂P(p_soft, cap_args.P; τII = cap_args.τII, EII = cap_args.EII) ≈ ∂Q∂P(p_equiv, cap_args.P; τII = cap_args.τII)
+        @test ∂Q∂τII(p_soft, cap_args.τII; P = cap_args.P, EII = cap_args.EII) ≈ ∂Q∂τII(p_equiv, cap_args.τII; P = cap_args.P)
+        @test ∂F∂P(p_soft, cap_args.P; τII = cap_args.τII, EII = cap_args.EII) ≈ ∂F∂P(p_equiv, cap_args.P; τII = cap_args.τII)
+        @test ∂F∂τII(p_soft, cap_args.τII; P = cap_args.P, EII = cap_args.EII) ≈ ∂F∂τII(p_equiv, cap_args.τII; P = cap_args.P)
+        @test compute_yieldfunction(p_soft; cap_args..., perturbation_C = 0.8) ≈ compute_yieldfunction(DruckerPragerCap(; C = 4.0e6, pT = -2.0e6); cap_args...)
+        @test all(isfinite, GeoParams.ConstitutiveRelationships._soften_cap_cohesion(DruckerPragerCap(; C = 0.0, pT = 0.0), 0.5, 1.0, 0.0, 0.0))
+
         for ps in (
                 DruckerPragerCap(; Ψ = 20.0, softening_C = sC),
                 DruckerPragerCap(; Ψ = 20.0, softening_ϕ = sϕ),

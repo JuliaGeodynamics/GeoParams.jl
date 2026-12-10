@@ -27,6 +27,8 @@ with `η_vp` providing Duvaut-Lions (Duretz-type) viscoplastic regularisation.
 - `η_vp::T`: The Duvaut-Lions regularisation viscosity for the plasticity model.
 - `pT::T`: The tensile strength (should be < 0).
 
+When cohesion softens, `pT` is scaled by the same cohesion ratio to preserve the cap geometry.
+
 # Example
 ```jldoctest
 julia> pl = DruckerPragerCap(ϕ=30, C=10e6Pa, pT=-1e5Pa)
@@ -136,6 +138,13 @@ Compute smooth tensile-cap parameters from Popov et al. (2025).
     return (; k, kq, c, a, b, py, Ry, pd, τd, pq, Rf, pdf, sdf, normvRf)
 end
 
+@inline function _soften_cap_cohesion(s, EII, perturbation_C, C, pT)
+    C = s.softening_C(EII, C) * perturbation_C
+    C₀ = convert_precision(precision_of(C), s.C.val)
+    pT *= iszero(C₀) ? one(C) : C / C₀
+    return C, pT
+end
+
 @inline ismode2_yield(py, pd, τd, τII, P) = τII * (py - pd) ≥ τd * (py - P)
 @inline ismode2_flowpotential(pq, pd, τd, τII, P) = τII * (pq - pd) ≥ τd * (pq - P)
 
@@ -203,11 +212,10 @@ function (s::DruckerPragerCap)(;
     @unpack_val Tc sinϕ, cosϕ, sinΨ, ϕ, Ψ, C, pT = s
     ϕ = s.softening_ϕ(EII, ϕ)
     Ψ = s.softening_Ψ(EII, Ψ)
-    C = s.softening_C(EII, C)
-    C *= perturbation_C
 
     sinϕ, cosϕ = iszero(EII) ? (sinϕ, cosϕ) : sincosd(ϕ)
     sinΨ = iszero(EII) ? sinΨ : sind(Ψ)
+    C, pT = _soften_cap_cohesion(s, EII, perturbation_C, C, pT)
     cp = compute_tensile_cap(sinϕ, cosϕ, sinΨ, C, pT)
 
     F = compute_F(cp.k, cp.c, cp.py, cp.a, cp.Ry, cp.pd, cp.τd, τII, P - Pf)
@@ -220,8 +228,8 @@ function (s::DruckerPragerCap{_T, U, U1, U2, NoSoftening, NoSoftening, NoSofteni
     Tc = precision_of(P)
     τII, Pf, EII, perturbation_C = convert_precision(Tc, (τII, Pf, EII, perturbation_C))
     @unpack_val Tc sinϕ, cosϕ, sinΨ, ϕ, Ψ, C, pT = s
-    C *= perturbation_C
 
+    C, pT = _soften_cap_cohesion(s, EII, perturbation_C, C, pT)
     cp = compute_tensile_cap(sinϕ, cosϕ, sinΨ, C, pT)
 
     F = compute_F(cp.k, cp.c, cp.py, cp.a, cp.Ry, cp.pd, cp.τd, τII, P - Pf)
@@ -235,9 +243,9 @@ function (s::DruckerPragerCap{_T, U, U1, U2, NoSoftening, NoSoftening, S3})(;
     τII, Pf, EII, perturbation_C = convert_precision(Tc, (τII, Pf, EII, perturbation_C))
     @unpack_val Tc sinϕ, cosϕ, sinΨ, ϕ, Ψ, C, pT = s
     Ψ = s.softening_Ψ(EII, Ψ)
-    C *= perturbation_C
     sinΨ = iszero(EII) ? sinΨ : sind(Ψ)
 
+    C, pT = _soften_cap_cohesion(s, EII, perturbation_C, C, pT)
     cp = compute_tensile_cap(sinϕ, cosϕ, sinΨ, C, pT)
 
     F = compute_F(cp.k, cp.c, cp.py, cp.a, cp.Ry, cp.pd, cp.τd, τII, P - Pf)
@@ -250,11 +258,10 @@ function (s::DruckerPragerCap{_T, U, U1, U2, NoSoftening, S2, S3})(;
     Tc = precision_of(P)
     τII, Pf, EII, perturbation_C = convert_precision(Tc, (τII, Pf, EII, perturbation_C))
     @unpack_val Tc sinϕ, cosϕ, sinΨ, ϕ, Ψ, C, pT = s
-    C = s.softening_C(EII, C)
     Ψ = s.softening_Ψ(EII, Ψ)
-    C *= perturbation_C
     sinΨ = iszero(EII) ? sinΨ : sind(Ψ)
 
+    C, pT = _soften_cap_cohesion(s, EII, perturbation_C, C, pT)
     cp = compute_tensile_cap(sinϕ, cosϕ, sinΨ, C, pT)
 
     F = compute_F(cp.k, cp.c, cp.py, cp.a, cp.Ry, cp.pd, cp.τd, τII, P - Pf)
@@ -267,9 +274,8 @@ function (s::DruckerPragerCap{_T, U, U1, U2, NoSoftening, S2, NoSoftening})(;
     Tc = precision_of(P)
     τII, Pf, EII, perturbation_C = convert_precision(Tc, (τII, Pf, EII, perturbation_C))
     @unpack_val Tc sinϕ, cosϕ, sinΨ, ϕ, Ψ, C, pT = s
-    C = s.softening_C(EII, C)
-    C *= perturbation_C
 
+    C, pT = _soften_cap_cohesion(s, EII, perturbation_C, C, pT)
     cp = compute_tensile_cap(sinϕ, cosϕ, sinΨ, C, pT)
 
     F = compute_F(cp.k, cp.c, cp.py, cp.a, cp.Ry, cp.pd, cp.τd, τII, P - Pf)
@@ -283,10 +289,9 @@ function (s::DruckerPragerCap{_T, U, U1, U2, S1, S2, NoSoftening})(;
     τII, Pf, EII, perturbation_C = convert_precision(Tc, (τII, Pf, EII, perturbation_C))
     @unpack_val Tc sinϕ, cosϕ, sinΨ, ϕ, Ψ, C, pT = s
     ϕ = s.softening_ϕ(EII, ϕ)
-    C = s.softening_C(EII, C)
-    C *= perturbation_C
 
     sinϕ, cosϕ = iszero(EII) ? (sinϕ, cosϕ) : sincosd(ϕ)
+    C, pT = _soften_cap_cohesion(s, EII, perturbation_C, C, pT)
     cp = compute_tensile_cap(sinϕ, cosϕ, sinΨ, C, pT)
 
     F = compute_F(cp.k, cp.c, cp.py, cp.a, cp.Ry, cp.pd, cp.τd, τII, P - Pf)
@@ -300,9 +305,9 @@ function (s::DruckerPragerCap{_T, U, U1, U2, S1, NoSoftening, NoSoftening})(;
     τII, Pf, EII, perturbation_C = convert_precision(Tc, (τII, Pf, EII, perturbation_C))
     @unpack_val Tc sinϕ, cosϕ, sinΨ, ϕ, Ψ, C, pT = s
     ϕ = s.softening_ϕ(EII, ϕ)
-    C *= perturbation_C
 
     sinϕ, cosϕ = iszero(EII) ? (sinϕ, cosϕ) : sincosd(ϕ)
+    C, pT = _soften_cap_cohesion(s, EII, perturbation_C, C, pT)
     cp = compute_tensile_cap(sinϕ, cosϕ, sinΨ, C, pT)
 
     F = compute_F(cp.k, cp.c, cp.py, cp.a, cp.Ry, cp.pd, cp.τd, τII, P - Pf)
@@ -317,10 +322,10 @@ function (s::DruckerPragerCap{_T, U, U1, U2, S1, NoSoftening, S3})(;
     @unpack_val Tc sinϕ, cosϕ, sinΨ, ϕ, Ψ, C, pT = s
     ϕ = s.softening_ϕ(EII, ϕ)
     Ψ = s.softening_Ψ(EII, Ψ)
-    C *= perturbation_C
 
     sinϕ, cosϕ = iszero(EII) ? (sinϕ, cosϕ) : sincosd(ϕ)
     sinΨ = iszero(EII) ? sinΨ : sind(Ψ)
+    C, pT = _soften_cap_cohesion(s, EII, perturbation_C, C, pT)
     cp = compute_tensile_cap(sinϕ, cosϕ, sinΨ, C, pT)
 
     F = compute_F(cp.k, cp.c, cp.py, cp.a, cp.Ry, cp.pd, cp.τd, τII, P - Pf)
@@ -386,10 +391,9 @@ function compute_flowpotential(
     @unpack_val Tc sinϕ, cosϕ, sinΨ, ϕ, Ψ, C, pT = s
     ϕ = s.softening_ϕ(EII, ϕ)
     Ψ = s.softening_Ψ(EII, Ψ)
-    C = s.softening_C(EII, C)
-    C *= perturbation_C
     sinϕ, cosϕ = iszero(EII) ? (sinϕ, cosϕ) : sincosd(ϕ)
     sinΨ = iszero(EII) ? sinΨ : sind(Ψ)
+    C, pT = _soften_cap_cohesion(s, EII, perturbation_C, C, pT)
     cp = compute_tensile_cap(sinϕ, cosϕ, sinΨ, C, pT)
 
     Q = compute_Q(cp, τII, P - Pf)
@@ -434,12 +438,11 @@ end
     @unpack_val Tc sinϕ, cosϕ, sinΨ, ϕ, Ψ, C, pT = s
     ϕ = s.softening_ϕ(EII, ϕ)
     Ψ = s.softening_Ψ(EII, Ψ)
-    C = s.softening_C(EII, C)
-    C *= perturbation_C
 
     sinϕ, cosϕ = iszero(EII) ? (sinϕ, cosϕ) : sincosd(ϕ)
     sinΨ = iszero(EII) ? sinΨ : sind(Ψ)
 
+    C, pT = _soften_cap_cohesion(s, EII, perturbation_C, C, pT)
     cp = compute_tensile_cap(sinϕ, cosϕ, sinΨ, C, pT)
     _, Ap = _Aτ_Ap(cp, τII, P - Pf)
     return -Ap  # ∂Q/∂P = -Ap
@@ -459,11 +462,10 @@ end
     @unpack_val Tc sinϕ, cosϕ, sinΨ, ϕ, Ψ, C, pT = s
     ϕ = s.softening_ϕ(EII, ϕ)
     Ψ = s.softening_Ψ(EII, Ψ)
-    C = s.softening_C(EII, C)
-    C *= perturbation_C
     sinϕ, cosϕ = iszero(EII) ? (sinϕ, cosϕ) : sincosd(ϕ)
     sinΨ = iszero(EII) ? sinΨ : sind(Ψ)
 
+    C, pT = _soften_cap_cohesion(s, EII, perturbation_C, C, pT)
     cp = compute_tensile_cap(sinϕ, cosϕ, sinΨ, C, pT)
     Aτ, _ = _Aτ_Ap(cp, τII, P - Pf)
     return Aτ
@@ -482,10 +484,9 @@ end
     @unpack_val Tc sinϕ, cosϕ, sinΨ, ϕ, Ψ, C, pT = s
     ϕ = s.softening_ϕ(EII, ϕ)
     Ψ = s.softening_Ψ(EII, Ψ)
-    C = s.softening_C(EII, C)
-    C *= perturbation_C
     sinϕ, cosϕ = iszero(EII) ? (sinϕ, cosϕ) : sincosd(ϕ)
     sinΨ = iszero(EII) ? sinΨ : sind(Ψ)
+    C, pT = _soften_cap_cohesion(s, EII, perturbation_C, C, pT)
     cp = compute_tensile_cap(sinϕ, cosϕ, sinΨ, C, pT)
 
     if ismode2_yield(cp.py, cp.pd, cp.τd, τII, P - Pf)
@@ -509,11 +510,10 @@ end
     @unpack_val Tc sinϕ, cosϕ, sinΨ, ϕ, Ψ, C, pT = s
     ϕ = s.softening_ϕ(EII, ϕ)
     Ψ = s.softening_Ψ(EII, Ψ)
-    C = s.softening_C(EII, C)
-    C *= perturbation_C
     sinϕ, cosϕ = iszero(EII) ? (sinϕ, cosϕ) : sincosd(ϕ)
     sinΨ = iszero(EII) ? sinΨ : sind(Ψ)
 
+    C, pT = _soften_cap_cohesion(s, EII, perturbation_C, C, pT)
     cp = compute_tensile_cap(sinϕ, cosϕ, sinΨ, C, pT)
 
     if ismode2_yield(cp.py, cp.pd, cp.τd, τII, (P - Pf))

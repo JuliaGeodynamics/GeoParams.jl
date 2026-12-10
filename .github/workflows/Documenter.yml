@@ -23,6 +23,9 @@ concurrency:
 
 jobs:
   build:
+    concurrency:
+      group: docs-deploy-${{ github.repository }}
+      cancel-in-progress: false
     permissions:
       contents: write
       pull-requests: read
