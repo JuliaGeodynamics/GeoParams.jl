@@ -18,22 +18,58 @@ export AbstractPlasticity,
     ∂F∂τII, ∂F∂P, ∂F∂λ,
     compute_εII
 
-# Called on the new law by the inner constructors, so that every way of building or copying a law
-# passes through it. The dilation angle may be negative, for compaction.
+# The checks below are called on the new law by the inner constructors, so that every way of building or
+# copying a law passes through them. The dilation angle may be negative, for compaction.
 function check_angles(p::AbstractPlasticity)
     ϕ, Ψ = NumValue(p.ϕ), NumValue(p.Ψ)
     0 ≤ ϕ < 90 ||
         throw(ArgumentError("$(nameof(typeof(p))) requires a friction angle 0 ≤ ϕ < 90 in degrees; got ϕ = $ϕ"))
     isfinite(Ψ) ||
         throw(ArgumentError("$(nameof(typeof(p))) requires a finite dilation angle Ψ; got Ψ = $Ψ"))
+    check_precomputed(p, :sinϕ, sind(ϕ), ϕ)
+    check_precomputed(p, :cosϕ, cosd(ϕ), ϕ)
+    check_precomputed(p, :sinΨ, sind(Ψ), Ψ)
+    check_precomputed(p, :cosΨ, cosd(Ψ), Ψ)
+    ϕmin, ϕmax = softened_range(p.softening_ϕ, ϕ)
+    0 ≤ ϕmin && ϕmax < 90 ||
+        throw(ArgumentError("$(nameof(typeof(p))) requires 0 ≤ ϕ < 90 at every friction angle that softening_ϕ gives; got ϕ between $ϕmin and $ϕmax"))
     return nothing
 end
+
+# The field `name` holds the sine or cosine `expected` of `angle` in degrees. The tolerance admits a law
+# whose fields were rounded separately to Float32.
+function check_precomputed(p, name, expected, angle)
+    tol = 16 * eps(Float32) * max(1, deg2rad(abs(angle)))
+    abs(NumValue(getfield(p, name)) - expected) ≤ tol ||
+        throw_parameter(p, name, "$name = $expected for the angle $angle, from which it is computed if not given")
+    return nothing
+end
+
+# A NaN cohesion compares as never yielding. An infinite one is a law that does not yield.
+check_cohesion(p) = isnan(NumValue(p.C)) ? throw_parameter(p, :C, "a cohesion C that is a number") : nothing
+
+# Smallest and largest value that `softening` gives to a parameter of value `x` at any accumulated
+# strain. These laws are monotonic in the strain, so both lie at its ends. At zero strain the stored
+# value `x` is used as well.
+function softened_range(softening::Union{LinearSoftening, NonLinearSoftening, DecaySoftening}, x)
+    x₀, x∞ = softening(zero(x), x), softening(oftype(x, Inf), x)
+    return min(x, x₀, x∞), max(x, x₀, x∞)
+end
+softened_range(::AbstractSoftening, x) = (x, x)
 
 # `x / τII`, or zero at zero stress. Only the value of a dual number is tested, since the partials of
 # the invariant are NaN there.
 @inline function divide_by_invariant(x, τII)
     r = x / τII
     return ifelse(iszero(_plain(τII)), zero(r), r)
+end
+
+# Sine of the friction angle in effect at the accumulated strain `EII`, in the precision `Tc`, as in the
+# yield functions: of the stored angle at zero strain.
+@inline function _softened_sinϕ(p, ::Type{Tc}, EII) where {Tc}
+    @unpack_val Tc ϕ, sinϕ = p
+    EII = convert_precision(Tc, EII)
+    return p.softening_ϕ isa NoSoftening || iszero(EII) ? sinϕ : sind(p.softening_ϕ(EII, ϕ))
 end
 
 include("DruckerPrager.jl")    # DP plasticity
@@ -49,7 +85,8 @@ Returns the gradient of the plastic flow potential `Q` with respect to the devia
 
 For [`DruckerPrager`](@ref) and [`DruckerPrager_regularised`](@ref), an optional keyword `τII` reuses a
 previously computed second invariant of `τij`. At zero stress, the apex of the cone, `Q` has no gradient and zeros
-are returned by convention. [`DruckerPragerCap`](@ref) follows the same convention.
+are returned by convention. [`DruckerPragerCap`](@ref) follows the same convention on its shear branch; on the
+tensile cap `Q` is smooth at zero stress and zero is its gradient.
 
 Keyword arguments (e.g. `P`, `Pf`, `EII`, `perturbation_C`) are forwarded to the component functions
 and define the state at which the gradient is evaluated.
@@ -88,7 +125,8 @@ function ∂F∂τII end
 """
     ∂F∂P(p::AbstractPlasticity, args; kwargs...)
 
-Returns the derivative of the yield function `F` with respect to pressure, ``\\partial F/\\partial P``.
+Returns the derivative of the yield function `F` with respect to pressure, ``\\partial F/\\partial P``, at the
+state given by the keyword arguments. The accumulated strain `EII` softens the friction angle as in `F`.
 """
 function ∂F∂P end
 

@@ -12,7 +12,7 @@ import ForwardDiff
         # DruckerPrager ---------
         p = DruckerPrager()
         info = param_info(p)
-        @test info.Equation === L"$F = \\tau_{II} - \\cos(ϕ)C - \\sin(ϕ)(P-P_f); Q=\\tau_{II} - \\sin(Ψ)(P-P_f)$"
+        @test info.Equation === L"$F = \tau_{II} - \cos(ϕ)C - \sin(ϕ)(P-P_f); Q=\tau_{II} - \sin(Ψ)(P-P_f)$"
         @test sprint(show, p) == "Drucker-Prager plasticity with: C = 1.0e7 Pa, ϕ = 30.0ᵒ, Ψ = 0.0ᵒ"
         @test isbits(p)
         @test NumValue(p.ϕ) == 30
@@ -174,7 +174,7 @@ import ForwardDiff
         # DruckerPrager_regularised ---------
         p = DruckerPrager_regularised()
         info = param_info(p)
-        @test info.Equation === L"$F = \\tau_{II} - \\cos(ϕ)C - \\sin(ϕ)(P-P_f) - 2η_vpε̇II_pl ; Q=\\tau_{II} - \\sin(Ψ)(P-P_f)$"
+        @test info.Equation === L"$F = \tau_{II} - \cos(ϕ)C - \sin(ϕ)(P-P_f) - 2\eta_{vp}\dot{\varepsilon}^{pl}_{II}; Q=\tau_{II} - \sin(Ψ)(P-P_f)$"
         @test sprint(show, p) == "Regularized Drucker-Prager plasticity with: C = 1.0e7 Pa, ϕ = 30.0ᵒ, Ψ = 0.0ᵒ, η_vp=1.0e20 Pa s"
         @test isbits(p)
         @test NumValue(p.ϕ) == 30
@@ -916,4 +916,171 @@ end
             @test compute_yieldfunction(p; P = -1.0e7, τII = 0.0, EII) ≈ 0 atol = 1.0
         end
     end
+end
+
+@testset "DruckerPragerCap flow potential for a dilation angle of either sign" begin
+    CR = GeoParams.MaterialParameters.ConstitutiveRelationships
+    for Ψ in (-80, -45, -10, 0, 10, 60), ϕ in (0, 10, 30, 60)
+        p = DruckerPragerCap(; ϕ, Ψ)
+        Q(P, τII) = compute_flowpotential(p; P, τII)
+        F(P, τII) = compute_yieldfunction(p; P, τII)
+        cap = CR._softened_cap(p, Float64, 0.0, 1.0)
+        for τII in (1.0e5, 1.0e7, 3.0e7)
+            # Q and its gradient are continuous on the ray through the delimiter point, F on its own ray
+            for (f, P₀, dfdP, dfdτ) in (
+                    (Q, cap.pq - cap.kq * τII, P -> ∂Q∂P(p, P; τII), P -> 2 * ∂Q∂τII(p, τII; P)),
+                    (F, cap.py - cap.k * τII, P -> ∂F∂P(p, P; τII), P -> ∂F∂τII(p, τII; P)),
+                )
+                @test f(P₀ - 1.0, τII) ≈ f(P₀ + 1.0, τII) atol = 2.1
+                @test dfdP(P₀ - 1.0) ≈ dfdP(P₀ + 1.0) atol = 1.0e-4
+                @test dfdτ(P₀ - 1.0) ≈ dfdτ(P₀ + 1.0) atol = 1.0e-4
+            end
+            for P in (-3.0e7, 0.0, 8.0e6, 6.0e7)
+                @test ∂Q∂P(p, P; τII) ≈ (Q(P + 1, τII) - Q(P - 1, τII)) / 2 atol = 1.0e-6
+                @test 2 * ∂Q∂τII(p, τII; P) ≈ (Q(P, τII + 1) - Q(P, τII - 1)) / 2 atol = 1.0e-6
+            end
+        end
+    end
+    # P = 8e6 lies above the pressure pd of the delimiter point and still on the cap
+    p = DruckerPragerCap(; Ψ = -10)
+    @test CR._softened_cap(p, Float64, 0.0, 1.0).pd < 8.0e6
+    @test ∂Q∂P(p, 8.0e6; τII = 3.0e7) ≈ 0.08638248782804749
+end
+
+@testset "friction and dilation angles under softening" begin
+    for law in (DruckerPrager, DruckerPrager_regularised, DruckerPragerCap)
+        for softening_ϕ in (
+                LinearSoftening(-10.0, 30.0, 0.0, 1.0),
+                LinearSoftening(95.0, 30.0, 0.0, 1.0),
+                NonLinearSoftening(; ξ₀ = 30.0, Δ = 40.0),
+                NonLinearSoftening(; ξ₀ = 100.0, Δ = 70.0),
+                DecaySoftening(; n = -0.1),
+            )
+            @test_throws "0 ≤ ϕ < 90 at every friction angle" law(; softening_ϕ)
+        end
+        for softening_ϕ in (LinearSoftening(0.0, 30.0, 0.0, 1.0), NonLinearSoftening(; ξ₀ = 30.0, Δ = 30.0), DecaySoftening())
+            p = law(; softening_ϕ)
+            @test nondimensionalize(p, GEO_units()) isa law
+            @test convert_precision(Float32, p) isa law
+        end
+    end
+    @test_throws "finite dilation angle at every" DruckerPragerCap(; Ψ = 10, softening_Ψ = NonLinearSoftening(; ξ₀ = NaN))
+    @test_throws "finite dilation angle at every" DruckerPragerCap(; Ψ = 10, softening_Ψ = DecaySoftening(; n = -0.1))
+    @test DruckerPragerCap(; Ψ = 10, softening_Ψ = LinearSoftening(-5.0, 10.0, 0.0, 1.0)) isa DruckerPragerCap
+end
+
+@testset "precomputed sines and cosines" begin
+    for law in (DruckerPrager, DruckerPrager_regularised, DruckerPragerCap)
+        for (name, value) in ((:sinϕ, -0.5), (:sinϕ, 0.51), (:sinϕ, NaN), (:cosϕ, 0.5), (:sinΨ, 0.1), (:cosΨ, 0.0))
+            @test_throws ArgumentError law(; ϕ = 30, name => value)
+        end
+        @test_throws "requires sinϕ = " law(; ϕ = 30, sinϕ = -0.5)
+        for T in (Float32, Float64), ϕ in T.((0, 1, 30, 89)), Ψ in T.((-170, -10, 0, 33.3, 1000.1))
+            p = law(; ϕ, Ψ)
+            @test law(; ϕ, Ψ, sinϕ = sind(ϕ), cosϕ = cosd(ϕ), sinΨ = sind(Ψ), cosΨ = cosd(Ψ)) == p
+            @test convert_precision(Float32, p) isa law
+        end
+    end
+end
+
+@testset "cohesion and regularization viscosity" begin
+    for law in (DruckerPrager, DruckerPrager_regularised)
+        @test_throws "C that is a number" law(; C = NaN * Pa)
+        @test compute_yieldfunction(law(; C = Inf * Pa); P = 1.0e6, τII = 1.0e8) == -Inf
+    end
+    for η_vp in (-1.0, NaN, Inf)
+        @test_throws "a finite η_vp ≥ 0" DruckerPrager_regularised(; η_vp = η_vp * Pa * s)
+    end
+    # without regularization the law is Drucker-Prager
+    state = (; P = 1.0e6, τII = 1.0e7)
+    @test compute_yieldfunction(DruckerPrager_regularised(; η_vp = 0.0Pa * s); state..., λ = 1.0e-10) == compute_yieldfunction(DruckerPrager(); state...)
+end
+
+@testset "DruckerPrager_regularised derivatives" begin
+    for T in (Float32, Float64)
+        p = DruckerPrager_regularised(; Ψ = 10, η_vp = 1.0e20Pa * s)
+        P, τII, λ = T(1.0e8), T(1.0e8), T(1.0e-14)
+        F(; kw...) = compute_yieldfunction(p; P, τII, λ, kw...)
+        @test (@inferred ∂F∂λ(p, τII))::T ≈ ForwardDiff.derivative(λ -> F(; λ), λ)
+        @test (@inferred ∂F∂P(p, P))::T ≈ ForwardDiff.derivative(P -> F(; P), P)
+        @test (@inferred ∂F∂τII(p, τII))::T ≈ ForwardDiff.derivative(τII -> F(; τII), τII)
+    end
+end
+
+@testset "pressure derivative of F with a softened friction angle" begin
+    softening_ϕ = LinearSoftening(10.0, 30.0, 0.0, 1.0)
+    for law in (DruckerPrager, DruckerPrager_regularised), T in (Float32, Float64), EII in T.((0, 0.3, 2))
+        for p in (law(), law(; softening_ϕ))
+            d = @inferred ∂F∂P(p, T(1.0e8); EII)
+            @test d isa T
+            @test d ≈ ForwardDiff.derivative(P -> compute_yieldfunction(p; P, τII = T(1.0e8), EII), T(1.0e8))
+            @test ∂F∂P(p, T(1.0e8), (; EII, τII = T(1.0e8))) === d
+        end
+    end
+end
+
+@testset "DruckerPragerCap plastic strain-rate invariant" begin
+    p = DruckerPragerCap(; Ψ = 10)
+    for (P, τII) in ((1.0e8, 1.0e8), (1.0e6, 2.0e7), (-1.0e6, 1.0e6), (1.0e8, 1.0e6)), T in (Float32, Float64)
+        state = (; P = T(P), EII = T(0.1))
+        yields = compute_yieldfunction(p; state..., τII = T(τII)) > 0
+        ε = @inferred compute_εII(p, T(2), T(τII), state)
+        @test ε === (yields ? T(2) * ∂Q∂τII(p, T(τII); state...) : zero(T))
+        @test compute_εII(p, (; λ = T(2), τII = T(τII), state...)) === ε
+        # invariant of the deviatoric plastic strain rate tensor
+        τij = (T(τII), -T(τII), zero(T))
+        ε_ij = 2 .* ∂Q∂τ(p, τij; state...)
+        yields && @test second_invariant(ε_ij[1], ε_ij[2], ε_ij[3] / 2) ≈ ε
+    end
+end
+
+@testset "DruckerPragerCap differentiated at zero stress and at the center of the cap" begin
+    CR = GeoParams.MaterialParameters.ConstitutiveRelationships
+    softening_C = LinearSoftening(0.0, 1.0e7, 0.0, 1.0)
+    for p in (DruckerPragerCap(; Ψ = 10), DruckerPragerCap(; Ψ = -10, softening_C)), T in (Float32, Float64), N in (3, 6)
+        τ₀ = zero(SVector{N, T})
+        kw = (; Pf = T(1.0e5), EII = T(0.2), perturbation_C = T(0.9))
+        # On the cap Q is smooth at zero stress and ∂Q∂τ is linear in the stress
+        P = T(-5.0e4)
+        J = ForwardDiff.jacobian(τ -> ∂Q∂τ(p, τ; P, kw...), τ₀)
+        for i in 1:N
+            e = SVector(ntuple(j -> T(i == j), N))
+            @test J[:, i] ≈ ∂Q∂τ(p, e; P, kw...) rtol = 1.0e-3
+            @test J[i, i] > 0
+        end
+        # on the shear branch zero stress is the apex of the cone
+        @test iszero(ForwardDiff.jacobian(τ -> ∂Q∂τ(p, τ; P = T(1.0e8), kw...), τ₀))
+        @test iszero(∂Q∂τ(p, τ₀; P, kw...))
+    end
+    p = DruckerPragerCap(; Ψ = 10)
+    cap = CR._softened_cap(p, Float64, 0.0, 1.0)
+    for (P, fs) in (
+                (cap.pq, (P -> compute_flowpotential(p; P), P -> ∂Q∂P(p, P), P -> ∂Q∂τII(p, 0.0; P))),
+                (cap.py, (P -> compute_yieldfunction(p; P), P -> ∂F∂P(p, P), P -> ∂F∂τII(p, 0.0; P))),
+            ), f in fs, seed in (1.0, -1.0)
+        d = f(ForwardDiff.Dual(P, seed))
+        @test ForwardDiff.value(d) == f(P)
+        @test isfinite(ForwardDiff.partials(d, 1))
+    end
+end
+
+@testset "in-place routines take numbers or arrays" begin
+    P, τII = [-1.0e5, 1.0e6, 3.0e7], [1.0e6, 1.0e7, 5.0e7]
+    F = similar(P)
+    for (p, kw) in (
+                (DruckerPrager_regularised(), (; Pf = 1.0e5, EII = 0.1, λ = 1.0e-14)),
+                (DruckerPragerCap(), (; Pf = 1.0e5, EII = 0.1)),
+            ), (f!, f) in ((compute_yieldfunction!, compute_yieldfunction), (compute_flowpotential!, compute_flowpotential))
+        f === compute_flowpotential && !(p isa DruckerPragerCap) && continue
+        f!(F, p; P, τII, kw...)
+        @test F == [f(p; P = P[i], τII = τII[i], kw...) for i in 1:3]
+        @test_throws DimensionMismatch f!(F, p; P, τII, Pf = zeros(2))
+    end
+end
+
+@testset "plastic multiplier with dilation in incompressible elasticity" begin
+    CR = GeoParams.MaterialParameters.ConstitutiveRelationships
+    p = DruckerPrager(; Ψ = 10)
+    @test iszero(CR.lambda(1.0e6, p, 1.0e20, 1.0e19; K = Inf, dt = 1.0))
+    @test isnan(CR.lambda(1.0e6, p, 1.0e20, 1.0e19; K = Inf, dt = 0.0))
 end

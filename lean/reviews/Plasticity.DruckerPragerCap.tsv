@@ -1,4 +1,4 @@
-key	3461917b1f3dc56f88d9c496d0a5a59db395b263ce3f1e0bd3fe15b468f517f1
+key	9efed4674f199875e97794b98612a76d840db47780f0760005951546ab30fa9d
 id	verdict	reason
 druckerpragercap-center	FAITHFUL	pT ≤ 0 and C cos ϕ + pT sin ϕ ≥ 0 are enforced by check_tensile_strength. "cap parameters from Popov et al. (2025)": the closed form differs from the expression evaluated. Excludes inv(1 + sina) in Ry and c without cos ϕ.
 druckerpragercap-yield-tangent	FAITHFUL	pT ≤ 0 and C cos ϕ + pT sin ϕ ≥ 0 are enforced by check_tensile_strength. The delimiter lies on the documented line and circle, and the radius is normal to the line there; at the apex the radius is zero and this is trivial. Excludes pd = py - Ry cosa and τd = Ry sina.
