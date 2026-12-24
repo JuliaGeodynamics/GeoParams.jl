@@ -1,0 +1,64 @@
+file	status	detail
+src/ChemicalDiffusion/ChemicalDiffusion.jl	excluded: chemical-diffusion data	includes compute_D, which evaluates that data
+src/CompositeRheologies/CompositeRheologies.jl	excluded: not yet modeled	effective-viscosity and elastic-strain wrappers
+src/CompositeRheologies/CompositeRheologies_print.jl	excluded: no constitutive law	
+src/CompositeRheologies/CompositeRheology.jl	modeled	Composite; not modeled: Newton solve, volumetric strain rate, derivatives, harmonic averages
+src/CompositeRheologies/NonlinearIterations.jl	excluded: Newton iteration	
+src/CompositeRheologies/Parallel.jl	excluded: not yet modeled (WP3.11)	
+src/Computations.jl	excluded: no constitutive law	
+src/ConstitutiveRelationships.jl	excluded: no constitutive law	
+src/CreepLaw/CreepLaw.jl	modeled	Composite, CreepLaw.Diffusion, CreepLaw.Dislocation, CreepLaw.GrainBoundarySliding, CreepLaw.Peierls, CreepLaw.VolumeBoundaryDiffusion; not modeled: ArrheniusType, PowerlawViscous (WP3.1), CorrectionFactor (WP4.2)
+src/CreepLaw/CustomRheology.jl	excluded: no constitutive law	the user supplies the law
+src/CreepLaw/DiffusionCreep.jl	modeled	CreepLaw.Diffusion, Scaling
+src/CreepLaw/DislocationCreep.jl	modeled	CreepLaw.Dislocation, Scaling
+src/CreepLaw/GrainBoundarySliding.jl	modeled	CreepLaw.GrainBoundarySliding
+src/CreepLaw/HerschelBulkley.jl	excluded: not yet modeled (WP3.2)	
+src/CreepLaw/MeltViscosity.jl	excluded: not yet modeled (WP3.3)	ViscosityPartialMelt_Costa_etal_2009 needs erf
+src/CreepLaw/MeltWeakening.jl	excluded: not yet modeled (WP3.1)	
+src/CreepLaw/NonLinearPeierlsCreep.jl	modeled	CreepLaw.Peierls; not modeled: derivative, iterative stress
+src/CreepLaw/PeierlsCreep.jl	modeled	CreepLaw.Peierls; not modeled: derivatives
+src/CreepLaw/Suspension.jl	excluded: not yet modeled (WP3.2)	
+src/CreepLaw/VolumeBoundaryDiffusionCreep.jl	modeled	CreepLaw.VolumeBoundaryDiffusion
+src/Density/Density.jl	excluded: not yet modeled (WP3.4 and WP3.5)	
+src/Elasticity/Elasticity.jl	modeled	Elasticity; not modeled: compute_p, volumetric derivatives, effective strain rate
+src/Energy/Conductivity.jl	excluded: not yet modeled (WP3.7)	
+src/Energy/Energy.jl	excluded: no constitutive law	
+src/Energy/HeatCapacity.jl	excluded: not yet modeled (WP3.6)	
+src/Energy/LatentHeat.jl	excluded: constant value	
+src/Energy/RadioactiveHeat.jl	excluded: not yet modeled (WP3.6)	
+src/Energy/Shearheating.jl	excluded: not yet modeled (WP3.6)	
+src/Fragmentation/Fragmentation.jl	excluded: not yet modeled	
+src/Fugacity/WaterFugacity.jl	excluded: not yet modeled	
+src/GeoParams.jl	excluded: no constitutive law	
+src/GravitationalAcceleration/GravitationalAcceleration.jl	excluded: constant value, and DippingGravity needs sincosd	
+src/Interpolations.jl	excluded: interpolation tables	
+src/MaterialParameters.jl	excluded: no constitutive law	
+src/MeltFraction/MeltingParameterization.jl	modeled	MeltFraction; not modeled: MeltingParam_Volatile (needs erfc), MeltingParam_MaficVolatile, SmoothMelting, Vector_MeltingParam
+src/Permeability/Permeability.jl	excluded: not yet modeled (WP3.8)	
+src/PhaseDiagrams/PhaseDiagrams.jl	excluded: phase diagrams	
+src/Plasticity/DruckerPrager.jl	modeled	Plasticity.DruckerPrager; not modeled: yield function with softening, pressure derivatives, plastic strain-rate invariant
+src/Plasticity/DruckerPragerCap.jl	modeled	Plasticity.DruckerPragerCap; not modeled: yield function, potential (WP3.10)
+src/Plasticity/DruckerPrager_regularised.jl	excluded: not yet modeled (WP3.10)	
+src/Plasticity/Plasticity.jl	modeled	Plasticity.DruckerPrager
+src/Plotting/Plotting.jl	excluded: plotting	
+src/Plotting/RheologyFigures.jl	excluded: plotting	
+src/Plotting/StrengthEnvelope.jl	excluded: plotting	
+src/Rheology_Utils.jl	excluded: no constitutive law	
+src/RockClassification/TASclassification.jl	excluded: rock classification	
+src/SeismicVelocity/SeismicVelocity.jl	excluded: seismic velocity	
+src/Softening/Softening.jl	modeled	Softening; not modeled: NonLinearSoftening (needs erfc)
+src/Solubility/Solubility.jl	excluded: not yet modeled	
+src/StrengthEnvelope/StrengthEnvelope.jl	excluded: no constitutive law	one-dimensional profiles built from other laws
+src/StressComputations/StressComputations.jl	excluded: not yet modeled	
+src/Tables.jl	excluded: no constitutive law	
+src/TensorAlgebra/TensorAlgebra.jl	modeled	TensorAlgebra
+src/Traits/density.jl	excluded: no constitutive law	
+src/Traits/rheology.jl	excluded: no constitutive law	
+src/Units.jl	modeled	Scaling; not modeled: dimensionalize
+src/Utils.jl	modeled	Composite; only nreduce, the other helpers hold no constitutive law
+src/Viscosity/Viscosity.jl	excluded: not yet modeled	
+src/ZirconAge/ZirconAges.jl	excluded: zircon ages	
+src/aliases.jl	excluded: no constitutive law	
+src/unpack.jl	excluded: no constitutive law	
+src/ChemicalDiffusion/Data/	excluded: chemical-diffusion data	
+src/CreepLaw/Data/	excluded: no constitutive law	parameter database

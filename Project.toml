@@ -58,6 +58,7 @@ ParallelTestRunner = "2.8"
 ReverseDiff = "1.15"
 Roots = "1.0, 2.0"
 Setfield = "0.5.1, 0.6, 0.7, 0.8, 1.0"
+SHA = "0.7, 1"
 SpecialFunctions = "2.0"
 Static = "0.7,0.8,0.9,1"
 StaticArrays = "1.9.1"
@@ -79,9 +80,10 @@ CairoMakie = "13f3f980-e62b-5c42-98c6-ff1f3baf88f0"
 JET = "c3a54625-cd67-489e-a8e7-0a5a0ff4e31b"
 Makie = "ee78f7c6-11fb-53f2-987a-cfe4a2b5a57a"
 ReverseDiff = "37e2e3b7-166d-5795-8a7a-e32c996b4267"
+SHA = "ea8e919c-243c-51af-8825-aaa63cd721ce"
 Statistics = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 ParallelTestRunner = "d3525ed8-44d0-4b2c-a655-542cee43accc"
 
 [targets]
-test = ["AMDGPU", "Aqua", "CUDA", "Metal", "CairoMakie", "DifferentiationInterface", "JET", "ReverseDiff", "Statistics", "Test", "ParallelTestRunner"]
+test = ["AMDGPU", "Aqua", "CUDA", "Metal", "CairoMakie", "DifferentiationInterface", "JET", "ReverseDiff", "SHA", "Statistics", "Test", "ParallelTestRunner"]
