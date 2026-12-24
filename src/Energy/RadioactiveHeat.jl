@@ -70,7 +70,8 @@ Sets an exponential depth-dependent radioactive
     H_r  = H_0 \\exp \\left( -\\frac{z - z_0}{h_r} \\right)
 ```
 where ``H_0`` is the radioactive heat source [``Watt/m^3``] at ``z=z_0`` which decays with depth over a characteristic distance ``h_r``, which must be
-positive. ``z`` increases with depth. If `h_r` and `z_0` are given in different units, both are stored in m.
+positive. ``z`` increases with depth. `h_r` and `z_0` must both have length units, or both be
+plain numbers; if their units differ, both are stored in m.
 """
 @with_kw_noshow struct ExpDepthDependentRadioactiveHeat{T, U, U1} <:
     AbstractRadioactiveHeat{T}
@@ -84,9 +85,18 @@ positive. ``z`` increases with depth. If `h_r` and `z_0` are given in different 
         return p
     end
 end
-# `h_r` and `z_0` share one unit type. `promote` leaves lengths in the same unit alone and converts others to m.
-_same_unit(h_r::Unitful.Length, z_0::Unitful.Length) = promote(h_r, z_0)
-_same_unit(h_r, z_0) = (h_r, z_0)
+_quantity(x::Number) = x
+_quantity(x::GeoUnit) = Value(x)
+
+# `h_r` and `z_0` share one unit type: lengths in the same unit are left alone, others are converted to m
+function _same_unit(h_r, z_0)
+    a, b = _quantity(h_r), _quantity(z_0)
+    dimension(a) == dimension(b) && dimension(a) in (NoDims, dimension(m)) ||
+        throw(ArgumentError("ExpDepthDependentRadioactiveHeat requires that h_r and z_0 both have length units or both be plain numbers; got h_r = $a, z_0 = $b"))
+    # a nondimensional GeoUnit cannot be converted by its unit
+    scaled = any(x -> x isa GeoUnit && !isdimensional(x), (h_r, z_0))
+    return unit(a) == unit(b) || scaled ? (h_r, z_0) : promote(a, b)
+end
 ExpDepthDependentRadioactiveHeat(H_0, h_r, z_0) =
     promote_construct(ExpDepthDependentRadioactiveHeat, H_0, _same_unit(h_r, z_0)...)
 

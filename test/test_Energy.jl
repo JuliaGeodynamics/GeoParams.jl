@@ -1055,9 +1055,24 @@ end
     @test ExpDepthDependentRadioactiveHeat(; h_r = 10km, z_0 = 0km).h_r.unit == km
     @test ExpDepthDependentRadioactiveHeat(1.0f-6, 1.0f4, 0.0f0) isa ExpDepthDependentRadioactiveHeat{Float32}
     @test ExpDepthDependentRadioactiveHeat(1.0e-6, 10000, 0).h_r.val == 1.0e4
+    # GeoUnits convert like the quantities they hold, also next to one
+    H_0 = GeoUnit(1.0e-6Watt / m^3)
+    for lengths in ((GeoUnit(10km), GeoUnit(500m)), (GeoUnit(10km), 500m), (10km, GeoUnit(500m)), (GeoUnit(10.0f0km), GeoUnit(500.0m)))
+        law = ExpDepthDependentRadioactiveHeat(H_0, lengths...)
+        @test (law.h_r.val, law.h_r.unit, law.z_0.val, law.z_0.unit) == (1.0e4, m, 500.0, m)
+        @test law.h_r.isdimensional
+    end
+    @test ExpDepthDependentRadioactiveHeat(H_0, GeoUnit(10km), GeoUnit(1km)).z_0.unit == km
+    scaled = nondimensionalize(default, GEO_units())
+    @test ExpDepthDependentRadioactiveHeat(scaled.H_0, scaled.h_r, scaled.z_0) === scaled
+    @test_throws "accepts arguments of types" ExpDepthDependentRadioactiveHeat(scaled.H_0, scaled.h_r, GeoUnit(1km))
     # a plain number next to a length has no unit to convert from
-    @test_throws "accepts arguments of types" ExpDepthDependentRadioactiveHeat(; h_r = 10000)
-    @test_throws "accepts arguments of types" ExpDepthDependentRadioactiveHeat(; h_r = 10K)
+    message = "both have length units or both be plain numbers"
+    @test_throws message ExpDepthDependentRadioactiveHeat(; h_r = 10000)
+    @test_throws message ExpDepthDependentRadioactiveHeat(; z_0 = 500.0)
+    @test_throws message ExpDepthDependentRadioactiveHeat(; h_r = 10K)
+    @test_throws message ExpDepthDependentRadioactiveHeat(H_0, GeoUnit(1.0e4), GeoUnit(0m))
+    @test_throws ArgumentError ExpDepthDependentRadioactiveHeat(; h_r = 10000)
     @test_throws "h_r > 0" ExpDepthDependentRadioactiveHeat(; h_r = -10km)
     @test compute_radioactive_heat(default, [0.0], (; T = 900.0)) ≈ [1.0e-6]
 end
