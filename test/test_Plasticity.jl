@@ -2,6 +2,7 @@ using Test
 using GeoParams
 using StaticArrays
 using LaTeXStrings
+import ForwardDiff
 
 @testset "Plasticity.jl" begin
 
@@ -652,6 +653,51 @@ using LaTeXStrings
             )
             @test compute_yieldfunction(ps; P = P, τII = τII, EII = 0.5) isa Number
             @test compute_flowpotential(ps; P = P, τII = τII, EII = 0.5) isa Number
+        end
+    end
+
+    @testset "DruckerPragerCap derivatives in mixed precision" begin
+        softenings = (NoSoftening(), LinearSoftening(0.0, 1.0e7, 0.0, 1.0), DecaySoftening())
+        for softening_C in softenings, T in (Float32, Float64)
+            p = convert_precision(T, DruckerPragerCap(; Ψ = 10.0, softening_C))
+            # shear branch, tensile cap and the center of the cap
+            for (P, τII) in ((1.0e8, 1.0e8), (-5.0e4, 1.0e5), (-1.0e5, 0.0)), T1 in (Float32, Float64), T2 in (Float32, Float64)
+                kw = (; Pf = T2(1.0e3), EII = T2(0.25), perturbation_C = T2(0.9))
+                kw64 = (; Pf = 1.0e3, EII = 0.25, perturbation_C = 0.9)
+                for f in (∂Q∂P, ∂F∂P)
+                    @test (@inferred f(p, T1(P); τII = T2(τII), kw...))::T1 ≈ f(p, P; τII, kw64...) rtol = 1.0e-3
+                end
+                for f in (∂Q∂τII, ∂F∂τII)
+                    @test (@inferred f(p, T1(τII); P = T2(P), kw...))::T1 ≈ f(p, τII; P, kw64...) rtol = 1.0e-3
+                end
+                for τ in ((τII, -τII, 0.0), (0.0, 0.0, 0.0, τII, 0.0, 0.0))
+                    g = @inferred ∂Q∂τ(p, T1.(τ); P = T2(P), kw...)
+                    @test eltype(g) == T1
+                    @test all(isapprox.(g, ∂Q∂τ(p, τ; P, kw64...); rtol = 1.0e-3))
+                end
+            end
+        end
+
+        # dual numbers in the differentiated variable or in the state
+        cap = DruckerPragerCap(; Ψ = 10.0)
+        for (P, τII) in ((1.0e8, 1.0e8), (-5.0e4, 1.0e5))
+            hs = ((P, τII) -> ∂Q∂P(cap, P; τII), (P, τII) -> ∂F∂P(cap, P; τII), (P, τII) -> ∂Q∂τII(cap, τII; P), (P, τII) -> ∂F∂τII(cap, τII; P))
+            for h in hs
+                x, y = P, τII
+                xd, yd = ForwardDiff.Dual(x, 1.0), ForwardDiff.Dual(y, 1.0)
+                dx, dy = cbrt(eps()) * abs(x), cbrt(eps()) * abs(y)
+                @test ForwardDiff.partials(@inferred(h(xd, y)), 1) * x ≈ (h(x + dx, y) - h(x - dx, y)) / 2dx * x atol = 1.0e-6
+                @test ForwardDiff.partials(@inferred(h(x, yd)), 1) * y ≈ (h(x, y + dy) - h(x, y - dy)) / 2dy * y atol = 1.0e-6
+            end
+        end
+
+        # dual numbers in the softening variables
+        for g in (
+                x -> compute_yieldfunction(cap; P = -5.0e4, τII = 1.0e6, perturbation_C = x),
+                x -> compute_flowpotential(cap; P = -5.0e4, τII = 1.0e6, perturbation_C = x),
+                x -> ∂Q∂P(cap, -5.0e4; τII = 1.0e6, perturbation_C = x),
+            )
+            @test ForwardDiff.derivative(g, 0.9) ≈ (g(0.9 + 1.0e-5) - g(0.9 - 1.0e-5)) / 2.0e-5 rtol = 1.0e-6
         end
     end
 

@@ -169,6 +169,8 @@ Compute smooth tensile-cap parameters from Popov et al. (2025).
 
     return (; k, kq, c, a, b, py, Ry, pd, τd, pq, Rf, pdf, sdf, normvRf)
 end
+# The softened strengths may be dual numbers while the angles are not.
+@inline compute_tensile_cap(args::Vararg{Any, 5}) = compute_tensile_cap(promote(args...)...)
 
 @inline function _soften_cap_cohesion(s, EII, perturbation_C, C, pT)
     C = s.softening_C(EII, C) * perturbation_C
@@ -222,12 +224,14 @@ To recover actual derivatives:  ∂Q/∂τII = 2A_τ,  ∂Q/∂P = -A_p.
 @inline function _Aτ_Ap(cp, τII, P)
     @unpack pq, pd, τd, b, kq = cp
 
+    # Both branches return this type, also when only some of the state are dual numbers.
+    T = promote_type(typeof(τII), typeof(P), typeof(pq))
     if ismode2_flowpotential(pq, pd, τd, τII, P)
-        return one(τII) / 2, kq
+        return one(T) / 2, convert(T, kq)
     else
         Rq = hypot(τII, P - pq)
         if iszero(Rq)
-            return zero(τII), zero(P)
+            return zero(T), zero(T)
         end
         inv_Rq = inv(Rq)
         return b * τII * inv_Rq / 2, - b * (P - pq) * inv_Rq
@@ -459,14 +463,15 @@ end
 # ∂Q∂P: actual derivative ∂Q/∂P = -Ap
 @inline function ∂Q∂P(
         s::DruckerPragerCap,
-        P::_T;
-        τII = zero(_T),
-        Pf = zero(_T),
-        EII = zero(_T),
-        perturbation_C = one(_T),
+        P;
+        τII = 0.0,
+        Pf = 0.0,
+        EII = 0.0,
+        perturbation_C = 1.0,
         kwargs...,
-    ) where {_T}
+    )
     Tc = precision_of(P)
+    τII, Pf, EII, perturbation_C = convert_precision(Tc, (τII, Pf, EII, perturbation_C))
     @unpack_val Tc sinϕ, cosϕ, sinΨ, ϕ, Ψ, C, pT = s
     ϕ = s.softening_ϕ(EII, ϕ)
     Ψ = s.softening_Ψ(EII, Ψ)
@@ -483,14 +488,15 @@ end
 
 @inline function ∂Q∂τII(
         s::DruckerPragerCap,
-        τII::_T;
-        P = zero(_T),
-        Pf = zero(_T),
-        EII = zero(_T),
-        perturbation_C = one(_T),
+        τII;
+        P = 0.0,
+        Pf = 0.0,
+        EII = 0.0,
+        perturbation_C = 1.0,
         kwargs...,
-    ) where {_T}
-    Tc = precision_of(P)
+    )
+    Tc = precision_of(τII)
+    P, Pf, EII, perturbation_C = convert_precision(Tc, (P, Pf, EII, perturbation_C))
     @unpack_val Tc sinϕ, cosϕ, sinΨ, ϕ, Ψ, C, pT = s
     ϕ = s.softening_ϕ(EII, ϕ)
     Ψ = s.softening_Ψ(EII, Ψ)
@@ -505,14 +511,15 @@ end
 
 @inline function ∂F∂τII(
         s::DruckerPragerCap,
-        τII::_T;
-        P = zero(_T),
-        Pf = zero(_T),
-        EII = zero(_T),
-        perturbation_C = one(_T),
+        τII;
+        P = 0.0,
+        Pf = 0.0,
+        EII = 0.0,
+        perturbation_C = 1.0,
         kwargs...,
-    ) where {_T}
-    Tc = precision_of(P)
+    )
+    Tc = precision_of(τII)
+    P, Pf, EII, perturbation_C = convert_precision(Tc, (P, Pf, EII, perturbation_C))
     @unpack_val Tc sinϕ, cosϕ, sinΨ, ϕ, Ψ, C, pT = s
     ϕ = s.softening_ϕ(EII, ϕ)
     Ψ = s.softening_Ψ(EII, Ψ)
@@ -521,24 +528,26 @@ end
     C, pT = _soften_cap_cohesion(s, EII, perturbation_C, C, pT)
     cp = compute_tensile_cap(sinϕ, cosϕ, sinΨ, C, pT)
 
+    T = promote_type(typeof(τII), typeof(P - Pf), typeof(cp.py))
     if ismode2_yield(cp.py, cp.pd, cp.τd, τII, P - Pf)
-        return one(_T)
+        return one(T)
     else
         Ry = hypot(τII, (P - Pf) - cp.py)
-        return iszero(Ry) ? zero(_T) : cp.a * τII * inv(Ry)
+        return iszero(Ry) ? zero(T) : cp.a * τII * inv(Ry)
     end
 end
 
 @inline function ∂F∂P(
         s::DruckerPragerCap,
-        P::_T;
-        τII = zero(_T),
-        Pf = zero(_T),
-        EII = zero(_T),
-        perturbation_C = one(_T),
+        P;
+        τII = 0.0,
+        Pf = 0.0,
+        EII = 0.0,
+        perturbation_C = 1.0,
         kwargs...,
-    ) where {_T}
+    )
     Tc = precision_of(P)
+    τII, Pf, EII, perturbation_C = convert_precision(Tc, (τII, Pf, EII, perturbation_C))
     @unpack_val Tc sinϕ, cosϕ, sinΨ, ϕ, Ψ, C, pT = s
     ϕ = s.softening_ϕ(EII, ϕ)
     Ψ = s.softening_Ψ(EII, Ψ)
@@ -548,11 +557,12 @@ end
     C, pT = _soften_cap_cohesion(s, EII, perturbation_C, C, pT)
     cp = compute_tensile_cap(sinϕ, cosϕ, sinΨ, C, pT)
 
+    T = promote_type(typeof(τII), typeof(P - Pf), typeof(cp.py))
     if ismode2_yield(cp.py, cp.pd, cp.τd, τII, (P - Pf))
-        return -cp.k
+        return convert(T, -cp.k)
     else
         Ry = hypot(τII, (P - Pf) - cp.py)
-        return iszero(Ry) ? zero(_T) : cp.a * ((P - Pf) - cp.py) * inv(Ry)
+        return iszero(Ry) ? zero(T) : cp.a * ((P - Pf) - cp.py) * inv(Ry)
     end
 end
 
@@ -575,55 +585,55 @@ for t in (:NTuple, :SVector)
     @eval begin
         # --- 3D (6-component Voigt) ---
         # diagonal components: ∂Q/∂τij = Aτ * τij / τII
-        @inline function ∂Q∂τxx(p::DruckerPragerCap, τij::$(t){6, T}; P = zero(T), Pf = zero(T), EII = zero(T), perturbation_C = one(T), kwargs...) where {T}
+        @inline function ∂Q∂τxx(p::DruckerPragerCap, τij::$(t){6, T}; P = 0.0, Pf = 0.0, EII = 0.0, perturbation_C = 1.0, kwargs...) where {T}
             τII = second_invariant(τij)
             Aτ = ∂Q∂τII(p, τII; P = P, Pf = Pf, EII = EII, perturbation_C = perturbation_C)
-            return iszero(τII) ? zero(T) : Aτ * τij[1] / τII
+            return iszero(τII) ? zero(Aτ) * zero(T) : Aτ * τij[1] / τII
         end
-        @inline function ∂Q∂τyy(p::DruckerPragerCap, τij::$(t){6, T}; P = zero(T), Pf = zero(T), EII = zero(T), perturbation_C = one(T), kwargs...) where {T}
+        @inline function ∂Q∂τyy(p::DruckerPragerCap, τij::$(t){6, T}; P = 0.0, Pf = 0.0, EII = 0.0, perturbation_C = 1.0, kwargs...) where {T}
             τII = second_invariant(τij)
             Aτ = ∂Q∂τII(p, τII; P = P, Pf = Pf, EII = EII, perturbation_C = perturbation_C)
-            return iszero(τII) ? zero(T) : Aτ * τij[2] / τII
+            return iszero(τII) ? zero(Aτ) * zero(T) : Aτ * τij[2] / τII
         end
-        @inline function ∂Q∂τzz(p::DruckerPragerCap, τij::$(t){6, T}; P = zero(T), Pf = zero(T), EII = zero(T), perturbation_C = one(T), kwargs...) where {T}
+        @inline function ∂Q∂τzz(p::DruckerPragerCap, τij::$(t){6, T}; P = 0.0, Pf = 0.0, EII = 0.0, perturbation_C = 1.0, kwargs...) where {T}
             τII = second_invariant(τij)
             Aτ = ∂Q∂τII(p, τII; P = P, Pf = Pf, EII = EII, perturbation_C = perturbation_C)
-            return iszero(τII) ? zero(T) : Aτ * τij[3] / τII
+            return iszero(τII) ? zero(Aτ) * zero(T) : Aτ * τij[3] / τII
         end
         # shear components: ∂Q/∂τij = 2Aτ * τij / τII
-        @inline function ∂Q∂τyz(p::DruckerPragerCap, τij::$(t){6, T}; P = zero(T), Pf = zero(T), EII = zero(T), perturbation_C = one(T), kwargs...) where {T}
+        @inline function ∂Q∂τyz(p::DruckerPragerCap, τij::$(t){6, T}; P = 0.0, Pf = 0.0, EII = 0.0, perturbation_C = 1.0, kwargs...) where {T}
             τII = second_invariant(τij)
             Aτ = ∂Q∂τII(p, τII; P = P, Pf = Pf, EII = EII, perturbation_C = perturbation_C)
-            return iszero(τII) ? zero(T) : 2 * Aτ * τij[4] / τII
+            return iszero(τII) ? zero(Aτ) * zero(T) : 2 * Aτ * τij[4] / τII
         end
-        @inline function ∂Q∂τxz(p::DruckerPragerCap, τij::$(t){6, T}; P = zero(T), Pf = zero(T), EII = zero(T), perturbation_C = one(T), kwargs...) where {T}
+        @inline function ∂Q∂τxz(p::DruckerPragerCap, τij::$(t){6, T}; P = 0.0, Pf = 0.0, EII = 0.0, perturbation_C = 1.0, kwargs...) where {T}
             τII = second_invariant(τij)
             Aτ = ∂Q∂τII(p, τII; P = P, Pf = Pf, EII = EII, perturbation_C = perturbation_C)
-            return iszero(τII) ? zero(T) : 2 * Aτ * τij[5] / τII
+            return iszero(τII) ? zero(Aτ) * zero(T) : 2 * Aτ * τij[5] / τII
         end
-        @inline function ∂Q∂τxy(p::DruckerPragerCap, τij::$(t){6, T}; P = zero(T), Pf = zero(T), EII = zero(T), perturbation_C = one(T), kwargs...) where {T}
+        @inline function ∂Q∂τxy(p::DruckerPragerCap, τij::$(t){6, T}; P = 0.0, Pf = 0.0, EII = 0.0, perturbation_C = 1.0, kwargs...) where {T}
             τII = second_invariant(τij)
             Aτ = ∂Q∂τII(p, τII; P = P, Pf = Pf, EII = EII, perturbation_C = perturbation_C)
-            return iszero(τII) ? zero(T) : 2 * Aτ * τij[6] / τII
+            return iszero(τII) ? zero(Aτ) * zero(T) : 2 * Aτ * τij[6] / τII
         end
 
         # --- 2D (3-component Voigt) ---
         # diagonal components of the physical tensor flow direction
-        @inline function ∂Q∂τxx(p::DruckerPragerCap, τij::$(t){3, T}; P = zero(T), Pf = zero(T), EII = zero(T), perturbation_C = one(T), kwargs...) where {T}
+        @inline function ∂Q∂τxx(p::DruckerPragerCap, τij::$(t){3, T}; P = 0.0, Pf = 0.0, EII = 0.0, perturbation_C = 1.0, kwargs...) where {T}
             τII = second_invariant(τij)
             Aτ = ∂Q∂τII(p, τII; P = P, Pf = Pf, EII = EII, perturbation_C = perturbation_C)
-            return iszero(τII) ? zero(T) : Aτ * τij[1] / τII
+            return iszero(τII) ? zero(Aτ) * zero(T) : Aτ * τij[1] / τII
         end
-        @inline function ∂Q∂τyy(p::DruckerPragerCap, τij::$(t){3, T}; P = zero(T), Pf = zero(T), EII = zero(T), perturbation_C = one(T), kwargs...) where {T}
+        @inline function ∂Q∂τyy(p::DruckerPragerCap, τij::$(t){3, T}; P = 0.0, Pf = 0.0, EII = 0.0, perturbation_C = 1.0, kwargs...) where {T}
             τII = second_invariant(τij)
             Aτ = ∂Q∂τII(p, τII; P = P, Pf = Pf, EII = EII, perturbation_C = perturbation_C)
-            return iszero(τII) ? zero(T) : Aτ * τij[2] / τII
+            return iszero(τII) ? zero(Aτ) * zero(T) : Aτ * τij[2] / τII
         end
         # shear component: ∂Q/∂τij = 2Aτ * τij / τII
-        @inline function ∂Q∂τxy(p::DruckerPragerCap, τij::$(t){3, T}; P = zero(T), Pf = zero(T), EII = zero(T), perturbation_C = one(T), kwargs...) where {T}
+        @inline function ∂Q∂τxy(p::DruckerPragerCap, τij::$(t){3, T}; P = 0.0, Pf = 0.0, EII = 0.0, perturbation_C = 1.0, kwargs...) where {T}
             τII = second_invariant(τij)
             Aτ = ∂Q∂τII(p, τII; P = P, Pf = Pf, EII = EII, perturbation_C = perturbation_C)
-            return iszero(τII) ? zero(T) : 2 * Aτ * τij[3] / τII
+            return iszero(τII) ? zero(Aτ) * zero(T) : 2 * Aτ * τij[3] / τII
         end
     end
 end
