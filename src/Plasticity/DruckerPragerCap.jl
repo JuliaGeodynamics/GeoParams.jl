@@ -34,12 +34,16 @@ either sign. For `Ψ < 0` the ray leans to pressures above ``p_q``, so that the 
 - `η_vp::T`: The Duvaut-Lions regularisation viscosity for the plasticity model.
 - `pT::T`: The tensile strength, a pressure at or below zero and not below the apex ``-C\\cot(ϕ)`` of the shear branch.
 
-The constructor throws an `ArgumentError` unless ``0 ≤ ϕ < 90``, `Ψ`, `C` and `pT` are finite, `pT ≤ 0` and
-``C\\cos(ϕ) + p_T\\sin(ϕ) ≥ 0``. With `pT` at the apex the cap vanishes and the law is Drucker-Prager. The fields
+The constructor throws an `ArgumentError` unless ``0 ≤ ϕ < 90``, `Ψ`, `C` and `pT` are finite, `pT ≤ 0`,
+``C\\cos(ϕ) + p_T\\sin(ϕ) ≥ 0`` and ``\\sin(Ψ) > \\sin(ϕ) - \\sqrt{1 + \\sin(ϕ)^2}``. The last condition puts the center
+``p_q`` of the flow potential above `pT` and the radius ``R_f`` above zero; the smallest dilation angle is -90° at
+``ϕ = 0`` and about -38° at ``ϕ = 30``. With `pT` at the apex the cap vanishes and the law is Drucker-Prager. The fields
 `sinϕ`, `cosϕ`, `sinΨ` and `cosΨ` are computed from the angles, and giving other values throws an `ArgumentError`.
 
 If `softening_ϕ` or `softening_Ψ` is a [`LinearSoftening`](@ref), [`NonLinearSoftening`](@ref) or
-[`DecaySoftening`](@ref), the conditions must also hold at the angles that it gives for any accumulated strain. The
+[`DecaySoftening`](@ref), the conditions must also hold at the angles that it gives for any accumulated strain, and
+the last one for every pair of these angles, whether or not both occur at the same strain. If `softening_C` is one of
+these laws, it must not give a cohesion below zero. The
 range of other softening laws is not known to the constructor: where such a law raises `ϕ` so far that `pT` lies below
 the apex, the radius of the cap is zero.
 
@@ -74,6 +78,7 @@ DruckerPragerCap(ϕ=30.0, Ψ=0.0, C=1.0e7 Pa, η_vp=1.0e20 Pa s, pT=-100000.0 Pa
         )
         check_angles(s)
         check_tensile_strength(s)
+        check_cohesion(s)
         check_softened_dilation(s)
         return s
     end
@@ -98,10 +103,18 @@ function check_tensile_strength(s::DruckerPragerCap)
     return nothing
 end
 
+# The radius Rf of the flow potential cap is positive for sinΨ > sinϕ - √(1 + sinϕ²), a bound that rises with ϕ.
+# Below it the center pq lies below pT, and plastic flow at pressures between them compacts instead of dilating.
 function check_softened_dilation(s::DruckerPragerCap)
     Ψmin, Ψmax = softened_range(s.softening_Ψ, NumValue(s.Ψ))
     isfinite(Ψmin) && isfinite(Ψmax) ||
         throw(ArgumentError("DruckerPragerCap requires a finite dilation angle at every accumulated strain; softening_Ψ gives Ψ between $Ψmin and $Ψmax"))
+    ϕmax = last(softened_range(s.softening_ϕ, NumValue(s.ϕ)))
+    sinϕ = sind(ϕmax)
+    # -1 if an angle -90 + 360k lies in the range
+    sinΨ = 360 * cld(Ψmin + 90, 360) - 90 ≤ Ψmax ? -one(sinϕ) : min(sind(Ψmin), sind(Ψmax))
+    sinΨ > sinϕ - sqrt(1 + sinϕ^2) ||
+        throw(ArgumentError("DruckerPragerCap requires sin(Ψ) > sin(ϕ) - √(1 + sin(ϕ)²) at every pair of angles that softening_ϕ and softening_Ψ give; got Ψ between $Ψmin and $Ψmax, and ϕ up to $ϕmax"))
     return nothing
 end
 

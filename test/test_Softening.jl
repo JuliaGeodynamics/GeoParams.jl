@@ -195,3 +195,32 @@ end
     end
     @test ForwardDiff.derivative(v -> s(1.0, v), 2.0) ≈ s(1.0, 1.0)
 end
+
+@testset "NonLinearSoftening parameters" begin
+    for σ in (0.0, -0.5, NaN, Inf)
+        @test_throws "a finite σ > 0" NonLinearSoftening(; ξ₀ = 30.0, Δ = 10.0, σ)
+    end
+    for name in (:ξ₀, :Δ, :μ), value in (NaN, Inf)
+        @test_throws "a finite $name" NonLinearSoftening(; name => value)
+    end
+    @test_throws "a finite σ > 0" NonLinearSoftening(30.0, 10.0, 1.0, 0.0)
+    s = NonLinearSoftening(; ξ₀ = 30MPa, Δ = 10MPa)
+    @test nondimensionalize(s, GEO_units()) isa NonLinearSoftening
+    @test convert_precision(Float32, s) isa NonLinearSoftening{Float32}
+    @test isbits(s)
+end
+
+@testset "softened cohesion" begin
+    for law in (DruckerPrager, DruckerPrager_regularised, DruckerPragerCap)
+        for softening_C in (NonLinearSoftening(; ξ₀ = 1.0e7Pa, Δ = 2.0e7Pa), LinearSoftening(-1.0e6Pa, 1.0e7Pa, 0.0, 1.0))
+            @test_throws "a cohesion C ≥ 0 at every accumulated strain" law(; softening_C)
+        end
+        for softening_C in (NonLinearSoftening(; ξ₀ = 1.0e7Pa, Δ = 1.0e7Pa), LinearSoftening(0.0Pa, 1.0e7Pa, 0.0, 1.0), DecaySoftening())
+            p = law(; softening_C)
+            @test nondimensionalize(p, GEO_units()) isa law
+            @test convert_precision(Float32, p) isa law
+        end
+    end
+    # an infinite cohesion is a law that does not yield
+    @test DruckerPrager(; C = Inf * Pa, softening_C = DecaySoftening()) isa DruckerPrager
+end

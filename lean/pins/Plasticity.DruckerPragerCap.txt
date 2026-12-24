@@ -22,6 +22,7 @@
         )
         check_angles(s)
         check_tensile_strength(s)
+        check_cohesion(s)
         check_softened_dilation(s)
         return s
     end

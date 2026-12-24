@@ -45,8 +45,17 @@ function check_precomputed(p, name, expected, angle)
     return nothing
 end
 
-# A NaN cohesion compares as never yielding. An infinite one is a law that does not yield.
-check_cohesion(p) = isnan(NumValue(p.C)) ? throw_parameter(p, :C, "a cohesion C that is a number") : nothing
+# A NaN cohesion compares as never yielding. An infinite one is a law that does not yield. The stored value is
+# otherwise free, and softening must not lower it below zero.
+function check_cohesion(p)
+    C = NumValue(p.C)
+    isnan(C) && throw_parameter(p, :C, "a cohesion C that is a number")
+    isinf(C) && return nothing
+    Cmin, Cmax = softened_range(p.softening_C, C)
+    Cmin ≥ min(C, zero(C)) ||
+        throw(ArgumentError("$(nameof(typeof(p))) requires a cohesion C ≥ 0 at every accumulated strain; softening_C gives C between $Cmin and $Cmax"))
+    return nothing
+end
 
 # Smallest and largest value that `softening` gives to a parameter of value `x` at any accumulated
 # strain. These laws are monotonic in the strain, so both lie at its ends. At zero strain the stored
@@ -103,6 +112,9 @@ invariant of the plastic strain rate. It is `1/2` for [`DruckerPrager`](@ref) an
 
 The diagonal components of [`∂Q∂τ`](@ref) are `Aτ * τij / τII` and the shear components are
 `2Aτ * τij / τII` (engineering-shear convention); all are zero at zero stress.
+
+`Q` of [`DruckerPragerCap`](@ref) has no derivative at the center of its cap, ``\\tau_{II} = 0`` and
+``P - P_f = p_q``. The value of the shear branch, `1/2`, is returned there.
 """
 function ∂Q∂τII end
 
@@ -111,6 +123,9 @@ function ∂Q∂τII end
 
 Returns the derivative of the plastic flow potential `Q` with respect to pressure,
 ``\\partial Q/\\partial P``, which controls the dilatancy of the plastic flow.
+
+`Q` of [`DruckerPragerCap`](@ref) has no derivative at the center of its cap, ``\\tau_{II} = 0`` and
+``P - P_f = p_q``. The slope of the shear branch, ``-\\sin(Ψ)``, is returned there.
 """
 function ∂Q∂P end
 
@@ -119,6 +134,9 @@ function ∂Q∂P end
 
 Returns the derivative of the yield function `F` with respect to the second invariant of the
 deviatoric stress, ``\\partial F/\\partial \\tau_{II}``.
+
+`F` of [`DruckerPragerCap`](@ref) has no derivative at the center of its cap, ``\\tau_{II} = 0`` and
+``P - P_f = p_y``. The slope of the shear branch, `1`, is returned there.
 """
 function ∂F∂τII end
 
@@ -127,6 +145,9 @@ function ∂F∂τII end
 
 Returns the derivative of the yield function `F` with respect to pressure, ``\\partial F/\\partial P``, at the
 state given by the keyword arguments. The accumulated strain `EII` softens the friction angle as in `F`.
+
+`F` of [`DruckerPragerCap`](@ref) has no derivative at the center of its cap, ``\\tau_{II} = 0`` and
+``P - P_f = p_y``. The slope of the shear branch, ``-\\sin(ϕ)``, is returned there.
 """
 function ∂F∂P end
 
