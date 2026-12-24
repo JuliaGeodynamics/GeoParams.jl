@@ -14,10 +14,11 @@ import GeoParams: ntuple_idx
     x = PowerlawViscous()
     @test isbits(x)
     @test sprint(show, x) == "Powerlaw viscosity: η0=1.0e18, n=2.0, ε0=1.0e-15 "
+    @test param_info(x).Equation === L"$\tau_{II} = \eta_0 \dot{\varepsilon}_0 \left(\frac{\dot{\varepsilon}_{II}}{\dot{\varepsilon}_0}\right)^n$"
 
     x = ArrheniusType()
     @test isbits(x)
-    @test param_info(x).Equation === L"$\tau_{ij} = 2 \eta_0 exp( E_η/(T + T_O) + E_η/(T_η + T_O))  \dot{\varepsilon}_{ij}$"
+    @test param_info(x).Equation === L"$\tau_{ij} = 2 \eta_0 \exp\left(\frac{E_\eta}{T + T_O} - \frac{E_\eta}{T_\eta + T_O}\right) \dot{\varepsilon}_{ij}$"
     @test sprint(show, x) == "ArrheniusType: η0 = 1.0, E_η = 23.03, T_O = 1.0, T_η = 1.0"
 
     x = LinearMeltViscosity()
@@ -725,6 +726,78 @@ import GeoParams: ntuple_idx
         for v in (DislocationCreep(; R = 8.0J / mol / K), DiffusionCreep(; R = 8.0J / mol / K))
             @test remove_tensor_correction(v).R.val == 8.0
         end
+    end
+end
+
+@testset "Power-law and Arrhenius viscosity" begin
+    arrhenius = ArrheniusType(; η0 = 1.0e20Pa * s, E_η = 6.0e4K, T_O = 0K, T_η = 1273K)
+
+    @testset "power-law derivatives" begin
+        for n in (0.3, 1.0, 2.0, 3.0, 5.0, 30.0), T in (Float64, Float32)
+            law = PowerlawViscous(; n)
+            for ε in (0.0, 1.0e-15, 1.0e-14)
+                @test dτII_dεII(law, T(ε)) isa T
+                expected = ForwardDiff.derivative(x -> compute_τII(law, x), ε)
+                @test dτII_dεII(law, T(ε)) ≈ T(expected) rtol = 1.0e-4
+            end
+            @test dεII_dτII(law, T(1.0e6)) ≈ ForwardDiff.derivative(x -> compute_εII(law, x), 1.0e6) rtol = 1.0e-4
+        end
+    end
+
+    @testset "power law in-place" begin
+        law = PowerlawViscous(; n = 0.5)
+        ε = [0.0, 1.0e-15, 3.0e-14]
+        τ = zeros(3)
+        compute_τII!(τ, law, ε)
+        @test τ == compute_τII.(Ref(law), ε)
+        ε2 = zeros(3)
+        compute_εII!(ε2, law, τ, (; T = 1.0e3))
+        @test ε2 ≈ ε rtol = 1.0e-12
+    end
+
+    @testset "units" begin
+        law = PowerlawViscous(; n = 0.3)
+        τ, ε = 1.0e6, 1.0e-14
+        for (l, args, uargs) in ((law, (;), (;)), (arrhenius, (; T = 1273.15), (; T = 1000C)))
+            @test compute_εII(l, 1.0MPa; uargs...) ≈ compute_εII(l, τ; args...) / s rtol = 1.0e-12
+            @test compute_τII(l, uconvert(yr^-1, ε / s); uargs...) ≈ compute_τII(l, ε; args...) * Pa rtol = 1.0e-12
+            @test dεII_dτII(l, 1.0MPa; uargs...) ≈ dεII_dτII(l, τ; args...) / (Pa * s) rtol = 1.0e-12
+            @test dτII_dεII(l, uconvert(yr^-1, ε / s); uargs...) ≈ dτII_dεII(l, ε; args...) * Pa * s rtol = 1.0e-12
+        end
+        @test compute_εII(arrhenius, 1.0e6Pa) == compute_εII(arrhenius, 1.0e6Pa; T = 1K)
+        # a stress without a unit takes a temperature without a unit
+        @test_throws "not dimensionally compatible" compute_εII(arrhenius, 1.0e6; T = 1300K)
+    end
+
+    @testset "Float32" begin
+        # η = 4e39 Pa s at 500 K, and (1 / ε0)^n, are outside the range of Float32
+        steep = ArrheniusType(; η0 = 1.0e20Pa * s, E_η = 3.7e4K, T_O = 0K, T_η = 1273K)
+        @test compute_εII(steep, 1.0f6; T = 500.0f0) ≈ compute_εII(steep, 1.0e6; T = 500.0) rtol = 1.0e-4
+        @test compute_τII(steep, 1.0f-14; T = 500.0f0) ≈ compute_τII(steep, Float64(1.0f-14); T = 500.0) rtol = 1.0e-4
+        for law in (steep, PowerlawViscous(; n = 3)), f in (compute_εII, compute_τII, dεII_dτII, dτII_dεII)
+            x = f in (compute_εII, dεII_dτII) ? 1.0f6 : 1.0f-14
+            y = @inferred f(law, x; T = 1200.0)
+            @test y isa Float32
+            @test y ≈ f(law, Float64(x); T = 1200.0) rtol = 1.0e-4
+            allocated(f, law, x) = @allocated f(law, x; T = 1200.0)
+            allocated(f, law, x)
+            @test allocated(f, law, x) == 0
+        end
+    end
+
+    @testset "invalid parameters" begin
+        for v in (0, -1, Inf, NaN)
+            @test_throws "PowerlawViscous requires a finite n > 0" PowerlawViscous(; n = v)
+            @test_throws "PowerlawViscous requires a finite η0 > 0" PowerlawViscous(; η0 = v * Pa * s)
+            @test_throws "PowerlawViscous requires a finite ε0 > 0" PowerlawViscous(; ε0 = v / s)
+            @test_throws "ArrheniusType requires a finite η0 > 0" ArrheniusType(; η0 = v)
+        end
+        @test_throws "ArrheniusType requires a finite E_η" ArrheniusType(; E_η = Inf)
+        @test_throws "ArrheniusType requires a finite T_O" ArrheniusType(; T_O = NaN)
+        @test_throws "ArrheniusType requires a finite T_η" ArrheniusType(; T_η = Inf)
+        @test_throws "ArrheniusType requires T_η + T_O > 0" ArrheniusType(; T_O = -1.0)
+        @test_throws "ArrheniusType requires T_η + T_O > 0" ArrheniusType(1.0, 23.03, -2.0, 1.0)
+        @test ArrheniusType(; T_O = 0, T_η = 1, E_η = 0) isa ArrheniusType
     end
 end
 

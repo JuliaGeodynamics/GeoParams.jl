@@ -14,6 +14,8 @@ public import GeoParamsSpec.CreepLaw.GrainBoundarySliding
 public import GeoParamsSpec.CreepLaw.Peierls
 public import GeoParamsSpec.CreepLaw.VolumeBoundaryDiffusion
 public import GeoParamsSpec.Softening
+public import GeoParamsSpec.CreepLaw.SimpleViscous
+public import GeoParamsSpec.CreepLaw.MeltWeakening
 public import GeoParamsSpec.Density.EquationOfState
 public import GeoParamsSpec.CreepLaw.HerschelBulkley
 public import GeoParamsSpec.CreepLaw.Suspension

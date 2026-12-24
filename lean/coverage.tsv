@@ -7,14 +7,14 @@ src/CompositeRheologies/NonlinearIterations.jl	excluded: Newton iteration
 src/CompositeRheologies/Parallel.jl	excluded: not yet modeled (WP3.11)	
 src/Computations.jl	modeled	Density.Mixtures; only compute_param_times_frac and compute_param for phase ratios, the other helpers hold no constitutive law
 src/ConstitutiveRelationships.jl	excluded: no constitutive law	
-src/CreepLaw/CreepLaw.jl	modeled	Composite, CreepLaw.Diffusion, CreepLaw.Dislocation, CreepLaw.GrainBoundarySliding, CreepLaw.Peierls, CreepLaw.VolumeBoundaryDiffusion; not modeled: ArrheniusType, PowerlawViscous (WP3.1), CorrectionFactor (WP4.2)
+src/CreepLaw/CreepLaw.jl	modeled	Composite, CreepLaw.Diffusion, CreepLaw.Dislocation, CreepLaw.GrainBoundarySliding, CreepLaw.MeltWeakening, CreepLaw.Peierls, CreepLaw.SimpleViscous, CreepLaw.VolumeBoundaryDiffusion; not modeled: CorrectionFactor (WP4.2)
 src/CreepLaw/CustomRheology.jl	excluded: no constitutive law	the user supplies the law
 src/CreepLaw/DiffusionCreep.jl	modeled	CreepLaw.Diffusion, Scaling
 src/CreepLaw/DislocationCreep.jl	modeled	CreepLaw.Dislocation, Scaling
 src/CreepLaw/GrainBoundarySliding.jl	modeled	CreepLaw.GrainBoundarySliding
 src/CreepLaw/HerschelBulkley.jl	modeled	CreepLaw.HerschelBulkley
 src/CreepLaw/MeltViscosity.jl	excluded: not yet modeled (WP3.3)	ViscosityPartialMelt_Costa_etal_2009 needs erf
-src/CreepLaw/MeltWeakening.jl	excluded: not yet modeled (WP3.1)	
+src/CreepLaw/MeltWeakening.jl	modeled	CreepLaw.MeltWeakening
 src/CreepLaw/NonLinearPeierlsCreep.jl	modeled	CreepLaw.Peierls; not modeled: derivative, iterative stress
 src/CreepLaw/PeierlsCreep.jl	modeled	CreepLaw.Peierls; not modeled: derivatives (automatic differentiation)
 src/CreepLaw/Suspension.jl	modeled	CreepLaw.Suspension
