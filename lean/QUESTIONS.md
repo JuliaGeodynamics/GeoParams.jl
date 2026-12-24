@@ -190,3 +190,20 @@ settled, add `(ruled: <decision>)` to its `Ruling` field. Do not delete items.
   `Pa^-1.2 / s`. Its number is that of A. Remedy: choose the unit of the default from that of `A`, or
   require `f` when `r ≠ 0`.
 - Ruling: open
+
+## Shear heating: which arguments are in Voigt notation?
+
+- Julia: `src/Energy/Shearheating.jl`, methods of `_compute_shearheating` for `NTuple{3}` and `NTuple{6}`
+- Reading A: every tuple of 3 or 6 components is a symmetric tensor whose shear components count twice.
+- Reading B: only a tuple whose entries all have the same type is; any other container holds all
+  components.
+- Modeled: B, in `shearVoigt2`, `shearVoigt3` and `shearSum`
+- Why: `NTuple{3}` does not match a tuple with entries of different types, so the code does B, and the
+  docstring states it. For `s = ConstantShearheating(1.0)` and `ε = (1.0, 1.0, 1.0)`,
+  `compute_shearheating(s, (1.0, 2.0, 3.0), ε)` returns `9.0` and
+  `compute_shearheating(s, (1.0, 2.0, 3), ε)` returns `6.0`. Automatic differentiation is affected:
+  `ForwardDiff.derivative(x -> compute_shearheating(s, (1.0, 2.0, x), ε), 3.0)` returns `1.0`, half of the
+  true slope, without a message. The same holds for `compute_shearheating!` with arrays of different
+  element types. Remedies: dispatch on `Tuple{Any, Any, Any}` and on tuples of 6 entries of any type,
+  which changes the result of such calls; and treat an `SVector` of length 3 or 6 as a tuple, or reject it.
+- Ruling: open

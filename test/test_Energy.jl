@@ -949,3 +949,13 @@ end
     @test compute_radioactive_heat(law, [0, 10000]) ≈ [1.0e-6, H]
     @test compute_radioactive_heat(law, [0.0f0, 1.0f4]) isa Vector{Float32}
 end
+
+@testset "shear heating reads Voigt notation from tuples of one type" begin
+    law = ConstantShearheating(1.0)
+    ε = (1.0, 1.0, 1.0)
+    @test compute_shearheating(law, (1.0, 2.0, 3.0), ε) == 9
+    @test compute_shearheating(law, (1, 2, 3), ε) == 9
+    # any other container is summed entry by entry
+    @test compute_shearheating(law, (1.0, 2.0, 3), ε) == 6
+    @test compute_shearheating(law, SA[1.0, 2.0, 3.0], ε) == 6
+end
