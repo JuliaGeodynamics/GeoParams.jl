@@ -274,7 +274,8 @@ end
 ### src/Utils.jl => redlichKwong
 @inline function fastpow(x::Number, n::AbstractFloat)
     isinteger(n) && return x^Int(n)
-    x > 0 && return exp(log(x) * n)
+    # `_plain`: a dual number of value zero compares by its partials, and `log(x)` would give `NaN` partials.
+    _plain(x) > 0 && return exp(log(x) * n)
     return x^n
 end
 

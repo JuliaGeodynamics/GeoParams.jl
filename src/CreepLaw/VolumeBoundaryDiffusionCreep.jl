@@ -29,6 +29,9 @@ where ``126 = 2 \\cdot \\tfrac{3}{2} \\cdot 42`` and ``\\tfrac{3}{2} = F_T/F_E``
 
 The grain size used in the computations is the stored field `d`, unless a grain size is passed at
 runtime, e.g. `compute_εII(law, τII; T, d = 1e-4)`, which overrides it.
+
+The constructor throws an `ArgumentError` unless all parameters are finite, `d`, `Vm` and `R` are positive, `D0v`,
+`D0b` and `δ` are not negative, and at least one of the two diffusion terms is positive.
 """
 struct VolumeBoundaryDiffusionCreep{T, U1, U2, U3, U4, U5, U6, U7, U8} <: AbstractCreepLaw{T}
     Name::Ptr{UInt8}
@@ -60,7 +63,13 @@ struct VolumeBoundaryDiffusionCreep{T, U1, U2, U3, U4, U5, U6, U7, U8} <: Abstra
         vals = map(x -> convert(GeoUnit, x), (d, D0v, Qv, D0b, Qb, δ, Vm, R))
         T = typeof(first(vals)).types[1]
         U = map(x -> typeof(x).types[2], vals)
-        return new{T, U...}(pointer(ptr2string(Name)), vals..., Int8(Apparatus), FT, FE)
+        p = new{T, U...}(pointer(ptr2string(Name)), vals..., Int8(Apparatus), FT, FE)
+        require_positive(p, :d, :Vm, :R)
+        require_nonnegative(p, :D0v, :D0b, :δ)
+        require_finite(p, :Qv, :Qb)
+        NumValue(p.D0v) > 0 || (NumValue(p.D0b) > 0 && NumValue(p.δ) > 0) ||
+            throw_parameter(p, :D0v, "D0v > 0 unless both D0b > 0 and δ > 0")
+        return p
     end
 end
 
@@ -229,6 +238,6 @@ function Transform_VolumeBoundaryDiffusionCreep(pp::VolumeBoundaryDiffusionCreep
     return VolumeBoundaryDiffusionCreep(;
         Name = unsafe_string(pp.Name),
         d = si(:d, m), D0v = si(:D0v, m^2 / s), Qv = si(:Qv, J / mol), D0b = si(:D0b, m^2 / s),
-        Qb = si(:Qb, J / mol), δ = si(:δ, m), Vm = si(:Vm, m^3 / mol), Apparatus = pp.Apparatus,
+        Qb = si(:Qb, J / mol), δ = si(:δ, m), Vm = si(:Vm, m^3 / mol), R = si(:R, J / mol / K), Apparatus = pp.Apparatus,
     )
 end

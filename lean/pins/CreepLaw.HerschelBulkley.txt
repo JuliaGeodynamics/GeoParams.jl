@@ -1,0 +1,119 @@
+### src/CreepLaw/HerschelBulkley.jl => Params
+    function HerschelBulkley(;
+            n = 3.0,
+            η0 = 1.0e24Pa * s,
+            τ0 = 100.0e6Pa,
+            ηr = 1.0e20Pa * s,
+            Q = 0.0K,
+            Tr = 1273K,
+        )
+        # Convert to GeoUnits
+        η0U = convert(GeoUnit, η0)
+        τ0U = convert(GeoUnit, τ0)
+        ηrU = convert(GeoUnit, ηr)
+        QU = convert(GeoUnit, Q)
+        Tr = convert(GeoUnit, Tr)
+        # Extract struct types
+        T = typeof(η0U).types[1]
+        U1 = typeof(η0U).types[2]
+        U2 = typeof(τ0U).types[2]
+        U3 = typeof(Tr).types[2]
+        # Create struct
+        law = new{T, U1, U2, U3}(
+            n, η0U, τ0U, ηrU, QU, Tr
+        )
+        (law.n > 0 && isfinite(law.n)) ||
+            throw(ArgumentError("HerschelBulkley requires a finite n > 0; got n = $(law.n)"))
+        check_positive_parameters(law, :η0, :τ0, :ηr, :Tr)
+        check_finite_parameters(law, :Q)
+        return law
+    end
+### src/CreepLaw/HerschelBulkley.jl => τII, viscosity
+@inline hb_temperature(v::HerschelBulkley, x, T) = T
+### src/CreepLaw/HerschelBulkley.jl => εr, lnη
+@inline function hb_parameters(v::HerschelBulkley, x, T)
+    Tc = precision_of(x)
+    T = hb_temperature(v, x, convert_precision(Tc, T))
+    @unpack_like x Tc η0, τ0, ηr, Q, Tr = v
+    lnη = log(uconvert(NoUnits, ηr / η0)) + uconvert(NoUnits, Q * (1 / T - 1 / Tr))
+    return η0, τ0, simplify_rate(τ0 / (2 * η0)), lnη, convert_precision(Tc, v.n)
+end
+### src/CreepLaw/HerschelBulkley.jl => stressRatio
+@inline hb_stress_ratio(x, lnη, n) = -expm1(-x) * (1 + exp(lnη + log(x) / n))
+### src/CreepLaw/HerschelBulkley.jl => τII
+@inline function compute_hb_τII(v::HerschelBulkley, εII; T)
+    _, τ0, εr, lnη, n = hb_parameters(v, εII, T)
+    x = uconvert(NoUnits, εII / εr)
+    iszero(_plain(x)) && return τ0 * x   # the limit 2η0 εII
+    return τ0 * hb_stress_ratio(x, lnη, n)
+end
+### src/CreepLaw/HerschelBulkley.jl => τII
+@inline compute_τII(a::HerschelBulkley, EpsII; T = one(precision(a)), kwargs...) = compute_hb_τII(a, EpsII; T)
+### src/CreepLaw/HerschelBulkley.jl => viscosity
+@inline function compute_hb_viscosity_εII(v::HerschelBulkley, εII; T = one(precision(v)), kwargs...)
+    η0, _, εr, lnη, n = hb_parameters(v, εII, T)
+    x = uconvert(NoUnits, εII / εr)
+    iszero(_plain(x)) && return η0 * one(x)   # the limit x → 0
+    return η0 * (hb_stress_ratio(x, lnη, n) / x)
+end
+### src/CreepLaw/HerschelBulkley.jl => residual
+@inline function compute_hb_εII(v::HerschelBulkley, τII; T = one(precision(v)), kwargs...)
+    _, τ0, εr, lnη, n = hb_parameters(v, τII, T)
+    Tc = precision_of(τII)
+
+    # Solved for x = εII / εr, in which every term is O(1): in εII the Newton derivatives
+    # reach 1e42 for laboratory parameters and overflow Float32. The ratios are unitless,
+    # so ForwardDiff never sees Quantity{Dual} types.
+    τ̃ = uconvert(NoUnits, τII / τ0)
+    # the Newton derivative is 0 * Inf at x = 0; below yield ε ≈ τII / 2η0, exact at zero
+    iszero(_plain(τ̃)) && return τ̃ * εr
+    residual(x) = value_and_partial(ξ -> hb_stress_ratio(ξ, lnη, n) - τ̃, x)
+
+    # Initial guess. For x < 1, τ̃ ≈ x + (ηT / η0) x^(1 + 1/n): the root is near the smaller of the roots of
+    # τ̃ = x, where η ≈ η0, and of τ̃ = (ηT / η0) x^(1 + 1/n), whose logarithm is lnx.
+    # Above yield and for x > 1, τ̃ ≈ 1 + (ηT / η0) x^(1/n); the offset 1 keeps the guess next to the yield
+    # stress away from x = 0, where the residual is singular.
+    lnτ̃ = log(τ̃)
+    lnx = (lnτ̃ - lnη) * n / (n + 1)
+    x = if _plain(lnx) < min(0, _plain(lnτ̃))
+        exp(lnx)
+    elseif _plain(τ̃) <= 1
+        τ̃ * one(lnη)
+    else
+        1 + exp((log(τ̃ - 1) - lnη) * n)
+    end
+    # below the normal range the residual loses its digits, and the guess, exact as x → 0, is the root
+    _plain(x) < floatmin(Tc) && return x * εr
+
+    # √eps is the step whose quadratic convergence puts the answer at the last bits. On the plateau next to
+    # the yield stress dfdx is so small that the rounding of f alone gives larger steps; there a residual of
+    # a few eps is all that x can attain, and the iteration stops when it no longer decreases.
+    tol = sqrt(eps(Tc))
+    noise = 4 * eps(Tc) * _plain(τ̃)
+    xbest, best = x, oftype(noise, Inf)
+    it_max = 100
+    for _ in 1:it_max
+        f, dfdx = residual(x)
+        Δx = f / dfdx
+        if abs(_plain(f)) <= noise && !(abs(_plain(Δx)) < tol * _plain(x))
+            abs(_plain(f)) < best || return correct_partials(residual, xbest) * εr
+            xbest, best = x, abs(_plain(f))
+        end
+        x -= Δx
+        if abs(Δx) < tol * abs(x)
+            # one more step: the derivatives carried by a Dual x converge one iteration
+            # behind its value
+            f, dfdx = residual(x)
+            Δx = f / dfdx
+            abs(_plain(Δx)) < tol * _plain(x) || return correct_partials(residual, x) * εr
+            return (x - Δx) * εr
+        end
+    end
+    return error("compute_hb_εII: iterations did not converge")
+end
+### src/CreepLaw/HerschelBulkley.jl => residual
+@inline function compute_εII(a::HerschelBulkley, TauII; T = one(precision(a)), kwargs...)
+    return compute_hb_εII(a, TauII; T)
+end
+### src/Viscosity/Viscosity.jl => viscosity
+@inline compute_viscosity_εII(v::HerschelBulkley, εII, args) = compute_hb_viscosity_εII(v, εII; args...)

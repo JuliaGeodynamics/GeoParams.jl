@@ -1,5 +1,5 @@
 using Test
-using GeoParams
+using GeoParams, ForwardDiff
 
 @testset "Suspension" begin
     melt = GiordanoMeltViscosity()
@@ -293,6 +293,106 @@ using GeoParams
         @test dτII_dεII(sus, 0.0; a...) ≈ 2 * 1.0e5 * rv(V, 0.2, 0.0) rtol = 1.0e-12
     end
 
+    @testset "dual numbers at the ends of the range" begin
+        rv = compute_relative_viscosity
+        # the range check uses the value of ϕ, not its derivative
+        for (f, args) in ((Roscoe1952_Crystals(), ()), (IZ, ()), (Vona2011_Crystals(), (1.0,)), (Mader2013_Bubbles(), (0.5,)))
+            @test rv(f, ForwardDiff.Dual(0.0, -1.0), args...).value == 1
+            left = ForwardDiff.derivative(x -> rv(f, -x, args...), 0.0)
+            @test left ≈ -ForwardDiff.derivative(x -> rv(f, x, args...), 0.0) rtol = 1.0e-14
+            @test isfinite(left)
+        end
+        @test rv(nothing, ForwardDiff.Dual(1.0, 1.0)) == 1
+        # strain rate at zero stress, where the rate-dependent inverse is explicit
+        a = (; ϕ_x = 0.2, ϕ_gas = 0.1)
+        for (crystals, bubbles) in ((nothing, Mader2013_Bubbles()), (Vona2011_Crystals(), nothing), (Vona2011_Crystals(), Mader2013_Bubbles()))
+            sus = Suspension(LinearViscous(η = 1.0e5Pa * s); crystals, bubbles)
+            @test ForwardDiff.derivative(t -> compute_εII(sus, t; a...), 0.0) ≈ dεII_dτII(sus, 0.0; a...) rtol = 1.0e-12
+        end
+    end
+
+    @testset "no flow at maximum packing" begin
+        # as for relative viscosities that do not depend on the strain rate
+        V = Vona2011_Crystals()
+        for bubbles in (nothing, IZ, Mader2013_Bubbles()), t in (-1.0e5, 0.0, 1.0e5)
+            sus = Suspension(LinearViscous(η = 1.0e5Pa * s); crystals = V, bubbles)
+            @test iszero(compute_εII(sus, t; ϕ_x = V.ϕ_max, ϕ_gas = 0.1))
+        end
+        sus = Suspension(LinearViscous(η = 1.0e5Pa * s); bubbles = Mader2013_Bubbles())
+        @test iszero(compute_εII(sus, 1.0e5; ϕ_x = 0.0, ϕ_gas = 1.0))
+    end
+
+    @testset "derivatives at maximum packing" begin
+        ER, V, LM = Roscoe1952_Crystals(), Vona2011_Crystals(), Mader2013_Bubbles()
+        D = ForwardDiff.derivative
+        lin = LinearViscous(η = 1.0e5Pa * s)
+        for (crystals, bubbles, ϕ_x, ϕ_gas) in (
+                    (ER, nothing, ER.ϕ_max, 0.0), (ER, IZ, ER.ϕ_max, 0.1), (nothing, IZ, 0.0, 1.0),
+                    (V, nothing, V.ϕ_max, 0.0), (V, IZ, V.ϕ_max, 0.1), (nothing, LM, 0.0, 1.0),
+                    (ER, LM, ER.ϕ_max, 0.1), (V, LM, V.ϕ_max, 0.1),
+                ), t in (-1.0e5, 0.0, 1.0e5)
+            sus = Suspension(lin; crystals, bubbles)
+            @test iszero(compute_εII(sus, t; ϕ_x, ϕ_gas))
+            @test iszero(dεII_dτII(sus, t; ϕ_x, ϕ_gas))
+            @test iszero(D(τ -> compute_εII(sus, τ; ϕ_x, ϕ_gas), t))
+            # the fluidity 1 / η_r leaves zero with slope -1 for bubbles and slope 0 for crystals
+            ε_law = compute_εII(lin, t)
+            @test D(ϕ -> compute_εII(sus, t; ϕ_x, ϕ_gas = ϕ), ϕ_gas) == (isnothing(crystals) ? -ε_law : 0)
+            isnothing(crystals) || @test iszero(D(ϕ -> compute_εII(sus, t; ϕ_x = ϕ, ϕ_gas), ϕ_x))
+        end
+    end
+
+    @testset "inference and allocations of the rate-dependent inverse" begin
+        sus = Suspension(LinearViscous(η = 1.0e5Pa * s); crystals = Vona2011_Crystals(), bubbles = Mader2013_Bubbles())
+        call(f::F, sus, t, ϕ_x) where {F} = f(sus, t; ϕ_x, ϕ_gas = 0.1)
+        allocated(f::F, sus, t, ϕ_x) where {F} = @allocated f(sus, t; ϕ_x, ϕ_gas = 0.1)
+        dual = ForwardDiff.Dual
+        for f in (compute_εII, dεII_dτII), (t, ϕ_x) in ((1.0e5, 0.2), (dual(1.0e5, 1.0), 0.2), (1.0e5, dual(0.2, 1.0)), (0.1MPa, 0.2))
+            @test call(f, sus, t, ϕ_x) == @inferred call(f, sus, t, ϕ_x)
+            allocated(f, sus, t, ϕ_x)
+            @test allocated(f, sus, t, ϕ_x) == 0
+        end
+    end
+
+    @testset "rate-dependent inverse where the stress is nearly stationary" begin
+        lin = LinearViscous(η = 1.0e5Pa * s)
+        # Largest error of the stress at the returned strain rate, in units of eps
+        function largest_error(law, ::Type{Tc}, ϕ_x, ϕ_gas) where {Tc}
+            a = (; ϕ_x = Tc(ϕ_x), ϕ_gas = Tc(ϕ_gas))
+            return maximum(range(-3, 3, length = 20001)) do lnε
+                t = compute_τII(law, exp10(Tc(lnε)); a...)
+                abs(compute_τII(law, compute_εII(law, t; a...); a...) / t - 1) / eps(Tc)
+            end
+        end
+        # just below the gas fraction 1 - 9^(-3/8) = 0.5613, above which the stress decreases at some strain rates
+        M = Suspension(lin; bubbles = Mader2013_Bubbles())
+        for Tc in (Float32, Float64), ϕ_gas in (0.5, 0.56, 0.561, 0.5612)
+            @test largest_error(M, Tc, 0.0, ϕ_gas) < 100
+        end
+        # flow index 1 + 2a log10(1 - ϕ_x / ϕ_max) down to 0.01
+        crystals = Vona2011_Crystals(a = 0.3)
+        for Tc in (Float32, Float64), n in (0.5, 0.1, 0.011)
+            @test largest_error(Suspension(lin; crystals), Tc, crystals.ϕ_max * (1 - exp10((n - 1) / 0.6)), 0.0) < 100
+        end
+    end
+
+    @testset "rate-dependent inverse with units" begin
+        sus = Suspension(LinearViscous(η = 1.0e5Pa * s); crystals = Vona2011_Crystals(), bubbles = Mader2013_Bubbles())
+        a = (; ϕ_x = 0.2, ϕ_gas = 0.1)
+        for t in (-1.0e5, 0.0, 1.0e5)
+            @test compute_εII(sus, t * Pa; a...) ≈ compute_εII(sus, t; a...) / s rtol = 1.0e-12
+            @test dεII_dτII(sus, t * Pa; a...) ≈ dεII_dτII(sus, t; a...) / (Pa * s) rtol = 1.0e-12
+        end
+        # strain rates are in 1/s for a stress in any unit, and a melt law without that dimension keeps its own
+        for sus in (sus, Suspension(sus.law; bubbles = IZ))
+            @test unit(compute_εII(sus, 0.1MPa; a...)) == s^-1
+            @test unit(compute_εII(sus, 0.0MPa; a...)) == s^-1
+            @test unit(dεII_dτII(sus, 0.1MPa; a...)) == Pa^-1 * s^-1
+            @test compute_εII(sus, 0.1MPa; a...) ≈ compute_εII(sus, 1.0e5; a...) / s rtol = 1.0e-12
+        end
+        @test unit(compute_εII(Suspension(PowerlawViscous()), 100MPa; a...)) == unit(compute_εII(PowerlawViscous(), 100MPa))
+    end
+
     @testset "invalid parameters" begin
         @test_throws "aspect_ratio must be at least 1" Mueller2010_Crystals(aspect_ratio = 0.5)
         @test_throws "aspect_ratio must be at least 1" Vona2011_Crystals(aspect_ratio = 0.5)
@@ -300,6 +400,10 @@ using GeoParams
         @test_throws "ϕ_max must lie in (0, 1]" Roscoe1952_Crystals(ϕ_max = 0)
         @test_throws "ϕ_max must lie in (0, 1]" Roscoe1952_Crystals(ϕ_max = 1.2)
         @test_throws "n must be positive" Roscoe1952_Crystals(n = 0)
+        @test_throws "n must be positive and finite" Roscoe1952_Crystals(n = Inf)
+        @test_throws "a must be non-negative and finite" Vona2011_Crystals(a = Inf)
+        @test_throws "shear rate γ̇0 must be positive" Vona2011_Crystals(0.5, 0.06, 0.0 / s)
+        @test_throws "r must be positive and finite" Mader2013_Bubbles(r = Inf * m)
         @test_throws "must be relative viscosities or nothing" Suspension(melt; crystals = 0.6)
         @test_throws "crystals cannot depend on the capillary number" Suspension(melt; crystals = Mader2013_Bubbles())
         # fractions are checked even without crystals or bubbles

@@ -1,4 +1,4 @@
-### src/CreepLaw/VolumeBoundaryDiffusionCreep.jl => Params
+### src/CreepLaw/VolumeBoundaryDiffusionCreep.jl => Params, Params.Valid
     function VolumeBoundaryDiffusionCreep(;
             Name = "",
             d = 1.0e-3m,
@@ -15,8 +15,32 @@
         vals = map(x -> convert(GeoUnit, x), (d, D0v, Qv, D0b, Qb, δ, Vm, R))
         T = typeof(first(vals)).types[1]
         U = map(x -> typeof(x).types[2], vals)
-        return new{T, U...}(pointer(ptr2string(Name)), vals..., Int8(Apparatus), FT, FE)
+        p = new{T, U...}(pointer(ptr2string(Name)), vals..., Int8(Apparatus), FT, FE)
+        require_positive(p, :d, :Vm, :R)
+        require_nonnegative(p, :D0v, :D0b, :δ)
+        require_finite(p, :Qv, :Qb)
+        NumValue(p.D0v) > 0 || (NumValue(p.D0b) > 0 && NumValue(p.δ) > 0) ||
+            throw_parameter(p, :D0v, "D0v > 0 unless both D0b > 0 and δ > 0")
+        return p
     end
+
+### src/Utils.jl => Params.Valid
+function require_positive(p, names::Vararg{Symbol})
+    for name in names
+        v = NumValue(getfield(p, name))
+        (isfinite(v) && v > 0) || throw_parameter(p, name, "a finite $name > 0")
+    end
+    return nothing
+end
+
+### src/Utils.jl => Params.Valid
+function require_nonnegative(p, names::Vararg{Symbol})
+    for name in names
+        v = NumValue(getfield(p, name))
+        (isfinite(v) && v >= 0) || throw_parameter(p, name, "a finite $name ≥ 0")
+    end
+    return nothing
+end
 
 ### src/CreepLaw/CreepLaw.jl => Params
 function CorrectionFactor(a)
@@ -97,4 +121,9 @@ end
     return retry_wider(dτ, one(EpsII)) do ε
         dτII_dεII(a, ε; T, d)
     end
+end
+
+### src/Utils.jl => Params.Valid
+@noinline function throw_parameter(p, name::Symbol, requirement)
+    throw(ArgumentError("$(nameof(typeof(p))) requires $requirement; got $name = $(UnitValue(getfield(p, name)))"))
 end

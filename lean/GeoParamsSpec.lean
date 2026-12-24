@@ -15,6 +15,9 @@ public import GeoParamsSpec.CreepLaw.Peierls
 public import GeoParamsSpec.CreepLaw.VolumeBoundaryDiffusion
 public import GeoParamsSpec.Softening
 public import GeoParamsSpec.Density.EquationOfState
+public import GeoParamsSpec.CreepLaw.HerschelBulkley
+public import GeoParamsSpec.CreepLaw.Suspension
+public import GeoParamsSpec.Density.Mixtures
 public import GeoParamsSpec.Permeability
 public import GeoParamsSpec.Energy.Conductivity
 public import GeoParamsSpec.Energy.HeatCapacity

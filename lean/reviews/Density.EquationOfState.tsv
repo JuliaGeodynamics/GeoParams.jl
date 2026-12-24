@@ -1,4 +1,4 @@
-key	925c84ab17310ab016223beabcece245db4d04e96a98d440739198095204aa35
+key	083ba2004cee5961f044c34f02e8b48bf20d3deb1ff4daa471476d2d0402a4b3
 id	verdict	reason
 equationofstate-cubic-derivative	FAITHFUL	The nonzero slope 3Z² - 2Z + c leaves out only multiple roots, where Julia divides by zero; c and d are any functions differentiable at x. Compares the partial of the pinned Dual method with the true derivative of the pinned root, across all three branches. Excludes d' + Z c' in the numerator, or a slope without the term c
 equationofstate-cubic-largest	FAITHFUL	The only hypothesis says that Z is a real root. All c and d, in the Cardano, triple-root and trigonometric branches; documented as "The largest root is taken". Excludes cos((acos(x) + 2π)/3), which gives another of the three real roots

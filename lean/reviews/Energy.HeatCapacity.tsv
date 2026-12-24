@@ -1,4 +1,4 @@
-key	80be2fa35b14d6893a248dad447cd5f448f488bb77416b7c6fc647f1c4c1f02b
+key	5c71692500c028075fce0662a52996a5b807722194f856ed32fc440760e1808d
 id	verdict	reason
 heatcapacity-latent-slope	FAITHFUL	h is any enthalpy of the wrapped law and ϕ any melt fraction, with the slopes that the caller passes; both are what the documented Cp and ∂ϕ/∂T mean. Documented as "C_p^new = C_p + ∂ϕ/∂T Q_L" and "Without dϕdT, the result is C_p". Excludes C_p + ∂ϕ/∂T without Q_L. The part without dϕdT adds only that Cp is returned unchanged
 heatcapacity-moitra-enthalpy-continuous	FAITHFUL	No hypothesis; the set is all T > 0. Documented as "joined continuously at the [...] glass-transition temperature". Excludes h_melt(T) without the offset h_glass(Tg) - h_melt(Tg)

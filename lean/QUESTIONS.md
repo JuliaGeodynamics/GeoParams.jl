@@ -249,6 +249,39 @@ settled, add `(ruled: <decision>)` to its `Ruling` field. Do not delete items.
 - Ruling: (ruled: A. Arrays `P` and `T` of different sizes throw, also for laws without pressure
   dependence.)
 
+## BubbleFlow_Density: at which pressure are the melt and gas densities evaluated?
+
+- Julia: `src/Density/Density.jl`, call method of `BubbleFlow_Density`
+- Reading A: at the pressure of the call, as in `MeltDependent_Density`, `GasPyroclast_Density` and
+  `ThreePhase_Density`.
+- Reading B: at `P = 0`, so that only sub-laws without a pressure dependence are meaningful.
+- Modeled: A, in `bubbleFlow` and `mixtures-bubble-sublaw-state`
+- Why: under B an equation of state for the gas has no use: the ideal gas has no density at `P = 0`,
+  so the mixture has none either while there is free gas. With `c0 = 0.05`,
+  `ρmelt = PT_Density(; ρ0 = 2200kg / m^3)`, `P = 5e8` and `T = 1200.0`, where all volatiles are
+  dissolved, A gives the density of the melt, `3238.8`, and B gives `2138.8`.
+- Ruling: (ruled: A. Both sub-laws receive the pressure of the call.)
+
+## Density mixtures: what does `get_α` of a mixture mean?
+
+- Julia: `src/Density/Density.jl`, `get_α` of `MeltDependent_Density`, `BubbleFlow_Density` and
+  `GasPyroclast_Density`
+- Reading A: the thermal expansivity `-(dρ/dT) / ρ` of the mixture at fixed fractions. For the volume
+  fractions `ϕᵢ` of `MeltDependent_Density` and `GasPyroclast_Density` it is `Σ ϕᵢ ρᵢ αᵢ / ρ`, with
+  the weights that the density gives to `ρᵢ`. `BubbleFlow_Density` fixes mass fractions `xᵢ`, for
+  which it is `ρ Σ xᵢ αᵢ / ρᵢ`.
+- Reading B: an effective coefficient that applies the formula of the density to the coefficients.
+- Modeled: neither
+- Why: the code does B. Values at `P = 0` and the reference temperature, with `PT_Density` sub-laws:
+  - `GasPyroclast_Density` with `δ = 0`, `β = 0.5` and `α = 3e-5 / K` in both sub-laws: `get_α`
+    returns `1.5e-5`, A is `3.0e-5`.
+  - `MeltDependent_Density` with `ϕ = 0.5`, a solid of `2900 kg/m^3` and `1e-5 / K`, and a melt of
+    `2200 kg/m^3` and `5e-5 / K`: `get_α` returns `3.0e-5`, A is `2.725e-5`.
+  - `BubbleFlow_Density` with `c0 = 0.05`, a melt of `2200 kg/m^3` and `3e-5 / K`, and a gas of
+    `20 kg/m^3` and `1e-3 / K`: `get_α` returns `3.15e-5`, A is `8.57e-4`.
+
+  Remedies: return A, which changes the values of all three; or keep B and document it.
+- Ruling: open
 ## Shear heating: which arguments are in Voigt notation?
 
 - Julia: `src/Energy/Shearheating.jl`, methods of `_compute_shearheating` for `Voigt2D` and `Voigt3D`
@@ -277,3 +310,44 @@ settled, add `(ruled: <decision>)` to its `Ruling` field. Do not delete items.
   result of every plain-number call of the mantle law. See also "Density laws: which units do parameters
   have when the state has none?".
 - Ruling: open
+## Peierls creep: what strain rate above the Peierls stress?
+
+- Julia: `src/CreepLaw/PeierlsCreep.jl`, `compute_εII(::PeierlsCreep, τ; T)`
+- Reading A: the formula is used as it stands at any stress.
+- Reading B: the barrier vanishes above the Peierls stress, as in
+  `NonLinearPeierlsCreep`, whose term `1 - (σ_d/σ_p)^o` is clamped at zero.
+- Modeled: B, in `peierls-nondecreasing` and `peierls-no-barrier-above`
+- Why: with the formula as it stands and `q = 2`, as in all database laws, the
+  strain rate falls with stress above `σ_p`: for `dry_olivine_Goetze_1979` at
+  1600 K it is `4.9e11` at `σ_p` and `1.6e-6` at `2 σ_p`. With `q = 1.5`,
+  the base of the power is negative and the formula has no value.
+- Ruling: (ruled: B. The term is clamped at zero, so that the strain rate is
+  `A / F_E` at and above `σ_p`.)
+
+## Peierls creep: what stress below the strain rate at zero stress?
+
+- Julia: `src/CreepLaw/PeierlsCreep.jl`, `compute_τII(::PeierlsCreep, ε; T)`
+- Reading A: the inverse formula is used as it stands at any strain rate.
+- Reading B: `compute_τII` returns zero stress up to the strain rate at zero
+  stress, `A exp(-E/RT) / F_E`, and the Peierls stress from `A / F_E` on.
+- Modeled: B, in `peierls-zero-stress-at-low-rate` and
+  `peierls-peierls-stress-at-high-rate`
+- Why: the inverse formula fails at ordinary conditions. For `ε = 1e-15` and
+  `T = 1600.0` it gives `-1.15e9` Pa for `dry_olivine_Goetze_1979` (`o = 1`) and
+  `3.25e8` Pa for `dry_olivine_Demouchy_2013` (`o = 1/2`), at which the strain
+  rate is `2.5e-4`; at `ε = 0` it gives `-Inf` and `Inf`.
+- Ruling: (ruled: B. The derivative is zero where the stress is constant. The
+  ruling is about the law alone, not about `CompositeRheology`.)
+
+## Elasticity: should `ConstantElasticity` accept inconsistent moduli?
+
+- Julia: `src/Elasticity/Elasticity.jl`, constructor of `ConstantElasticity`
+- Reading A: the four fields are independent, and the user keeps them consistent.
+- Reading B: two moduli determine the others, as in `SetConstantElasticity`.
+- Modeled: B, in `elasticity-moduli-from-any-pair` and
+  `elasticity-moduli-consistency-check`
+- Why: with independent fields, `ConstantElasticity(; G = 10e9Pa, Kb = 20e9Pa)`
+  has the default `ν = 1/2`, so that `isvolumetric` returns `false` for a
+  compressible material and `E` is that of an incompressible one.
+- Ruling: (ruled: B. Any two parameters determine the others, `ν = 1/2` only for
+  `Kb = Inf`, and an inconsistent set throws an `ArgumentError`.)

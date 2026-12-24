@@ -117,3 +117,142 @@ import GeoParams.Peierls
         @test compute_εII(a, σ / sqrt(3); T) ≈ A * exp(-E / (NumValue(a.R) * T) * (1 - (σ / σP)^pp)^q) / (2 / sqrt(3)) rtol = 1.0e-6
     end
 end
+
+@testset "PeierlsCreep parameter checks" begin
+    for (kw, msg) in (
+            ((; q = 0.0), "requires a finite q > 0; got q = 0.0"),
+            ((; o = -1.0), "requires a finite o > 0; got o = -1.0"),
+            ((; TauP = 0.0Pa), "requires a finite TauP > 0"),
+            ((; A = -1.0 / s), "requires a finite A > 0"),
+            ((; E = 0.0J / mol), "requires a finite E > 0"),
+            ((; R = NaN * J / mol / K), "requires a finite R > 0"),
+        )
+        @test_throws ArgumentError PeierlsCreep(; kw...)
+        @test_throws msg PeierlsCreep(; kw...)
+    end
+end
+
+@testset "PeierlsCreep keeps its gas constant" begin
+    a = PeierlsCreep(; R = 8.0J / mol / K)
+    @test Value(remove_tensor_correction(a).R) == 8.0J / mol / K
+    @test Value(Transform_PeierlsCreep(a).R) == 8.0J / mol / K
+    a_nd = nondimensionalize(PeierlsCreep(), GEO_units())
+    @test remove_tensor_correction(a_nd).R == a_nd.R
+end
+
+@testset "PeierlsCreep Float32 underflow of the exponential" begin
+    a = SetPeierlsCreep(Peierls.dry_olivine_Goetze_1979)
+    # exp(-E/RT (...)^q) is zero or subnormal in Float32, the strain rate is not
+    for (τ, T) in ((5.0e8, 500.0), (1.0e8, 600.0), (0.0, 600.0))
+        ε32 = @inferred compute_εII(a, Float32(τ); T = Float32(T))
+        @test ε32 isa Float32
+        @test ε32 ≈ compute_εII(a, τ; T) rtol = 1.0e-4
+    end
+end
+
+@testset "PeierlsCreep derivative at zero stress" begin
+    # σ^o has an infinite slope at zero for o < 1
+    a = SetPeierlsCreep(Peierls.dry_olivine_Demouchy_2013)
+    @test dεII_dτII(a, 0.0; T = 1000.0) == Inf
+end
+
+@testset "PeierlsCreep at and above the Peierls stress" begin
+    T = 1600.0
+    laws = (map(SetPeierlsCreep, peierls_law_list())..., PeierlsCreep(; q = 1.5), PeierlsCreep(; q = 1.4, o = 0.7))
+    for a in laws
+        τP = NumValue(a.TauP) / a.FT
+        highest = NumValue(a.A) / a.FE
+        @test issorted(compute_εII(a, x * τP; T) for x in 0:0.1:2)
+        for x in (1.1, 2.0)
+            @test compute_εII(a, x * τP; T) ≈ highest
+            @test compute_εII(a, x * τP * Pa; T = T * K) ≈ highest / s
+            @test dεII_dτII(a, x * τP; T) == 0
+            @test dεII_dτII(a, x * τP * Pa; T = T * K) == 0 / (Pa * s)
+        end
+        # slope below the Peierls stress, by central differences
+        τ, h = 0.6τP, 1.0e-6τP
+        @test dεII_dτII(a, τ; T) ≈ (compute_εII(a, τ + h; T) - compute_εII(a, τ - h; T)) / 2h rtol = 1.0e-6
+    end
+end
+
+@testset "PeierlsCreep inverse" begin
+    T = 1600.0
+    laws = (
+        map(SetPeierlsCreep, peierls_law_list())..., PeierlsCreep(; q = 1.4, o = 0.7), PeierlsCreep(; q = 0.6, o = 2.0),
+        PeierlsCreep(; o = 1.5),
+    )
+    for a in laws
+        τP = NumValue(a.TauP) / a.FT
+        lowest, highest = compute_εII(a, 0.0; T), NumValue(a.A) / a.FE
+        for x in (0.01, 0.3, 0.9, 1.0)
+            ε = compute_εII(a, x * τP; T)
+            @test compute_τII(a, ε; T) ≈ x * τP rtol = 1.0e-6
+        end
+        for x in (0.01, 0.3, 0.9)
+            ε = compute_εII(a, x * τP; T)
+            @test dτII_dεII(a, ε; T) * dεII_dτII(a, x * τP; T) ≈ 1 rtol = 1.0e-6
+        end
+        # `nextfloat` and `prevfloat`: rounding at the ends must not leave the domain of ^
+        for ε in (0.0, 1.0e-15 * lowest, prevfloat(lowest), lowest, nextfloat(lowest))
+            @test 0 <= compute_τII(a, ε; T) < 1.0e-4τP
+        end
+        for ε in (0.0, 0.5lowest)
+            @test compute_τII(a, ε; T) == 0
+            @test dτII_dεII(a, ε; T) == 0
+            @test compute_τII(a, ε / s; T = T * K) == 0Pa
+        end
+        for ε in (nextfloat(highest), 2highest)
+            @test compute_τII(a, ε; T) ≈ τP
+            @test dτII_dεII(a, ε; T) == 0
+            @test compute_τII(a, ε / s; T = T * K) ≈ τP * Pa
+        end
+    end
+end
+
+@testset "PeierlsCreep inverse in Float32" begin
+    # ε F_E / A is zero or subnormal in Float32, the stress and its slope are not
+    a = SetPeierlsCreep(Peierls.dry_olivine_Goetze_1979)
+    for (f, ε, T) in (
+            (compute_τII, 1.0f-36, 300.0f0), (compute_τII, 1.0f-28, 300.0f0), (dτII_dεII, 1.0f-28, 300.0f0),
+            (compute_τII, 1.0f-15, 1600.0f0), (dτII_dεII, 1.0f-15, 1600.0f0), (compute_τII, 0.0f0, 300.0f0),
+        )
+        y = @inferred f(a, ε; T)
+        @test y isa Float32
+        @test y ≈ f(a, Float64(ε); T = Float64(T)) rtol = 1.0e-4
+    end
+end
+
+function peierls_allocations(f::F, a, x, args) where {F}
+    f(a, x, args)
+    return @allocated f(a, x, args)
+end
+
+@testset "PeierlsCreep does not allocate" begin
+    a = SetPeierlsCreep(Peierls.dry_olivine_Demouchy_2013)
+    for law in (a, convert_precision(Float32, a)), R in (Float32, Float64), T in (1000.0, 1600.0)
+        args = (; T = R(T))
+        for (f, x) in (
+                (compute_εII, R(1.0e9)), (dεII_dτII, R(1.0e9)), (compute_εII, R(1.0e10)),
+                (compute_τII, R(1.0e-15)), (dτII_dεII, R(1.0e-15)), (compute_τII, R(1.0e-30)), (compute_τII, R(1.0e7)),
+            )
+            @test peierls_allocations(f, law, x, args) == 0
+        end
+    end
+end
+
+@testset "PeierlsCreep in dimensional and nondimensional units" begin
+    CharDim = GEO_units()
+    for law in peierls_law_list()
+        a, a_nd = SetPeierlsCreep(law), SetPeierlsCreep(law, CharDim)
+        τP = NumValue(a.TauP) / a.FT
+        for T in (900.0, 1600.0), x in (0.0, 0.5, 1.5)
+            τ_nd, T_nd = nondimensionalize(x * τP * Pa, CharDim), nondimensionalize(T * K, CharDim)
+            ε = compute_εII(a, x * τP; T)
+            @test ustrip(s^-1, dimensionalize(compute_εII(a_nd, τ_nd; T = T_nd), s^-1, CharDim)) ≈ ε rtol = 1.0e-9
+            for c in (0.5, 2.0)
+                ε_nd = nondimensionalize(c * ε / s, CharDim)
+                @test ustrip(Pa, dimensionalize(compute_τII(a_nd, ε_nd; T = T_nd), Pa, CharDim)) ≈ compute_τII(a, c * ε; T) rtol = 1.0e-9
+            end
+        end
+    end
+end
