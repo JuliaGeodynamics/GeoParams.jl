@@ -1,0 +1,101 @@
+### src/Elasticity/Elasticity.jl => εII
+@inline function compute_εII(
+        a::ConstantElasticity, τII; τII_old = zero(precision(a)), dt = one(precision(a)), kwargs...
+    )
+    Tc = precision_of(τII)
+    τII_old, dt = convert_precision(Tc, τII_old), convert_precision(Tc, dt)
+    @unpack_val Tc G = a
+    ε_el = (τII - τII_old) / (2 * G * dt)
+    return ε_el
+end
+
+### src/Elasticity/Elasticity.jl => τII
+@inline function compute_τII(
+        a::ConstantElasticity, εII; τII_old = zero(precision(a)), dt = one(precision(a)), kwargs...
+    )
+    Tc = precision_of(εII)
+    τII_old, dt = convert_precision(Tc, τII_old), convert_precision(Tc, dt)
+    @unpack_val Tc G = a
+    τII = 2 * G * dt * εII + τII_old
+
+    return τII
+end
+
+### src/Elasticity/Elasticity.jl => dεII_dτII
+@inline function dεII_dτII(
+        a::ConstantElasticity, τII; τII_old = zero(precision(a)), dt = one(precision(a)), kwargs...
+    )
+    Tc = precision_of(τII)
+    τII_old, dt = convert_precision(Tc, τII_old), convert_precision(Tc, dt)
+    @unpack_val Tc G = a
+    return inv(2 * G * dt)
+end
+
+### src/Elasticity/Elasticity.jl => dτII_dεII
+@inline function dτII_dεII(
+        a::ConstantElasticity, εII; τII_old = zero(precision(a)), dt = one(precision(a)), kwargs...
+    )
+    Tc = precision_of(εII)
+    dt = convert_precision(Tc, dt)
+    @unpack_val Tc G = a
+    return 2 * G * dt
+end
+
+### src/Elasticity/Elasticity.jl => εvol
+@inline function compute_εvol(
+        a::ConstantElasticity, P; P_old = zero(precision(a)), dt = one(precision(a)), kwargs...
+    )
+    Tc = precision_of(P)
+    P_old, dt = convert_precision(Tc, P_old), convert_precision(Tc, dt)
+    @unpack_val Tc Kb = a
+    εvol_el = - (P - P_old) / (Kb * dt)
+    return εvol_el
+end
+
+### src/Elasticity/Elasticity.jl => fromGν
+@with_kw_noshow struct ConstantElasticity{T, U, U1} <: AbstractElasticity{T}
+    G::GeoUnit{T, U} = 5.0e10Pa                                             # Elastic shear modulus
+    ν::GeoUnit{T, U1} = 0.5NoUnits                                         # Poisson ratio
+    Kb::GeoUnit{T, U} = 2 * G * (1 + ν) / (3 * (1 - 2 * ν))                          # Elastic bulk modulus
+    E::GeoUnit{T, U} = 2 * G * (1 + ν)                                  # Elastic Young's modulus
+end
+
+### src/Elasticity/Elasticity.jl => fromGν, fromKbν, fromEν, fromKbG
+function SetConstantElasticity(; G = nothing, ν = nothing, E = nothing, Kb = nothing)
+    given = count(!isnothing, (G, ν, E, Kb))
+    if given == 0
+        G, ν = 26.0e9Pa, 0.4
+    elseif given != 2
+        throw(ArgumentError("SetConstantElasticity needs exactly 2 of G, ν, E, Kb; got $given"))
+    end
+    if (!isnothing(G) && !isnothing(ν))
+        Kb = 2 * G * (1 + ν) / (3 * (1 - 2 * ν))     # Bulk modulus
+        E = 2 * G * (1 + ν)                        # Youngs modulus
+    elseif (!isnothing(Kb) && !isnothing(ν))
+        G = (3 * Kb * (1 - 2 * ν)) / (2 * (1 + ν))
+        E = 9 * Kb * G / (3 * Kb + G)              # Youngs modulus
+    elseif (!isnothing(E) && !isnothing(ν))
+        Kb = E / (3 * (1 - 2 * ν))              # Bulk modulus
+        G = E / (2 * (1 + ν))                # Shear modulus
+    elseif (!isnothing(Kb) && !isnothing(G))
+        E = 9 * Kb * G / (3 * Kb + G)
+        ν = (3 * Kb - 2 * G) / (2 * (3 * Kb + G))  # Poisson's ratio
+    else
+        throw(ArgumentError("SetConstantElasticity does not support the pair (G, E) or (E, Kb); give ν, or both G and Kb"))
+    end
+
+    if !isa(G, Quantity)
+        G = G * Pa
+    end
+    if !isa(ν, Quantity)
+        ν = ν * NoUnits
+    end
+    if !isa(E, Quantity)
+        E = E * Pa
+    end
+    if !isa(Kb, Quantity)
+        Kb = Kb * Pa
+    end
+
+    return ConstantElasticity(GeoUnit(G), GeoUnit(ν), GeoUnit(Kb), GeoUnit(E))
+end

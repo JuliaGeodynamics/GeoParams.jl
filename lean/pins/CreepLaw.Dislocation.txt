@@ -1,0 +1,148 @@
+### src/CreepLaw/DislocationCreep.jl => Params
+    function DislocationCreep(;
+            Name = "",
+            n = 1NoUnits,
+            r = 0NoUnits,
+            A = 1.5e6Pa^(-n - r) / s,
+            E = 476.0e3J / mol,
+            V = 6.0e-6m^3 / mol,
+            R = 8.3145J / mol / K,
+            Apparatus = AxialCompression,
+        )
+        # Corrections from lab experiments
+        FT, FE = CorrectionFactor(Apparatus)
+        # Convert to GeoUnits
+        nU = convert(GeoUnit, rat2float(n))
+        rU = convert(GeoUnit, r)
+        AU = convert(GeoUnit, A)
+        EU = convert(GeoUnit, E)
+        VU = convert(GeoUnit, V)
+        RU = convert(GeoUnit, R)
+        # Extract struct types
+        T = typeof(nU).types[1]
+        U1 = typeof(nU).types[2]
+        U2 = typeof(AU).types[2]
+        U3 = typeof(EU).types[2]
+        U4 = typeof(VU).types[2]
+        U5 = typeof(RU).types[2]
+        name = pointer(ptr2string(Name))
+        # Create struct
+        return new{T, U1, U2, U3, U4, U5}(
+            name, nU, rU, AU, EU, VU, RU, Int8(Apparatus), FT, FE
+        )
+    end
+
+### src/CreepLaw/CreepLaw.jl => Params
+function CorrectionFactor(a)
+    if a == AxialCompression
+        FT = sqrt(3)           # relation between differential stress recorded by apparatus and TauII
+        FE = 2 / FT            # relation between gamma recorded by apparatus and EpsII
+        return FT, FE
+
+    elseif a == SimpleShear
+        FT = 2.0      # it is assumed that the flow law parameters were derived as a function of differential stress, not the shear stress. Must be modidified if it is not the case
+        FE = FT
+        return FT, FE
+
+    elseif a == Invariant
+        FT = FE = 1.0
+        return FT, FE
+
+    else
+        throw(ArgumentError("Unknown apparatus"))
+
+    end
+end
+
+### src/CreepLaw/DislocationCreep.jl => εII
+@inline function compute_εII(
+        a::DislocationCreep,
+        TauII;
+        T = one(precision(a)),
+        P = zero(precision(a)),
+        f = one(precision(a)),
+        args...,
+    )
+    Tc = precision_of(TauII)
+    T, P, f = convert_precision(Tc, T), convert_precision(Tc, P), convert_precision(Tc, f)
+    @unpack_val Tc n, r, A, E, V, R = a
+    FT, FE = convert_precision(Tc, a.FT), convert_precision(Tc, a.FE)
+
+    arrhenius = exp(-(E + P * V) / (R * T))
+    ε = @pow A * (TauII * FT)^n * f^r * arrhenius / FE
+    return retry_wider(ε, TauII, arrhenius) do τ
+        compute_εII(a, τ; T, P, f)
+    end
+end
+
+### src/CreepLaw/DislocationCreep.jl => τII
+@inline function compute_τII(
+        a::DislocationCreep,
+        EpsII;
+        T = one(precision(a)),
+        P = zero(precision(a)),
+        f = one(precision(a)),
+        args...,
+    )
+    Tc = precision_of(EpsII)
+    T, P, f = convert_precision(Tc, T), convert_precision(Tc, P), convert_precision(Tc, f)
+    @unpack_val Tc n, r, A, E, V, R = a
+
+    FT, FE = convert_precision(Tc, a.FT), convert_precision(Tc, a.FE)
+    _n = inv(n)
+
+    τ = @pow A^-_n * (EpsII * FE)^_n * f^(-r * _n) * exp((E + P * V) / (n * R * T)) / FT
+    return retry_wider(τ, EpsII) do ε
+        compute_τII(a, ε; T, P, f)
+    end
+end
+
+### src/CreepLaw/DislocationCreep.jl => dεII_dτII
+@inline function dεII_dτII(
+        a::DislocationCreep,
+        TauII;
+        T = one(precision(a)),
+        P = zero(precision(a)),
+        f = one(precision(a)),
+        args...,
+    )
+    Tc = precision_of(TauII)
+    T, P, f = convert_precision(Tc, T), convert_precision(Tc, P), convert_precision(Tc, f)
+    @unpack_val Tc n, r, A, E, V, R = a
+    FT, FE = convert_precision(Tc, a.FT), convert_precision(Tc, a.FE)
+
+    arrhenius = exp(-(E + P * V) / (R * T))
+    dε = @pow (FT * TauII)^(n - 1) *
+        f^r *
+        A *
+        FT *
+        n *
+        arrhenius *
+        inv(FE)
+    return retry_wider(dε, TauII, arrhenius) do τ
+        dεII_dτII(a, τ; T, P, f)
+    end
+end
+
+### src/CreepLaw/DislocationCreep.jl => dτII_dεII
+@inline function dτII_dεII(
+        a::DislocationCreep,
+        EpsII;
+        T = one(precision(a)),
+        P = zero(precision(a)),
+        f = one(precision(a)),
+        args...,
+    )
+    Tc = precision_of(EpsII)
+    T, P, f = convert_precision(Tc, T), convert_precision(Tc, P), convert_precision(Tc, f)
+    @unpack_val Tc n, r, A, E, V, R = a
+    FT, FE = convert_precision(Tc, a.FT), convert_precision(Tc, a.FE)
+    _n = inv(n)
+
+    dτ = @pow (
+        FE * A^-_n * f^(-r * _n) * (EpsII * FE)^(_n - 1) * exp((E + P * V) / (R * T * n))
+    ) / (FT * n)
+    return retry_wider(dτ, EpsII) do ε
+        dτII_dεII(a, ε; T, P, f)
+    end
+end

@@ -1,0 +1,192 @@
+### src/Units.jl => Units, energy, volume, gas
+@with_kw_noshow struct GeoUnits{TYPE}
+    # Selectable input parameters
+    temperature = 1               #   Characteristic temperature  [C or K]
+    length = 1               #   Characteristic length unit  [km, m or -]
+    stress = 1               #   Characteristic stress unit  [MPa, Pa or -]
+    time = 1               #   Characteristic time unit    [Myr, s pr -]
+    viscosity = 1
+
+    # primary characteristic units
+    K = 1                      # temperature in SI units for material parameter scaling
+    s = 1                      # time in SI units for material parameter scaling
+    m = 1                      # length in SI units for material parameter scaling
+    Pa = 1                      # stress in SI units
+    kg = upreferred(Pa * m * s^2)    # compute mass from pascal. Note: this may result in very large values
+
+    # Main SI units (used later for nondimensionalization)
+    Length = m
+    Mass = kg
+    Time = s
+    Temperature = K
+    Amount = 1mol
+    Second = s
+
+    # Not defined, as they are not common in geodynamics:
+    #Current
+    #Luminosity
+
+    # Derived units
+    N = kg * m / s^2      # Newton
+    J = N * m             # Joule
+    W = J / s             # Watt
+    area = m^2            # area in SI units for material parameter scaling
+    volume = m^3          # volume
+    velocity = m / s
+    density = kg / m^3
+    acceleration = m / s^2
+    force = kg * m / s^2
+    strainrate = 1 / s
+    heatcapacity = J / kg / K
+    conductivity = W / m / K
+    chemicaldiffusion = m^2 / s
+
+    # Helpful
+    SecYear = 3600 * 24 * 365.25
+    Myr = 1.0e6
+    cmYear = SecYear * 100     # to transfer m/s -> cm/yr
+end
+
+### src/Units.jl => energy, volume, gas, dislocation, diffusion
+function compute_units(
+        param::GeoUnit{<:Union{T, AbstractArray{T}}, U}, g::GeoUnits
+    ) where {T, U}
+    dim = Unitful.dimension(param.unit)              # Basic SI units
+    value::T = if dim == NoDims
+        one(T)
+    else
+        prod(dimension_types(dim)) do y
+            val::T = upreferred(getproperty(g, Unitful.name(y))).val      # Retrieve the characteristic value from structure g
+            pow = Float64(y.power)                                  # power by which it should be multiplied
+            val^pow                                     # multiply characteristic value
+        end
+    end
+    char_val_out = upreferred(param.unit) * value               # this is done for type-stability
+
+    return char_val_out
+end
+
+### src/Units.jl => dislocation, diffusion
+function nondimensionalize(param::GeoUnit{T, U}, g::Union{GeoUnits, Nothing}) where {T, U}
+
+    if param.isdimensional
+        char_val = compute_units(param, g)
+        val_ND = upreferred.(param.val * param.unit) / char_val
+        val_ND_number = convert(T, val_ND)
+        param_ND = GeoUnit{T, U}(val_ND_number, param.unit, false)          # store new value, but keep original dimensions
+
+    else
+        param_ND = param
+    end
+    return param_ND
+end
+
+### src/Units.jl => dislocation, diffusion
+@generated function nondimensionalize(
+        MatParam::T, g::Union{GeoUnits, Nothing}
+    ) where {T <: AbstractMaterialParam}
+
+    Keys = fieldnames(MatParam)
+    N = length(Keys)
+    return quote
+        Vals = Base.@ntuple $N i ->
+        _nondimensionalize(getfield(MatParam, $Keys[i]), g)
+        strip_type_parameters(MatParam)(Vals...)
+    end
+end
+
+### src/Units.jl => dislocation, diffusion
+@inline function _nondimensionalize(
+        z::Union{GeoUnit, AbstractMaterialParam}, g::Union{GeoUnits, Nothing}
+    )
+    # non-dimensionalize:
+    return nondimensionalize(z, g)
+end
+
+### src/CreepLaw/DislocationCreep.jl => dislocation
+    function DislocationCreep(;
+            Name = "",
+            n = 1NoUnits,
+            r = 0NoUnits,
+            A = 1.5e6Pa^(-n - r) / s,
+            E = 476.0e3J / mol,
+            V = 6.0e-6m^3 / mol,
+            R = 8.3145J / mol / K,
+            Apparatus = AxialCompression,
+        )
+        # Corrections from lab experiments
+        FT, FE = CorrectionFactor(Apparatus)
+        # Convert to GeoUnits
+        nU = convert(GeoUnit, rat2float(n))
+        rU = convert(GeoUnit, r)
+        AU = convert(GeoUnit, A)
+        EU = convert(GeoUnit, E)
+        VU = convert(GeoUnit, V)
+        RU = convert(GeoUnit, R)
+        # Extract struct types
+        T = typeof(nU).types[1]
+        U1 = typeof(nU).types[2]
+        U2 = typeof(AU).types[2]
+        U3 = typeof(EU).types[2]
+        U4 = typeof(VU).types[2]
+        U5 = typeof(RU).types[2]
+        name = pointer(ptr2string(Name))
+        # Create struct
+        return new{T, U1, U2, U3, U4, U5}(
+            name, nU, rU, AU, EU, VU, RU, Int8(Apparatus), FT, FE
+        )
+    end
+
+### src/CreepLaw/DislocationCreep.jl => dislocation
+    function DislocationCreep(Name, n, r, A, E, V, R, Apparatus, FT, FE)
+        return DislocationCreep(;
+            Name = Name, n = n, r = r, A = A, E = E, V = V, R = R, Apparatus = Apparatus
+        )
+    end
+
+### src/CreepLaw/DiffusionCreep.jl => diffusion
+    function DiffusionCreep(;
+            Name = "",
+            d = 5.0e-3m,
+            n = 1NoUnits,
+            r = 0NoUnits,
+            p = -3NoUnits,
+            A = 1.5e6Pa^(-n - r) / s * m^(-p),
+            E = 500.0e3J / mol,
+            V = 24.0e-6m^3 / mol,
+            R = 8.3145J / mol / K,
+            Apparatus = AxialCompression,
+        )
+
+        # Corrections from lab experiments
+        FT, FE = CorrectionFactor(Apparatus)
+        # Convert to GeoUnits
+        dU = convert(GeoUnit, d)
+        nU = convert(GeoUnit, rat2float(n))
+        rU = convert(GeoUnit, r)
+        pU = convert(GeoUnit, p)
+        AU = convert(GeoUnit, A)
+        EU = convert(GeoUnit, E)
+        VU = convert(GeoUnit, V)
+        RU = convert(GeoUnit, R)
+        # Extract struct types
+        T = typeof(rU).types[1]
+        U0 = typeof(dU).types[2]
+        U1 = typeof(rU).types[2]
+        U2 = typeof(AU).types[2]
+        U3 = typeof(EU).types[2]
+        U4 = typeof(VU).types[2]
+        U5 = typeof(RU).types[2]
+        name = pointer(ptr2string(Name))
+        # Create struct
+        return new{T, U0, U1, U2, U3, U4, U5}(
+            name, dU, nU, rU, pU, AU, EU, VU, RU, Int8(Apparatus), FT, FE
+        )
+    end
+
+### src/CreepLaw/DiffusionCreep.jl => diffusion
+function DiffusionCreep(Name, d, n, r, p, A, E, V, R, Apparatus, FT, FE)
+    return DiffusionCreep(;
+        Name = Name, d = d, n = n, r = r, p = p, A = A, E = E, V = V, R = R, Apparatus = Apparatus
+    )
+end

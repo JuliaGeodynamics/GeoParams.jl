@@ -1,0 +1,47 @@
+### src/Plasticity/DruckerPragerCap.jl => modeSwitchPressure
+@with_kw_noshow struct DruckerPragerCap{T, U, U1, U2, S1 <: AbstractSoftening, S2 <: AbstractSoftening, S3 <: AbstractSoftening} <: AbstractPlasticity{T}
+    softening_ϕ::S1 = NoSoftening()
+    softening_C::S2 = NoSoftening()
+    softening_Ψ::S3 = NoSoftening()
+    ϕ::GeoUnit{T, U} = 30NoUnits         # Friction angle
+    Ψ::GeoUnit{T, U} = 0NoUnits          # Dilation angle
+    # computational parameters (precomputed, to speed up later calculations)
+    sinϕ::GeoUnit{T, U} = sind(ϕ)NoUnits # Friction angle
+    cosϕ::GeoUnit{T, U} = cosd(ϕ)NoUnits # Friction angle
+    sinΨ::GeoUnit{T, U} = sind(Ψ)NoUnits # Dilation angle
+    cosΨ::GeoUnit{T, U} = cosd(Ψ)NoUnits # Dilation angle
+    C::GeoUnit{T, U1} = 10.0e6Pa           # Cohesion
+    η_vp::GeoUnit{T, U2} = 1.0e20Pa * s      # regularisation viscosity
+    pT::GeoUnit{T, U1} = -1.0e5Pa           # Tensile strength
+end
+
+### src/Plasticity/DruckerPragerCap.jl => softenedTensileStrength, softenedCapStrengths
+@inline function _soften_cap_cohesion(s, EII, perturbation_C, C, pT)
+    C = s.softening_C(EII, C) * perturbation_C
+    C₀ = convert_precision(precision_of(C), s.C.val)
+    pT *= iszero(C₀) ? one(C) : C / C₀
+    return C, pT
+end
+
+### src/Plasticity/DruckerPragerCap.jl => modeSwitchPressure
+@inline function compute_tensile_cap(sinϕ::T, cosϕ::T, sinψ::T, C::T, pT::T) where {T}
+    k = sinϕ
+    kq = sinψ
+    c = C * cosϕ
+    a = sqrt(one(T) + k^2)
+    b = sqrt(one(T) + kq^2)
+    cosa = inv(a)
+    sina = k * cosa
+    py = (pT + c * cosa) * inv(one(T) - sina)
+    Ry = py - pT
+    pd = @muladd py - Ry * sina
+    τd = @muladd k * pd + c # delimiter point
+    pq = @muladd pd + kq * τd
+    ## plotting parameters (not needed for the model, but useful for plotting the yield surface and flow potential)
+    Rf = pq - pT
+    normvRf = sqrt((pd - pq)^2 + τd^2) * inv(Rf)
+    pdf = @muladd (pd - pq) * inv(normvRf) + pq
+    sdf = τd * inv(normvRf)
+
+    return (; k, kq, c, a, b, py, Ry, pd, τd, pq, Rf, pdf, sdf, normvRf)
+end

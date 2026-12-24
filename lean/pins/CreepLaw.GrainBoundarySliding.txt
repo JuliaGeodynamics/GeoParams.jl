@@ -1,0 +1,152 @@
+### src/CreepLaw/GrainBoundarySliding.jl => Params
+    function GrainBoundarySliding(;
+            Name = "",
+            d = 1.0e-3m,
+            n = (7 // 2)NoUnits,
+            p = -2NoUnits,
+            A = 6.5e-30Pa^(-n) * s^(-1.0) * m^(-p),
+            E = 400.0e3J / mol,
+            V = 18.0e-6m^3 / mol,
+            R = 8.3145J / mol / K,
+            Apparatus = AxialCompression,
+        )
+
+        # Corrections from lab experiments
+        FT, FE = CorrectionFactor(Apparatus)
+        # Convert to GeoUnits
+        dU = convert(GeoUnit, d)
+        nU = convert(GeoUnit, rat2float(n))
+        pU = convert(GeoUnit, p)
+        AU = convert(GeoUnit, A)
+        EU = convert(GeoUnit, E)
+        VU = convert(GeoUnit, V)
+        RU = convert(GeoUnit, R)
+        # Extract struct types
+        T = typeof(nU).types[1]
+        U0 = typeof(dU).types[2]
+        U1 = typeof(nU).types[2]
+        U2 = typeof(AU).types[2]
+        U3 = typeof(EU).types[2]
+        U4 = typeof(VU).types[2]
+        U5 = typeof(RU).types[2]
+        name = pointer(ptr2string(Name))
+        # Create struct
+        return new{T, U0, U1, U2, U3, U4, U5}(
+            name, dU, nU, pU, AU, EU, VU, RU, Int8(Apparatus), FT, FE
+        )
+    end
+
+### src/CreepLaw/CreepLaw.jl => Params
+function CorrectionFactor(a)
+    if a == AxialCompression
+        FT = sqrt(3)           # relation between differential stress recorded by apparatus and TauII
+        FE = 2 / FT            # relation between gamma recorded by apparatus and EpsII
+        return FT, FE
+
+    elseif a == SimpleShear
+        FT = 2.0      # it is assumed that the flow law parameters were derived as a function of differential stress, not the shear stress. Must be modidified if it is not the case
+        FE = FT
+        return FT, FE
+
+    elseif a == Invariant
+        FT = FE = 1.0
+        return FT, FE
+
+    else
+        throw(ArgumentError("Unknown apparatus"))
+
+    end
+end
+
+### src/CreepLaw/GrainBoundarySliding.jl => εII
+@inline function compute_εII(
+        a::GrainBoundarySliding,
+        TauII;
+        T = one(precision(a)),
+        P = zero(precision(a)),
+        d = nothing,
+        args...,
+    )
+    Tc = precision_of(TauII)
+    T, P = convert_precision(Tc, T), convert_precision(Tc, P)
+    @unpack_val Tc n, p, A, E, V, R = a
+    d = _grain_size(Tc, a, d)
+    FT, FE = convert_precision(Tc, a.FT), convert_precision(Tc, a.FE)
+
+    ε = @pow A * (TauII * FT)^n * d^p * exp(-(E + P * V) / (R * T)) / FE
+
+    return ε
+end
+
+### src/CreepLaw/GrainBoundarySliding.jl => τII
+@inline function compute_τII(
+        a::GrainBoundarySliding,
+        EpsII;
+        T = one(precision(a)),
+        P = zero(precision(a)),
+        d = nothing,
+        kwargs...,
+    )
+    Tc = precision_of(EpsII)
+    T, P = convert_precision(Tc, T), convert_precision(Tc, P)
+    @unpack_val Tc n, p, A, E, V, R = a
+    d = _grain_size(Tc, a, d)
+    FT, FE = convert_precision(Tc, a.FT), convert_precision(Tc, a.FE)
+
+    n_inv = inv(n)
+
+    τ = @pow (
+        A^-n_inv * (EpsII * FE)^n_inv * d^(-p * n_inv) * exp(-(E + P * V) / (R * T))^-n_inv
+    ) / FT
+
+    return τ
+end
+
+### src/CreepLaw/GrainBoundarySliding.jl => dεII_dτII
+@inline function dεII_dτII(
+        a::GrainBoundarySliding,
+        TauII;
+        T = one(precision(a)),
+        P = zero(precision(a)),
+        d = nothing,
+        args...,
+    )
+    Tc = precision_of(TauII)
+    T, P = convert_precision(Tc, T), convert_precision(Tc, P)
+    @unpack_val Tc n, p, A, E, V, R = a
+    d = _grain_size(Tc, a, d)
+    FT, FE = convert_precision(Tc, a.FT), convert_precision(Tc, a.FE)
+
+    # computed symbolically
+    return @pow (A * d^p * n * (TauII * FT)^n * exp(-(E + P * V) / (R * T))) / (FE * TauII)
+end
+
+### src/CreepLaw/GrainBoundarySliding.jl => dτII_dεII
+@inline function dτII_dεII(
+        a::GrainBoundarySliding,
+        EpsII;
+        T = one(precision(a)),
+        P = zero(precision(a)),
+        d = nothing,
+        args...,
+    )
+    Tc = precision_of(EpsII)
+    T, P = convert_precision(Tc, T), convert_precision(Tc, P)
+    @unpack_val Tc n, p, A, E, V, R = a
+    d = _grain_size(Tc, a, d)
+    FT, FE = convert_precision(Tc, a.FT), convert_precision(Tc, a.FE)
+
+    n_inv = inv(n)
+
+    # derived symbolically
+    return @pow (
+        A^-n_inv * d^(-p * n_inv) * (EpsII * FE)^n_inv * exp(-(E + P * V) / (R * T))^-n_inv /
+            (EpsII * FT * n)
+    )
+end
+
+### src/CreepLaw/CreepLaw.jl => εII, τII, dεII_dτII, dτII_dεII
+@inline _grain_size(::Type{T}, a, ::Nothing) where {T} = Units._val_precision(T, a.d.val)
+
+### src/CreepLaw/CreepLaw.jl => εII, τII, dεII_dτII, dτII_dεII
+@inline _grain_size(::Type{T}, a, d) where {T} = convert_precision(T, d)

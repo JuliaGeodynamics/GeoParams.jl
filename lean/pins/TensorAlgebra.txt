@@ -1,0 +1,128 @@
+### src/TensorAlgebra/TensorAlgebra.jl => doubledot2
+@inline function doubledot(A::T, B::T) where {T <: Union{SVector{3}, NTuple{3}}}
+    # Include the third diagonal component Tzz = -Txx - Tyy for 2D plane strain
+    Azz = -A[1] - A[2]  # Azz = -Axx - Ayy
+    Bzz = -B[1] - B[2]  # Bzz = -Bxx - Byy
+    return (A[1] * B[1] + A[2] * B[2] + Azz * Bzz) + 2 * (A[3] * B[3])
+end
+
+### src/TensorAlgebra/TensorAlgebra.jl => doubledot3
+@inline function doubledot(A::T, B::T) where {T <: Union{SVector{6}, NTuple{6}}}
+    return (A[1] * B[1] + A[2] * B[2] + A[3] * B[3]) +
+        2 * (A[4] * B[4] + A[5] * B[5] + A[6] * B[6])
+end
+
+### src/TensorAlgebra/TensorAlgebra.jl => secondInvariantVoigt2, secondInvariantVoigt3
+@inline second_invariant(A::NTuple) = √(doubledot(A, A) / 2)
+
+### src/TensorAlgebra/TensorAlgebra.jl => secondInvariant2
+@inline second_invariant(xx, yy, xy) = √((xx^2 + yy^2 + (-xx - yy)^2) / 2 + xy^2)
+
+### src/TensorAlgebra/TensorAlgebra.jl => secondInvariant3
+@inline second_invariant(xx, yy, zz, yz, xz, xy) = √((xx^2 + yy^2 + zz^2) / 2 + xy^2 + yz^2 + xz^2)
+
+### src/TensorAlgebra/TensorAlgebra.jl => averagePow2
+@inline average_pow2(x::Union{NTuple{N}, SVector{N}}) where {N} = mapreduce(x -> x^2, +, x) / N
+
+### src/TensorAlgebra/TensorAlgebra.jl => secondInvariantStaggered2
+@inline function second_invariant_staggered(Aii::NTuple{2}, Axy::NTuple{4})
+    return √((Aii[1]^2 + Aii[2]^2 + (-Aii[1] - Aii[2])^2) / 2 + average_pow2(Axy))
+end
+
+### src/TensorAlgebra/TensorAlgebra.jl => secondInvariantStaggered3
+@inline function second_invariant_staggered(
+        Aii::NTuple{3}, Ayz::NTuple{4}, Axz::NTuple{4}, Axy::NTuple{4}
+    )
+    return √(
+        (Aii[1]^2 + Aii[2]^2 + Aii[3]^2) / 2 +
+            average_pow2(Ayz) +
+            average_pow2(Axz) +
+            average_pow2(Axy),
+    )
+end
+
+### src/TensorAlgebra/TensorAlgebra.jl => secondInvariantStaggeredDiag2
+@inline function second_invariant_staggered(
+        Axx::NTuple{4}, Ayy::NTuple{4}, Axy::Number
+    )
+    # Compute Azz = -Axx - Ayy element-wise for plane strain
+    Azz = ntuple(i -> -Axx[i] - Ayy[i], Val(4))
+    return √((average_pow2(Axx) + average_pow2(Ayy) + average_pow2(Azz)) / 2 + Axy^2)
+end
+
+### src/TensorAlgebra/TensorAlgebra.jl => secondInvariantStaggeredDiag3
+@inline function second_invariant_staggered(
+        Axx::NTuple{4}, Ayy::NTuple{4}, Azz::NTuple{4}, Aij::NTuple{3}
+    )
+    return √(
+        (average_pow2(Axx) + average_pow2(Ayy) + average_pow2(Azz)) / 2 +
+            Aij[1]^2 +
+            Aij[2]^2 +
+            Aij[3]^2,
+    )
+end
+
+### src/TensorAlgebra/TensorAlgebra.jl => tensorRotation
+@inline function tensor_rotation(τ, s, c)
+    τxx = τ[1]
+    τyy = τ[2]
+    τxy = τ[3]
+
+    s2, c2 = s^2, c^2
+    sc2 = 2 * c * s
+
+    xx = @muladd c2 * τxx + s2 * τyy - sc2 * τxy
+    yy = @muladd s2 * τxx + c2 * τyy + sc2 * τxy
+    xy = @muladd (c2 - s2) * τxy + c * s * (τxx - τyy)
+
+    return xx, yy, xy
+end
+
+### src/TensorAlgebra/TensorAlgebra.jl => rotateElasticStress2D
+@inline Base.@propagate_inbounds function rotate_elastic_stress2D(ω, τ, dt)
+    θ = ω * dt
+    # NOTE: inlining sincos speeds up considerably this kernel but breaks for < 1.8
+    s, c = @inline sincos(θ)
+    # rotate tensor
+    return tensor_rotation(τ, s, c)
+end
+
+### src/TensorAlgebra/TensorAlgebra.jl => rodriguesSC
+@inline function rodrigues_euler(θ, n)
+    sinθ, cosθ = @inline sincos(θ)
+    c0 = cosθ
+    Base.@nexprs 3 i -> c_i = sinθ * n[i]
+    R1 = @SMatrix [
+        c0   -c_3   c_2
+        c_3    c0  -c_1
+        -c_2   c_1    c0
+    ]
+    R2 = (one(cosθ) - cosθ) .* (n * n')
+    return R1 + R2
+end
+
+### src/TensorAlgebra/TensorAlgebra.jl => voigt2tensor3
+@inline voigt2tensor_3x3(A) = @SMatrix [A[1] A[6] A[5]; A[6] A[2] A[4]; A[5] A[4] A[3]]
+
+### src/TensorAlgebra/TensorAlgebra.jl => voigt2tensor3
+@inline voigt2tensor(A::Union{SVector{6, T}, NTuple{6, T}}) where {T} = voigt2tensor_3x3(A)
+
+### src/TensorAlgebra/TensorAlgebra.jl => rotateElasticStress3D, mul3
+@inline Base.@propagate_inbounds function rotate_elastic_stress3D(ωi, τ, dt)
+    # vorticity
+    ω = √(sum(x^2 for x in ωi))
+    iszero(ω) && return SVector(τ)
+    # unit rotation axis
+    n = SVector{3}(inv(ω) * ωi[i] for i in 1:3)
+    # integrate rotation angle
+    θ = dt * ω / 2
+    # Euler Rodrigues rotation matrix
+    R = rodrigues_euler(θ, n)
+    # rotate tensor
+    τij = voigt2tensor(τ)
+    τij_rot = R * (τij * R')
+    return tensor2voigt(τij_rot)
+end
+
+### src/TensorAlgebra/TensorAlgebra.jl => rotateElasticStress3D
+@inline tensor2voigt(::Type{SMatrix{3, 3, T, 9}}, A) where {T} = @SVector [A[1, 1], A[2, 2], A[3, 3], A[2, 3], A[1, 3], A[1, 2]]
