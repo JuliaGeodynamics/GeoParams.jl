@@ -19,11 +19,11 @@ src/CreepLaw/NonLinearPeierlsCreep.jl	modeled	CreepLaw.Peierls; not modeled: der
 src/CreepLaw/PeierlsCreep.jl	modeled	CreepLaw.Peierls; not modeled: derivatives (automatic differentiation)
 src/CreepLaw/Suspension.jl	modeled	CreepLaw.Suspension
 src/CreepLaw/VolumeBoundaryDiffusionCreep.jl	modeled	CreepLaw.VolumeBoundaryDiffusion
-src/Density/Density.jl	modeled	Density.EquationOfState, Density.Mixtures, Energy.HeatCapacity, Energy.Heating; not modeled: ConstantDensity, Vector_Density, get_α
+src/Density/Density.jl	modeled	Density.EquationOfState, Density.Mixtures, Energy.Conductivity, Energy.HeatCapacity, Energy.Heating; not modeled: ConstantDensity, Vector_Density, get_α
 src/Elasticity/Elasticity.jl	modeled	Elasticity; not modeled: effective strain rate
-src/Energy/Conductivity.jl	excluded: not yet modeled (WP3.7)	
+src/Energy/Conductivity.jl	modeled	Energy.Conductivity; not modeled: ConstantConductivity
 src/Energy/Energy.jl	excluded: no constitutive law	
-src/Energy/HeatCapacity.jl	modeled	Energy.HeatCapacity; not modeled: ConstantHeatCapacity, Vector_HeatCapacity, enthalpy of phase diagrams
+src/Energy/HeatCapacity.jl	modeled	Energy.Conductivity, Energy.HeatCapacity; not modeled: ConstantHeatCapacity, Vector_HeatCapacity, enthalpy of phase diagrams
 src/Energy/LatentHeat.jl	excluded: constant value	
 src/Energy/RadioactiveHeat.jl	modeled	Energy.Heating; not modeled: ConstantRadioactiveHeat
 src/Energy/Shearheating.jl	modeled	Energy.Heating

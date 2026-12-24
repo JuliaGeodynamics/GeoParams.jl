@@ -19,6 +19,7 @@ public import GeoParamsSpec.CreepLaw.HerschelBulkley
 public import GeoParamsSpec.CreepLaw.Suspension
 public import GeoParamsSpec.Density.Mixtures
 public import GeoParamsSpec.Permeability
+public import GeoParamsSpec.Energy.Conductivity
 public import GeoParamsSpec.Energy.HeatCapacity
 public import GeoParamsSpec.Energy.Heating
 public import GeoParamsSpec.Registry
