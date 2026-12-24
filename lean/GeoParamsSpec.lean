@@ -17,5 +17,6 @@ public import GeoParamsSpec.Softening
 public import GeoParamsSpec.Density.EquationOfState
 public import GeoParamsSpec.CreepLaw.HerschelBulkley
 public import GeoParamsSpec.CreepLaw.Suspension
+public import GeoParamsSpec.Permeability
 public import GeoParamsSpec.Registry
 public import GeoParamsSpec.GoldenFormat
