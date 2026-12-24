@@ -246,7 +246,7 @@ settled, add `(ruled: <decision>)` to its `Ruling` field. Do not delete items.
 - Reading B: at `P = 0`, so that only sub-laws without a pressure dependence are meaningful.
 - Modeled: A, in `bubbleFlow` and `mixtures-bubble-sublaw-state`
 - Why: under B an equation of state for the gas has no use: the ideal gas has no density at `P = 0`,
-  so the mixture is `0` below the cutoff and `NaN` above it. With `c0 = 0.05`,
+  so the mixture has none either while there is free gas. With `c0 = 0.05`,
   `ρmelt = PT_Density(; ρ0 = 2200kg / m^3)`, `P = 5e8` and `T = 1200.0`, where all volatiles are
   dissolved, A gives the density of the melt, `3238.8`, and B gives `2138.8`.
 - Ruling: (ruled: A. Both sub-laws receive the pressure of the call.)

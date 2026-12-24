@@ -21,6 +21,7 @@ include("lean_golden/common.jl")
             BubbleFlow_Density(; c0 = 0.05, a = a(0.0)),
             BubbleFlow_Density(; c0 = 0.0, a = a(0.0)),
             BubbleFlow_Density(; ρmelt = rock, ρgas = gas, c0 = 0.05),
+            BubbleFlow_Density(; ρmelt = rock, ρgas = HalbachChatterjee_Density(), c0 = 0.0),
         ),
         (
             GasPyroclast_Density(),

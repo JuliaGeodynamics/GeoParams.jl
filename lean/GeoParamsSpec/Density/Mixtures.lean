@@ -16,9 +16,9 @@ the temperature. Theorems about mixtures therefore quantify over all functions.
 
 The constructor of `BubbleFlow_Density` rejects a volatile content outside `[0, 1]` and a negative
 solubility constant, and that of `GasPyroclast_Density` rejects volume fractions outside `[0, 1]`,
-with an `ArgumentError`. It accepts the solubility constant `a = 0`, where Julia finds the cutoff
-`c0² / a²` infinite or `NaN` and the free gas content `c0`. Division by zero is `0` in `ℝ`, so the
-theorems assume `0 < a`; the golden vectors and `test/test_Density.jl` cover `a = 0`.
+with an `ArgumentError`. The solubility constant `a = 0` is accepted. It has its own branch and the
+theorem `bubbleFlow_insoluble`; the other theorems about the law assume `0 < a`, because the cutoff
+`c0² / a²` is infinite without solubility.
 -/
 
 @[expose] public section
@@ -53,12 +53,15 @@ def abs' (x : α) : α := if lt x 0 then -x else x
 def cutoff (c0 a : α) : α := c0 * c0 / (a * a)
 
 /-- The dissolved volatile content `c` of `BubbleFlow_Density` -/
-def dissolved (c0 a P : α) : α := if lt P (cutoff c0 a) then a * sqrt (abs' P) else c0
+def dissolved (c0 a P : α) : α :=
+  if isZero a then 0 else if lt P (cutoff c0 a) then a * sqrt (abs' P) else c0
 
-/-- `BubbleFlow_Density(; ρmelt, ρgas, c0, a)(; P, T)` -/
+/-- `BubbleFlow_Density(; ρmelt, ρgas, c0, a)(; P, T)`. The gas law is only evaluated if there is
+free gas. -/
 def bubbleFlow (ρmelt ρgas : Law α) (c0 a P T : α) : α :=
   let c := dissolved c0 a P
-  ((c0 - c) / ρgas P T + (1 - (c0 - c)) / ρmelt P T)⁻¹
+  if isZero (c0 - c) then ρmelt P T + 0
+  else ((c0 - c) / ρgas P T + (1 - (c0 - c)) / ρmelt P T)⁻¹ + 0
 
 /-- `GasPyroclast_Density(; ρmelt, ρgas, δ, β = b)(; P, T)` -/
 def gasPyroclast (ρmelt ρgas : Law α) (δ b P T : α) : α :=
@@ -71,7 +74,8 @@ def threePhase (ρmelt ρsolid ρgas : Law α) (P T ϕ_gas ϕ_x : α) : α :=
   ϕ_m * ρmelt P T + ϕ_gas * ρg + ϕ_x * ρsolid P T
 
 /-- `compute_density_ratio(phase_ratios, MatParam, args)`, given for each phase its ratio and its
-density at `args`. The sum starts from the first phase; Julia has no method without phases. -/
+density at `args`. The sum starts from the first phase; without phases Julia throws a
+`BoundsError`, so theorems exclude the empty list, where this is `0`. -/
 def phaseAverage : List (α × α) → α
   | [] => 0
   | p :: ps => ps.foldl (fun val q => val + q.1 * q.2) (p.1 * p.2)
@@ -122,10 +126,18 @@ theorem compressible_deriv (ρ0 b P0 P : ℝ) :
   exact h.congr_deriv (by simp only [compressible, Scalar.exp_real]; ring)
 
 /-- Invariant: at the reference temperature, the linear pressure dependence of `PT_Density` is the
-tangent of `Compressible_Density` at `P0`, and lies below it at every other pressure. The reference
-density is taken positive, as a density is. -/
-theorem ptDensity_lt_compressible (ρ0 a b T0 P0 P : ℝ) (hρ : 0 < ρ0) (hb : b ≠ 0) (hP : P ≠ P0) :
-    ptDensity ρ0 a b T0 P0 P T0 < compressible ρ0 b P0 P := by
+tangent of `Compressible_Density` at `P0`, with the same density and the same slope `ρ0 β` there,
+and lies below it at every other pressure. The reference density is taken positive, as densities
+are. -/
+theorem ptDensity_lt_compressible (ρ0 a b T0 P0 : ℝ) (hρ : 0 < ρ0) (hb : b ≠ 0) :
+    ptDensity ρ0 a b T0 P0 P0 T0 = compressible ρ0 b P0 P0 ∧
+      HasDerivAt (fun P => ptDensity ρ0 a b T0 P0 P T0) (ρ0 * b) P0 ∧
+      HasDerivAt (compressible ρ0 b P0) (ρ0 * b) P0 ∧
+      ∀ P, P ≠ P0 → ptDensity ρ0 a b T0 P0 P T0 < compressible ρ0 b P0 P := by
+  have hpt := ptDensity_partials ρ0 a b T0 P0 P0 T0
+  have hc := compressible_deriv ρ0 b P0 P0
+  refine ⟨hpt.1.trans hc.1.symm, hpt.2.2, hc.2.congr_deriv (by rw [hc.1, mul_comm]), ?_⟩
+  intro P hP
   have h := Real.add_one_lt_exp (mul_ne_zero hb (sub_ne_zero.2 hP))
   simp only [ptDensity, compressible, Scalar.exp_real]
   exact mul_lt_mul_of_pos_left (by linarith) hρ
@@ -176,8 +188,8 @@ private theorem dissolved_eq_min {c0 a P : ℝ} (hv : ValidBubbleFlow c0 a) (hP 
     rw [lt_div_iff₀ (by positivity)]
     have hs : (a * √P) ^ 2 = P * (a * a) := by rw [mul_pow, Real.sq_sqrt hP]; ring
     rw [← hs, ← sq, sq_lt_sq₀ (by positivity) hc]
-  simp only [dissolved, cutoff, abs', Scalar.lt_real, Scalar.sqrt_real, decide_eq_true_eq,
-    not_lt.2 hP, ite_false, hiff]
+  simp only [dissolved, cutoff, abs', Scalar.isZero_real, ha.ne', Scalar.lt_real,
+    Scalar.sqrt_real, decide_eq_true_eq, not_lt.2 hP, ite_false, hiff]
   split_ifs with h
   · exact (min_eq_left h.le).symm
   · exact (min_eq_right (not_lt.1 h)).symm
@@ -191,6 +203,15 @@ private theorem free_mem {c0 a P : ℝ} (hv : ValidBubbleFlow c0 a) (hP : 0 ≤ 
   constructor
   · linarith [min_le_right (a * √P) c0]
   · linarith [le_min h1 hc.1, hc.2]
+
+/-- Not evaluating the gas law without free gas does not change the formula in `ℝ`. -/
+private theorem bubbleFlow_eq (ρmelt ρgas : Law ℝ) (c0 a P T : ℝ) :
+    bubbleFlow ρmelt ρgas c0 a P T = ((c0 - dissolved c0 a P) / ρgas P T +
+      (1 - (c0 - dissolved c0 a P)) / ρmelt P T)⁻¹ := by
+  simp only [bubbleFlow, Scalar.isZero_real, decide_eq_true_eq, add_zero]
+  split_ifs with h
+  · simp [h]
+  · rfl
 
 private theorem specificVolume_pos {x g m : ℝ} (hx : x ∈ Icc (0 : ℝ) 1) (hg : 0 < g) (hm : 0 < m) :
     0 < x / g + (1 - x) / m := by
@@ -208,7 +229,7 @@ theorem bubbleFlow_formula (ρmelt ρgas : Law ℝ) (c0 a P T : ℝ) (hv : Valid
     let c := min (a * √P) c0
     bubbleFlow ρmelt ρgas c0 a P T =
       1 / ((c0 - c) / ρgas P T + (1 - (c0 - c)) / ρmelt P T) := by
-  simp only [bubbleFlow, dissolved_eq_min hv hP, one_div]
+  simp only [bubbleFlow_eq, dissolved_eq_min hv hP, one_div]
 
 /-- Invariant: the density lies between those of the gas and the melt at the same pressure and
 temperature, which "must be positive". -/
@@ -217,7 +238,7 @@ theorem bubbleFlow_between (ρmelt ρgas : Law ℝ) (c0 a P T : ℝ) (hv : Valid
     bubbleFlow ρmelt ρgas c0 a P T ∈
       Icc (min (ρgas P T) (ρmelt P T)) (max (ρgas P T) (ρmelt P T)) := by
   have hx := free_mem hv hP
-  simp only [bubbleFlow]
+  simp only [bubbleFlow_eq]
   set x := c0 - dissolved c0 a P
   set g := ρgas P T
   set m := ρmelt P T
@@ -254,25 +275,33 @@ theorem bubbleFlow_continuousOn (ρmelt ρgas : Law ℝ) (c0 a T : ℝ) (s : Set
   have hd : ContinuousOn (dissolved c0 a) s :=
     ContinuousOn.congr (f := fun P => min (a * √P) c0) (by fun_prop)
       fun P hP => dissolved_eq_min hv (hs hP)
-  simp only [bubbleFlow]
+  simp only [bubbleFlow_eq]
   refine ContinuousOn.inv₀ ?_ fun P hP =>
     (specificVolume_pos (free_mem hv (hs hP)) (hg P hP) (hm P hP)).ne'
   exact ((continuousOn_const.sub hd).div hgc fun P hP => (hg P hP).ne').add
     ((continuousOn_const.sub (continuousOn_const.sub hd)).div hmc fun P hP => (hm P hP).ne')
 
 /-- "c = c0 for P ≥ c0² / a²": from the cutoff on all volatiles are dissolved, and the density is
-that of the melt at the same pressure and temperature. "Both densities must be positive": with a gas
-density of zero Julia returns `NaN`. -/
-theorem bubbleFlow_above_cutoff (ρmelt ρgas : Law ℝ) (c0 a P T : ℝ) (_hv : ValidBubbleFlow c0 a)
-    (hP : c0 ^ 2 / a ^ 2 ≤ P) (_hg : 0 < ρgas P T) (_hm : 0 < ρmelt P T) :
+that of the melt at the same pressure and temperature, "whatever the gas law returns". The melt
+density "must be positive". -/
+theorem bubbleFlow_above_cutoff (ρmelt ρgas : Law ℝ) (c0 a P T : ℝ) (hv : ValidBubbleFlow c0 a)
+    (hP : c0 ^ 2 / a ^ 2 ≤ P) (_hm : 0 < ρmelt P T) :
     bubbleFlow ρmelt ρgas c0 a P T = ρmelt P T := by
   have h : ¬ P < c0 * c0 / (a * a) := by rw [not_lt, ← sq, ← sq]; exact hP
-  simp [bubbleFlow, dissolved, cutoff, h]
+  simp [bubbleFlow_eq, dissolved, cutoff, hv.2.ne', h]
+
+/-- "With `a = 0` all volatiles are free gas at any pressure": the mass fraction of the gas is the
+total content `c0`. "Both densities must be positive". -/
+theorem bubbleFlow_insoluble (ρmelt ρgas : Law ℝ) (c0 P T : ℝ) (_hc : c0 ∈ Icc 0 1) (_hP : 0 ≤ P)
+    (_hg : 0 < ρgas P T) (_hm : 0 < ρmelt P T) :
+    bubbleFlow ρmelt ρgas c0 0 P T = 1 / (c0 / ρgas P T + (1 - c0) / ρmelt P T) := by
+  simp [bubbleFlow_eq, dissolved]
 
 /-- Invariant: the density increases with the pressure up to the cutoff, because gas dissolves. It
 is stated on any set `s` of such pressures on which the gas density is positive and below that of
 the melt, and neither density decreases with the pressure. `ConstantDensity`, `IdealGas_Density` for
-`T > 0`, and `PT_Density` and `Compressible_Density` for `ρ0 > 0` and `β ≥ 0` do not decrease. -/
+`T > 0`, and `PT_Density` and `Compressible_Density` for `ρ0 > 0` and `β ≥ 0` do not decrease.
+`RedlichKwong_Density` does not qualify at low pressure, where the fit decreases with pressure. -/
 theorem bubbleFlow_strictMonoOn (ρmelt ρgas : Law ℝ) (c0 a T : ℝ) (s : Set ℝ)
     (hv : ValidBubbleFlow c0 a) (hs : s ⊆ Icc 0 (c0 ^ 2 / a ^ 2))
     (hgm : MonotoneOn (fun P => ρgas P T) s) (hmm : MonotoneOn (fun P => ρmelt P T) s)
@@ -292,7 +321,7 @@ theorem bubbleFlow_strictMonoOn (ρmelt ρgas : Law ℝ) (c0 a T : ℝ) (s : Set
   have hgP := hg P hP
   have hmP := hgP.trans (hlt P hP)
   have hxQ := free_mem hv (hs hQ).1
-  simp only [bubbleFlow]
+  simp only [bubbleFlow_eq]
   refine inv_strictAnti₀ (specificVolume_pos hxQ (hg Q hQ) ((hg Q hQ).trans (hlt Q hQ))) ?_
   have hinv : 1 / ρmelt P T < 1 / ρgas P T := one_div_lt_one_div_of_lt hgP (hlt P hP)
   calc (c0 - dissolved c0 a Q) / ρgas Q T + (1 - (c0 - dissolved c0 a Q)) / ρmelt Q T
@@ -324,7 +353,7 @@ theorem bubbleFlow_sublaw_state (ρmelt ρmelt' ρgas ρgas' : Law ℝ) (c0 a P 
       rcases hv.1.1.eq_or_lt with h | h
       · rw [← h, min_eq_right hs.le]; norm_num
       · linarith [lt_min hs h, hv.1.2]
-    simp only [bubbleFlow, inv_inj, add_right_inj, div_eq_mul_inv _ (ρmelt P T),
+    simp only [bubbleFlow_eq, inv_inj, add_right_inj, div_eq_mul_inv _ (ρmelt P T),
       div_eq_mul_inv _ (ρmelt' P T), mul_right_inj' hx]
   · intro hlt
     have hx : c0 - dissolved c0 a P ≠ 0 := by
@@ -334,7 +363,7 @@ theorem bubbleFlow_sublaw_state (ρmelt ρmelt' ρgas ρgas' : Law ℝ) (c0 a P 
         refine lt_of_pow_lt_pow_left₀ 2 hv.1.1 ?_
         rw [mul_pow, Real.sq_sqrt hP.le]; linarith
       rw [hd, min_eq_left hne.le]; exact (sub_pos.2 hne).ne'
-    simp only [bubbleFlow, inv_inj, add_left_inj, div_eq_mul_inv _ (ρgas P T),
+    simp only [bubbleFlow_eq, inv_inj, add_left_inj, div_eq_mul_inv _ (ρgas P T),
       div_eq_mul_inv _ (ρgas' P T), mul_right_inj' hx]
 
 /-! ### Gas and pyroclasts -/
@@ -446,10 +475,11 @@ theorem phaseAverage_between (phases : List (ℝ × ℝ)) (lo hi : ℝ)
       nlinarith [mul_le_mul_of_nonneg_left h1.1 h0, mul_le_mul_of_nonneg_left h1.2 h0]
 
 /-- "The fractions [...] are not normalized": if all phases have the density `ρ`, the result is `ρ`
-times the sum of the fractions. -/
-theorem phaseAverage_not_normalized (ratios : List ℝ) (ρ : ℝ) :
+times the sum of the fractions. There is at least one phase. -/
+theorem phaseAverage_not_normalized (ratios : List ℝ) (ρ : ℝ) (_h : ratios ≠ []) :
     phaseAverage (ratios.map fun r => (r, ρ)) = ratios.sum * ρ := by
   rw [phaseAverage_eq, List.map_map]
+  clear _h
   induction ratios with
   | nil => simp
   | cons r rs ih => simp only [List.map_cons, List.sum_cons, ih, Function.comp]; ring
@@ -461,9 +491,8 @@ private theorem bubbleFlow_valid : ValidBubbleFlow 0.05 4.1e-6 := by norm_num [V
 theorem ptDensity_neg_iff_witness : ∃ ρ0 _a _b _T0 _P0 _P _T : ℝ, 0 < ρ0 :=
   ⟨2900, 3e-5, 1e-9, 273.15, 0, 1e8, 1000, by norm_num⟩
 
-theorem ptDensity_lt_compressible_witness :
-    ∃ ρ0 _a b _T0 P0 P : ℝ, 0 < ρ0 ∧ b ≠ 0 ∧ P ≠ P0 :=
-  ⟨2900, 3e-5, 1e-9, 273.15, 0, 1e8, by norm_num⟩
+theorem ptDensity_lt_compressible_witness : ∃ ρ0 _a b _T0 _P0 : ℝ, 0 < ρ0 ∧ b ≠ 0 :=
+  ⟨2900, 3e-5, 1e-9, 273.15, 0, by norm_num⟩
 
 theorem meltDependent_between_witness :
     ∃ (_ρsolid _ρmelt : Law ℝ) (_P _T ϕ : ℝ), ϕ ∈ Icc 0 1 :=
@@ -490,9 +519,14 @@ theorem bubbleFlow_continuousOn_witness : ∃ (ρmelt ρgas : Law ℝ) (c0 a T :
   · unfold EquationOfState.idealGas; exact (continuous_id.div_const _).continuousOn
   · exact div_pos hP (by norm_num)
 
-theorem bubbleFlow_above_cutoff_witness : ∃ (ρmelt ρgas : Law ℝ) (c0 a P T : ℝ),
-    ValidBubbleFlow c0 a ∧ c0 ^ 2 / a ^ 2 ≤ P ∧ 0 < ρgas P T ∧ 0 < ρmelt P T :=
+theorem bubbleFlow_above_cutoff_witness : ∃ (ρmelt _ρgas : Law ℝ) (c0 a P T : ℝ),
+    ValidBubbleFlow c0 a ∧ c0 ^ 2 / a ^ 2 ≤ P ∧ 0 < ρmelt P T :=
   ⟨fun _ _ => 2200, EquationOfState.idealGas 461.5, 0.05, 4.1e-6, 1e9, 1000, bubbleFlow_valid,
+    by norm_num⟩
+
+theorem bubbleFlow_insoluble_witness : ∃ (ρmelt ρgas : Law ℝ) (c0 P T : ℝ),
+    c0 ∈ Icc 0 1 ∧ 0 ≤ P ∧ 0 < ρgas P T ∧ 0 < ρmelt P T :=
+  ⟨fun _ _ => 2200, EquationOfState.idealGas 461.5, 0.05, 1e8, 1000,
     by norm_num [EquationOfState.idealGas]⟩
 
 theorem bubbleFlow_strictMonoOn_witness : ∃ (ρmelt ρgas : Law ℝ) (c0 a T : ℝ) (s : Set ℝ),
@@ -530,6 +564,9 @@ theorem threePhase_between_witness :
   ⟨fun _ _ => 2300, fun _ _ => 2600, EquationOfState.idealGas 461.5, 1e8, 1000, 0.1, 0.3, 0, 3000,
     by norm_num [EquationOfState.idealGas]⟩
 
+theorem phaseAverage_not_normalized_witness : ∃ (ratios : List ℝ) (_ρ : ℝ), ratios ≠ [] :=
+  ⟨[0.3, 0.6], 2900, by simp⟩
+
 theorem phaseAverage_between_witness : ∃ (phases : List (ℝ × ℝ)) (lo hi : ℝ),
     (∀ p ∈ phases, 0 ≤ p.1) ∧ (phases.map Prod.fst).sum = 1 ∧ ∀ p ∈ phases, p.2 ∈ Icc lo hi :=
   ⟨[(0.3, 2900), (0.7, 2200)], 2000, 3000, by norm_num⟩
@@ -548,6 +585,7 @@ def entries : List Registry.Entry := [
   { thm := ``bubbleFlow_between, id := "mixtures-bubble-between" },
   { thm := ``bubbleFlow_continuousOn, id := "mixtures-bubble-continuous" },
   { thm := ``bubbleFlow_above_cutoff, id := "mixtures-bubble-above-cutoff" },
+  { thm := ``bubbleFlow_insoluble, id := "mixtures-bubble-insoluble" },
   { thm := ``bubbleFlow_strictMonoOn, id := "mixtures-bubble-increasing" },
   { thm := ``bubbleFlow_sublaw_state, id := "mixtures-bubble-sublaw-state" },
   { thm := ``gasPyroclast_deficit, id := "mixtures-pyroclast-deficit" },

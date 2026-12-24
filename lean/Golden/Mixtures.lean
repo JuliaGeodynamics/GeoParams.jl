@@ -31,6 +31,9 @@ def laws : List (Float × Float × (Float → Float → Float → Float → Floa
     (5.0, 5.0, fun P T _ _ => bubbleFlow (const 2200.0) (const 1.0) 0.05 0.0 P T),
     (5.0, 6.0, fun P T _ _ => bubbleFlow (const 2200.0) (const 1.0) 0.0 0.0 P T),
     (5.0, 7.0, fun P T _ _ => bubbleFlow rock gas 0.05 4.1e-6 P T),
+    -- no volatiles, with a gas density that is `NaN` at `P = 0`
+    (5.0, 8.0, fun P T _ _ => bubbleFlow rock
+      (EquationOfState.halbachChatterjee 1.0 1e5 1e3) 0.0 4.1e-6 P T),
     (6.0, 1.0, fun P T _ _ => gasPyroclast (const 2200.0) (const 1.0) 0.0 0.0 P T),
     (6.0, 2.0, fun P T _ _ => gasPyroclast liquid gas 0.4 0.3 P T),
     (6.0, 3.0, fun P T _ _ => gasPyroclast rock gas 0.0 1.0 P T),
@@ -60,7 +63,7 @@ def mixturesCSV : String :=
       let pressures := if law == 5.0
         then [-1e5, 0.0, 1.0, 1e5, 2.197e7, 2.198e7, 1e8, 1.487e8, 1.488e8, 1.562e8, 1.563e8, 1e9]
         else [1e5, 1e8, 1e9]
-      for P in pressures do
+      for P in pressures.filter fun P => set != 8.0 || P >= 0.0 do
         for T in [300.0, 1173.15, 1900.0] do
           for (x, y) in fractions do
             rows := rows ++ [[law, set, P, T, x, y, ρ P T x y]]
