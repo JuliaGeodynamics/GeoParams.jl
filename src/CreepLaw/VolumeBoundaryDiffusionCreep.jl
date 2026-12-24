@@ -143,7 +143,7 @@ end
 end
 
 @inline function dεII_dτII(a::VolumeBoundaryDiffusionCreep, TauII::Quantity; T = 1K, d = nothing, kwargs...)
-    return _volume_boundary_diffusion_coefficient_units(a, precision_of(TauII), T, d)
+    return uconvert(Pa^-1 * s^-1, _volume_boundary_diffusion_coefficient_units(a, precision_of(TauII), T, d))
 end
 
 """
@@ -172,7 +172,7 @@ end
 end
 
 @inline function dτII_dεII(a::VolumeBoundaryDiffusionCreep, EpsII::Quantity; T = 1K, d = nothing, kwargs...)
-    return inv(_volume_boundary_diffusion_coefficient_units(a, precision_of(EpsII), T, d))
+    return uconvert(Pa * s, inv(_volume_boundary_diffusion_coefficient_units(a, precision_of(EpsII), T, d)))
 end
 
 function compute_εII!(
