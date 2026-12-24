@@ -10,8 +10,8 @@ public import Mathlib.Analysis.SpecialFunctions.Sqrt
 Specification of the constructor check, the cohesion softening, the cap geometry and the branch
 test of the yield function of `DruckerPragerCap` in `src/Plasticity/DruckerPragerCap.jl`. The values
 of the yield function and the flow potential are modeled in
-`GeoParamsSpec.Plasticity.DruckerPragerCapYield`. Here `cap_at_apex` proves the geometry of "With `pT`
-at the apex the cap vanishes and the law is Drucker-Prager".
+`GeoParamsSpec.Plasticity.DruckerPragerCapYield`. Here `cap_at_apex` proves the geometry of "With
+`pT` at the apex the cap vanishes and the law is Drucker-Prager".
 
 In the plane of pressure `P` and stress invariant `τII`, the yield surface is the line
 `τII = k P + c` with `k = sin ϕ` and `c = C cos ϕ`, closed by a circle of center `(py, 0)` and
