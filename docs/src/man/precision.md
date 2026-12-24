@@ -33,9 +33,16 @@ In SI units some creep laws pass through intermediates outside the `Float32` ran
 an ordinary `Float32`. Such laws recompute in `Float64` when their `Float32` result
 overflows or underflows, and return the answer as `Float32`. Nondimensionalized laws
 (see [Nondimensionalization](@ref)) stay within range and never take this path.
-The melting laws with parameters stored in `Float64` do the same when narrowing makes
-those parameters degenerate, for instance a solidus and a liquidus that are equal in
-`Float32`, and the `Float32` result is not finite.
+The melting laws `MeltingParam_Caricchi`, `MeltingParam_Smooth3rdOrder`,
+`MeltingParam_4thOrder`, `MeltingParam_5thOrder`, `MeltingParam_Quadratic` and
+`MeltingParam_Assimilation` do the same for parameters stored in `Float64` when the
+`Float32` result is not finite, for instance because a solidus and a liquidus are equal
+in `Float32`.
+
+This does not cover `k_sol` and `k_liq` of `SmoothMelting`, or `Tref` and `Pref` of
+`MeltingParam_Volatile` and `MeltingParam_MaficVolatile`: `Float32` results can be `NaN`
+when one of these rounds to zero in `Float32`. For `SmoothMelting`, `compute_dϕdT` is
+also `NaN` when `2k_sol` or `2k_liq` overflows `Float32` (`k` above about `1.7e38`).
 
 Devices without `Float64` support, such as Metal, cannot receive the stored `Float64`
 parameters at all. Convert the laws, or the phases' `MaterialParams`, once on the host

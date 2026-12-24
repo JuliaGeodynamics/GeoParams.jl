@@ -774,7 +774,7 @@ and likewise around ``T_{liq}``; between the two zones ``T^* = T``. A ``\\phi_0`
 as long as ``\\phi_0`` itself needs no bound between ``T_{sol}`` and ``T_{liq}``, as with the default laws.
 
 The width of the smoothening zones is controlled by ``k_{sol}, k_{liq}`` (larger values = sharper boundary);
-the constructor throws an `ArgumentError` unless both are positive.
+the constructor throws an `ArgumentError` unless both are positive and finite.
 
 This is important, as jumps in the derivative ``dϕ/dT`` can cause numerical instabilities in latent heat computations, which is prevented with this smoothening.
 
@@ -950,7 +950,7 @@ pressures and H2O and CO2 contents of its calibration; no warning is raised outs
 The dimensionless polynomial coefficients are stored as plain `NTuple`s; only the
 reference scales `T0`, `Tref`, `Pref` are `GeoUnit`s, so the parameterisation
 nondimensionalizes. Dissolved contents `mH2O`, `mCO2` are dimensionless and pass
-through `args`. The constructor throws an `ArgumentError` if `Tref` or `Pref` is zero.
+through `args`. The constructor throws an `ArgumentError` if `Tref` or `Pref` is zero or not finite.
 
 ![MeltingParam_Volatile](./assets/img/MeltingParam_Volatile.png)
 
@@ -1061,7 +1061,7 @@ extrapolation past the fit's calibration, not a measurement — no warning is
 raised when this triggers. The coefficients are those of the cited reference, and
 the fit holds only over the pressures and H2O and CO2 contents of its calibration.
 
-The constructor throws an `ArgumentError` if `Tref` or `Pref` is zero.
+The constructor throws an `ArgumentError` if `Tref` or `Pref` is zero or not finite.
 
 # References
 - Scholz, K., Townsend, M., Huber, C., Troch, J., Bachmann, O., Coonin, A.N. (2023), Investigating the impact of an exsolved H2O-CO2 phase on magma chamber growth and longevity: A thermomechanical model, G-cubed 24, e2023GC011151, https://doi.org/10.1029/2023GC011151 (Eq. 14-16, mafic crystallinity-temperature curve)
