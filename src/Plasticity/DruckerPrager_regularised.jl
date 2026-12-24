@@ -26,6 +26,8 @@ Plasticity is activated when ``F(\\tau_{II}^{trial})`` (the yield function compu
 ```
 where ``\\dot{\\lambda}`` is a (scalar) that is nonzero and chosen such that the resulting stress gives ``F(\\tau_{II}^{final})=0``, and ``\\sigma_{ij}=-P + \\tau_{ij}`` denotes the total stress tensor.
 
+The constructor throws an `ArgumentError` unless ``0 ≤ ϕ < 90`` and `Ψ` is finite.
+
 # Example
 ```jldoctest
 julia> pl = DruckerPrager_regularised(ϕ=30, C=10e6Pa, η_vp=1e20Pa*s)
@@ -43,6 +45,14 @@ Regularized Drucker-Prager plasticity with: C = 1.0e7 Pa, ϕ = 30.0ᵒ, Ψ = 0.0
     cosΨ::GeoUnit{T, U} = cosd(Ψ)NoUnits # Dilation angle
     C::GeoUnit{T, U1} = 10.0e6Pa           # Cohesion
     η_vp::GeoUnit{T, U2} = 1.0e20Pa * s      # regularisation viscosity
+
+    function DruckerPrager_regularised{T, U, U1, U2, S1, S2}(
+            softening_ϕ, softening_C, ϕ, Ψ, sinϕ, cosϕ, sinΨ, cosΨ, C, η_vp
+        ) where {T, U, U1, U2, S1 <: AbstractSoftening, S2 <: AbstractSoftening}
+        s = new{T, U, U1, U2, S1, S2}(softening_ϕ, softening_C, ϕ, Ψ, sinϕ, cosϕ, sinΨ, cosΨ, C, η_vp)
+        check_angles(s)
+        return s
+    end
 end
 
 DruckerPrager_regularised(args...) = promote_construct(DruckerPrager_regularised, args...)

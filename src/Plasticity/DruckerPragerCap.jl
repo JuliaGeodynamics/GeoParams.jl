@@ -27,8 +27,13 @@ with `η_vp` providing Duvaut-Lions (Duretz-type) viscoplastic regularisation.
 - `η_vp::T`: The Duvaut-Lions regularisation viscosity for the plasticity model.
 - `pT::T`: The tensile strength, a pressure at or below zero and not below the apex ``-C\\cot(ϕ)`` of the shear branch.
 
-The constructor throws an `ArgumentError` unless `C` and `pT` are finite, `pT ≤ 0` and
+The constructor throws an `ArgumentError` unless ``0 ≤ ϕ < 90``, `Ψ`, `C` and `pT` are finite, `pT ≤ 0` and
 ``C\\cos(ϕ) + p_T\\sin(ϕ) ≥ 0``. With `pT` at the apex the cap vanishes and the law is Drucker-Prager.
+
+If `softening_ϕ` is a [`LinearSoftening`](@ref), [`NonLinearSoftening`](@ref) or [`DecaySoftening`](@ref), the last
+condition must also hold at the largest friction angle that it gives for any accumulated strain. The range of other
+softening laws is not known to the constructor: where such a law raises `ϕ` so far that `pT` lies below the apex, the
+radius of the cap is zero.
 
 When cohesion softens, `pT` is scaled by the same cohesion ratio to preserve the cap geometry.
 
@@ -59,24 +64,36 @@ DruckerPragerCap(ϕ=30.0, Ψ=0.0, C=1.0e7 Pa, η_vp=1.0e20 Pa s, pT=-100000.0 Pa
         s = new{T, U, U1, U2, S1, S2, S3}(
             softening_ϕ, softening_C, softening_Ψ, ϕ, Ψ, sinϕ, cosϕ, sinΨ, cosΨ, C, η_vp, pT
         )
+        check_angles(s)
         check_tensile_strength(s)
         return s
     end
 end
 
 # The cap meets the shear branch only for a tensile strength between the apex -C cot(ϕ) and zero. The
-# tolerance admits the apex itself after rounding, also to Float32.
+# tolerance admits the apex itself after rounding, also to Float32. The apex rises with ϕ. Softening of
+# the cohesion scales pT too and does not affect the condition.
 function check_tensile_strength(s::DruckerPragerCap)
     C, pT = NumValue(s.C), NumValue(s.pT)
     isfinite(C) && isfinite(pT) ||
         throw(ArgumentError("DruckerPragerCap requires finite C and pT; got C = $(UnitValue(s.C)), pT = $(UnitValue(s.pT))"))
     pT ≤ 0 ||
         throw(ArgumentError("DruckerPragerCap requires a tensile strength pT ≤ 0; got pT = $(UnitValue(s.pT))"))
-    c, t = C * NumValue(s.cosϕ), pT * NumValue(s.sinϕ)
-    -t ≤ (1 + 16 * eps(Float32)) * c ||
+    above_apex(sinϕ, cosϕ) = -pT * sinϕ ≤ (1 + 16 * eps(Float32)) * C * cosϕ
+    above_apex(NumValue(s.sinϕ), NumValue(s.cosϕ)) ||
         throw(ArgumentError("DruckerPragerCap requires C cos(ϕ) + pT sin(ϕ) ≥ 0, a tensile strength not below the apex of the shear branch; got C = $(UnitValue(s.C)), pT = $(UnitValue(s.pT)), ϕ = $(UnitValue(s.ϕ))"))
+    ϕ = NumValue(s.ϕ)
+    ϕmax = max_friction_angle(s.softening_ϕ, ϕ)
+    ϕmax == ϕ || (ϕmax < 90 && above_apex(sincosd(ϕmax)...)) ||
+        throw(ArgumentError("DruckerPragerCap requires C cos(ϕ) + pT sin(ϕ) ≥ 0 at every friction angle that softening_ϕ gives; got C = $(UnitValue(s.C)), pT = $(UnitValue(s.pT)), and ϕ up to $ϕmax"))
     return nothing
 end
+
+# Largest friction angle at any accumulated strain. These laws are monotonic in the strain, so it is
+# reached at one of the ends.
+max_friction_angle(softening::Union{LinearSoftening, NonLinearSoftening, DecaySoftening}, ϕ) =
+    max(ϕ, softening(zero(ϕ), ϕ), softening(oftype(ϕ, Inf), ϕ))
+max_friction_angle(::AbstractSoftening, ϕ) = ϕ
 
 DruckerPragerCap(args...) = _DruckerPragerCap(args[1:3]..., convert.(GeoUnit, args[4:end])...)
 function _DruckerPragerCap(

@@ -871,3 +871,49 @@ end
     cap = DruckerPragerCap()
     @test compute_flowpotential(cap; state..., T = 300.0) === compute_flowpotential(cap; state...)
 end
+
+@testset "friction and dilation angles" begin
+    for law in (DruckerPrager, DruckerPrager_regularised, DruckerPragerCap)
+        for ϕ in (-10, -1.0e-3, 90, 120.0, NaN, Inf)
+            @test_throws "0 ≤ ϕ < 90" law(; ϕ, sinϕ = 0.5, cosϕ = 0.5)
+        end
+        for Ψ in (NaN, Inf)
+            @test_throws "finite dilation angle" law(; Ψ, sinΨ = 0.0, cosΨ = 1.0)
+        end
+        @test law(; ϕ = 0) isa law
+        @test law(; ϕ = 89.0) isa law
+        @test NumValue(law(; Ψ = -10).Ψ) == -10
+        @test law(; ϕ = 30.0f0, C = 1.0f7Pa) isa law
+    end
+end
+
+@testset "DruckerPragerCap with a friction angle that changes" begin
+    # C cos(ϕ) + pT sin(ϕ) is zero at ϕ = 45
+    strengths = (; ϕ = 30.0, C = 1.0e7Pa, pT = -1.0e7Pa)
+    for softening_ϕ in (
+            LinearSoftening(60.0, 30.0, 0.0, 1.0),
+            NonLinearSoftening(; ξ₀ = 30.0, Δ = -30.0),
+            NonLinearSoftening(; ξ₀ = 60.0, Δ = 30.0),
+            DecaySoftening(; n = -0.1),
+        )
+        @test_throws "at every friction angle" DruckerPragerCap(; strengths..., softening_ϕ)
+        # a tensile strength of zero is above the apex at every angle below 90
+        softening_ϕ isa DecaySoftening || @test DruckerPragerCap(; strengths..., pT = 0.0Pa, softening_ϕ) isa DruckerPragerCap
+    end
+    CharDim = GEO_units(; viscosity = 1.0e19, length = 10km)
+    for softening_ϕ in (
+            LinearSoftening(10.0, 30.0, 0.0, 1.0),
+            LinearSoftening(44.0, 30.0, 0.0, 1.0),
+            LinearSoftening(45.0, 30.0, 0.0, 1.0),
+            NonLinearSoftening(; ξ₀ = 30.0, Δ = 20.0),
+            DecaySoftening(),
+        )
+        p = DruckerPragerCap(; strengths..., softening_ϕ)
+        @test nondimensionalize(p, CharDim) isa DruckerPragerCap
+        @test convert_precision(Float32, p) isa DruckerPragerCap{Float32}
+        for EII in (0.0, 0.5, 1.0, 10.0)
+            # the end of the cap stays at pT
+            @test compute_yieldfunction(p; P = -1.0e7, τII = 0.0, EII) ≈ 0 atol = 1.0
+        end
+    end
+end

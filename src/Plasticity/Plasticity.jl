@@ -18,6 +18,17 @@ export AbstractPlasticity,
     ∂F∂τII, ∂F∂P, ∂F∂λ,
     compute_εII
 
+# Called on the new law by the inner constructors, so that every way of building or copying a law
+# passes through it. The dilation angle may be negative, for compaction.
+function check_angles(p::AbstractPlasticity)
+    ϕ, Ψ = NumValue(p.ϕ), NumValue(p.Ψ)
+    0 ≤ ϕ < 90 ||
+        throw(ArgumentError("$(nameof(typeof(p))) requires a friction angle 0 ≤ ϕ < 90 in degrees; got ϕ = $ϕ"))
+    isfinite(Ψ) ||
+        throw(ArgumentError("$(nameof(typeof(p))) requires a finite dilation angle Ψ; got Ψ = $Ψ"))
+    return nothing
+end
+
 # `x / τII`, or zero at zero stress. Only the value of a dual number is tested, since the partials of
 # the invariant are NaN there.
 @inline function divide_by_invariant(x, τII)
