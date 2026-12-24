@@ -14,5 +14,6 @@ public import GeoParamsSpec.CreepLaw.GrainBoundarySliding
 public import GeoParamsSpec.CreepLaw.Peierls
 public import GeoParamsSpec.CreepLaw.VolumeBoundaryDiffusion
 public import GeoParamsSpec.Softening
+public import GeoParamsSpec.Density.EquationOfState
 public import GeoParamsSpec.Registry
 public import GeoParamsSpec.GoldenFormat

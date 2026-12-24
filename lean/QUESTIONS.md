@@ -80,3 +80,46 @@ settled, add `(ruled: <decision>)` to its `Ruling` field. Do not delete items.
   or a divisor that the constructor checked can become zero and give `NaN`.
 - Ruling: (ruled: A. A result that is not finite is evaluated again in the stored
   precision, and only the result is narrowed.)
+
+## Melt_DensityX: is `mH2O` the water mass fraction of the melt?
+
+- Julia: `src/Density/Density.jl`, call method of `Melt_DensityX`, keyword `mH2O`
+- Reading A: `100 * mH2O` replaces the ninth entry of `oxd_wt`, and the nine contents are then
+  normalized to 100 %.
+- Reading B: `mH2O` is the mass fraction of water in the melt, and the other eight oxides share
+  `1 - mH2O`.
+- Modeled: A, in `withWater` and `equationofstate-melt-specific-volume`
+- Why: the code does A. The keyword's name, for a melt water content as a mass fraction, suggests B.
+  They agree only if the dry contents add up to `100 (1 - mH2O)`. The default dry contents add up to
+  98.97, so `mH2O = 0.05` gives a melt with 4.81 % water.
+  Remedies: keep A, or divide the dry contents by their sum and multiply them by
+  `100 (1 - mH2O)`, which changes the density of every call with `mH2O`.
+- Ruling: (ruled: A. The docstring states the resulting water mass fraction.)
+
+## Melt_DensityX: should the unused keywords be accepted?
+
+- Julia: `src/Density/Density.jl`, keyword constructor of `Melt_DensityX`
+- Reading A: `norm_MP` and `sum_XMW` are derived from `oxd_wt` and `MW`, and are keywords only so
+  that a law can be rebuilt from its fields.
+- Reading B: a caller may set them.
+- Modeled: A, in `Oxides`, which has no such fields
+- Why: `Melt_DensityX(; sum_XMW = 1kg / mol)` returns the same densities as `Melt_DensityX()`
+  without a message. The density does not read `ρ0`, `α`, `β` and `sum_Vliq` either; `get_α` reads
+  `α`. Remedies: document the keywords as derived or unused, or reject them.
+- Ruling: (ruled: A. The docstring names the derived keywords and the fields that the density does
+  not use.)
+
+## Density laws: which units do parameters have when the state has none?
+
+- Julia: `src/Density/Density.jl`, constructors and call methods of all density laws; the values
+  come from `convert(GeoUnit, x)` in `src/Units.jl`
+- Reading A: parameters must be given in SI units if the law is called with plain numbers.
+- Reading B: parameters may be given in any unit and are converted to SI units.
+- Modeled: A, in every definition of `Density.EquationOfState`
+- Why: the number is stored as given, and a call with plain numbers reads it without its unit.
+  `HalbachChatterjee_Density(; Pref = 0.1MPa)(; P = 1e8, T = 1473.15)` returns 2 % of the value for
+  `Pref = 1e5Pa`, and `IdealGas_Density(; Rs = 0.4615kJ / kg / K)` a thousand times the value for
+  `Rs = 461.5J / kg / K`. Calls with unitful `P` and `T`, and nondimensionalized laws, are correct.
+  Other laws built on `GeoUnit` share this.
+- Ruling: open, tracked for a package-wide decision. The docstrings of the four laws of
+  `Density.EquationOfState` and `docs/src/man/nondimensionalize.md` state reading A.
