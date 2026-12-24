@@ -7,7 +7,7 @@ using Parameters, LaTeXStrings, Unitful, MuladdMacro
 using ..Units
 import ..Units: isDimensional
 using GeoParams: AbstractMaterialParam, AbstractConstitutiveLaw, AbstractComposite
-import GeoParams: param_info, fastpow, pow_check, retry_wider, _needs_wider, _wider, _narrow_like, _isnormal, nphase, phase_not_found, ntuple_idx, argument_at, each_argument_index, @print, @pow, ptr2string
+import GeoParams: param_info, fastpow, pow_check, retry_wider, _needs_wider, _wider, _narrow_like, _isnormal, _plain, nphase, phase_not_found, ntuple_idx, argument_at, each_argument_index, @print, @pow, ptr2string
 import GeoParams: second_invariant, second_invariant_staggered, doubledot, value_and_partial, @extractors, add_extractor_functions, _plain
 import GeoParams: throw_parameter, require_positive, require_nonnegative, require_finite
 using BibTeX

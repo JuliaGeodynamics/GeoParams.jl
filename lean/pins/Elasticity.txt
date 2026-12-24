@@ -93,14 +93,16 @@ end
 
     function ConstantElasticity{T, U, U1}(G, ν, Kb, E) where {T, U, U1}
         p = new{T, U, U1}(G, ν, Kb, E)
-        -1 < NumValue(p.ν) <= 0.5 || throw_parameter(p, :ν, "-1 < ν ≤ 1/2")
+        # The limits of ν are exact: a dual number there is compared without its partials.
+        ν_plain = _plain(NumValue(p.ν))
+        -1 < ν_plain <= 0.5 || throw_parameter(p, :ν, "-1 < ν ≤ 1/2")
         require_positive(p, :G)
         for name in (:Kb, :E)
             NumValue(getfield(p, name)) > 0 || throw_parameter(p, name, "$name > 0")
         end
         _, ν_GK, _, E_GK = moduli_from_KbG(NumValue(p.Kb), NumValue(p.G))
         tol = sqrt(eps(typeof(float(ν_GK))))
-        ν_ok = isinf(NumValue(p.Kb)) ? NumValue(p.ν) == 0.5 : abs(NumValue(p.ν) - ν_GK) <= tol
+        ν_ok = isinf(NumValue(p.Kb)) ? ν_plain == 0.5 : abs(NumValue(p.ν) - ν_GK) <= tol
         ν_ok || throw_parameter(p, :ν, "ν = $ν_GK, which G = $(UnitValue(p.G)) and Kb = $(UnitValue(p.Kb)) determine")
         abs(NumValue(p.E) - E_GK) <= tol * E_GK ||
             throw_parameter(p, :E, "E = $E_GK, which G = $(UnitValue(p.G)) and Kb = $(UnitValue(p.Kb)) determine")
