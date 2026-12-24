@@ -86,6 +86,29 @@ end
     ηr = compute_relative_viscosity(f, ϕ)
     return ηr, zero(ηr)
 end
+### src/CreepLaw/Suspension.jl => Law.fluidity
+@inline relative_fluidity(f::Union{Nothing, AbstractRelativeViscosity}, ϕ) = inv(compute_relative_viscosity(f, ϕ))
+### src/CreepLaw/Suspension.jl => Law.fluidity
+@inline function relative_fluidity(f::Roscoe1952_Crystals, ϕ)
+    ϕ = float(ϕ)
+    ϕ_max = convert(typeof(ϕ), f.ϕ_max)
+    0 <= _plain(ϕ) <= _plain(ϕ_max) || return oftype(ϕ, NaN)
+    return (1 - ϕ / ϕ_max)^convert(typeof(ϕ), f.n)
+end
+### src/CreepLaw/Suspension.jl => Law.fluidity
+@inline function relative_fluidity(::Union{IshiiZuber1979_Bubbles, Mader2013_Bubbles}, ϕ)
+    ϕ = float(ϕ)
+    0 <= _plain(ϕ) <= 1 || return oftype(ϕ, NaN)
+    return 1 - ϕ
+end
+### src/CreepLaw/Suspension.jl => Law.fluidity, yMin
+@inline function relative_fluidity(f::Vona2011_Crystals, ϕ)
+    ϕ = float(ϕ)
+    Tc = typeof(ϕ)
+    ϕ_max, a = convert(Tc, f.ϕ_max), convert(Tc, f.a)
+    0 <= _plain(ϕ) <= _plain(ϕ_max) || return Tc(NaN)
+    return (1 - ϕ / ϕ_max)^(2 * (1 - a * log10(Tc(1.0e-30))))
+end
 ### src/CreepLaw/Suspension.jl => capillary
 @inline function capillary_number(f::AbstractCapillaryViscosity, TauII)
     Tc = precision_of(TauII)
@@ -107,10 +130,6 @@ end
 ### src/CreepLaw/Suspension.jl => ηrConst
 @inline function compute_relative_viscosity(a::Suspension; ϕ_x, ϕ_gas, kwargs...)
     return compute_relative_viscosity(a.crystals, ϕ_x) * compute_relative_viscosity(a.bubbles, ϕ_gas / (1 - ϕ_x))
-end
-### src/CreepLaw/Suspension.jl => ηrConst
-@inline function compute_relative_viscosity(a::Suspension, ::Type{Tc}, ϕ_x, ϕ_gas) where {Tc}
-    return compute_relative_viscosity(a; ϕ_x = convert_precision(Tc, ϕ_x), ϕ_gas = convert_precision(Tc, ϕ_gas))
 end
 ### src/CreepLaw/Suspension.jl => ηr, ηrSlope
 @inline function relative_viscosity_and_slope(a::Suspension, EpsII, ϕ_x, ϕ_gas, slope; kwargs...)
@@ -145,41 +164,72 @@ end
     ηr, s = relative_viscosity_and_slope(a, EpsII, ϕx, ϕg, true; ϕ_x, ϕ_gas, kwargs...)
     return ηr * (1 + s) * dτII_dεII(a.law, ηr * EpsII; ϕ_x, ϕ_gas, kwargs...)
 end
+### src/CreepLaw/Suspension.jl => fluidity
+@inline function relative_fluidity(a::Suspension, ::Type{Tc}, ϕ_x, ϕ_gas) where {Tc}
+    ϕx, ϕg = convert_precision(Tc, ϕ_x), convert_precision(Tc, ϕ_gas)
+    return relative_fluidity(a.crystals, ϕx) * relative_fluidity(a.bubbles, ϕg / (1 - ϕx))
+end
 ### src/CreepLaw/Suspension.jl => εII
 @inline function compute_εII(a::Suspension, TauII; ϕ_x, ϕ_gas, kwargs...)
-    ηr = compute_relative_viscosity(a, precision_of(TauII), ϕ_x, ϕ_gas)
-    return compute_εII(a.law, TauII; ϕ_x, ϕ_gas, kwargs...) / ηr
+    φ = relative_fluidity(a, precision_of(TauII), ϕ_x, ϕ_gas)
+    return simplify_rate(compute_εII(a.law, TauII; ϕ_x, ϕ_gas, kwargs...) * φ)
 end
 ### src/CreepLaw/Suspension.jl => dεII_dτII
 @inline function dεII_dτII(a::Suspension, TauII; ϕ_x, ϕ_gas, kwargs...)
-    ηr = compute_relative_viscosity(a, precision_of(TauII), ϕ_x, ϕ_gas)
-    return dεII_dτII(a.law, TauII; ϕ_x, ϕ_gas, kwargs...) / ηr
+    φ = relative_fluidity(a, precision_of(TauII), ϕ_x, ϕ_gas)
+    return simplify_rate(dεII_dτII(a.law, TauII; ϕ_x, ϕ_gas, kwargs...) * φ)
 end
-### src/CreepLaw/Suspension.jl => lnResidual
-@inline function compute_εII(
-        a::Union{
-            Suspension{T, L, <:AbstractRateDependentViscosity} where {T, L <: AbstractCreepLaw{T}},
-            Suspension{T, L, X, <:AbstractRateDependentViscosity} where {T, L <: AbstractCreepLaw{T}, X},
-        },
-        TauII; ϕ_x, ϕ_gas, kwargs...
-    )
+### src/CreepLaw/Suspension.jl => εII, dεII_dτII
+@inline is_rate_free(ε, φ) = iszero(_plain(ustrip(ε))) || !(_plain(φ) >= floatmin(_plain(φ)))
+### src/CreepLaw/Suspension.jl => εII, lnResidual
+@inline function compute_εII(a::RateDependentSuspension, TauII; ϕ_x, ϕ_gas, kwargs...)
     Tc = precision_of(TauII)
     _plain(ustrip(TauII)) < 0 && return -compute_εII(a, -TauII; ϕ_x, ϕ_gas, kwargs...)   # τ(ε̇) is odd
-    ϕx, ϕg = convert_precision(Tc, ϕ_x), convert_precision(Tc, ϕ_gas)
-    ε_law = compute_εII(a.law, TauII; ϕ_x, ϕ_gas, kwargs...)  # η_r ε̇
+    ε_law = simplify_rate(compute_εII(a.law, TauII; ϕ_x, ϕ_gas, kwargs...))  # η_r ε̇
+    φ = relative_fluidity(a, Tc, ϕ_x, ϕ_gas)
+    is_rate_free(ε_law, φ) && return ε_law * φ
+
     u = oneunit(ε_law)
-    if iszero(_plain(ustrip(ε_law)))
-        # η_r is constant next to ε̇ = 0
-        return ε_law / first(relative_viscosity_and_slope(a, zero(ε_law), ϕx, ϕg, false; ϕ_x, ϕ_gas, kwargs...))
-    end
+    ϕx, ϕg = convert_precision(Tc, ϕ_x), convert_precision(Tc, ϕ_gas)
     lnε = log(ε_law / u)
-    x = lnε
-    for _ in 1:50
-        ηr, s = relative_viscosity_and_slope(a, exp(x) * u, ϕx, ϕg, true; ϕ_x, ϕ_gas, kwargs...)
-        isinf(_plain(ηr)) && return zero(ε_law)   # no flow at maximum packing
-        dx = (log(ηr) + x - lnε) / (1 + s)
-        x -= dx
-        abs(dx) < sqrt(eps(Tc)) && return exp(x) * u
+    function residual(x)
+        ηr, slope = relative_viscosity_and_slope(a, exp(x) * u, ϕx, ϕg, true; ϕ_x, ϕ_gas, kwargs...)
+        return log(ηr) + x - lnε, 1 + slope
     end
-    return Tc(NaN) * u
+    # η_r is largest at zero strain rate, so the residual is not positive at lnε + ln φ; no upper bound is known
+    lo, hi, width = _plain(lnε) + _plain(log(φ)) - 1, Tc(Inf), one(Tc)
+    x, _ = promote(lnε, φ)
+    for i in 1:200
+        g, dg = residual(x)
+        x0, g0 = _plain(x), _plain(g)
+        isnan(g0) && break
+        dx = g / dg
+        abs(_plain(dx)) < sqrt(eps(Tc)) && return exp(correct_partials(residual, x - dx)) * u
+        # the sum log(ηr) + x - lnε has no digits below a few eps of its terms
+        abs(g0) <= 4 * eps(Tc) * max(1, abs(x0), abs(_plain(lnε))) && return exp(correct_partials(residual, x)) * u
+        g0 < 0 ? (lo = x0) : (hi = x0)
+        if i <= 50 && lo < _plain(x - dx) < hi
+            x -= dx
+        elseif isinf(hi)
+            x += width
+            width *= 2
+        else
+            mid = lo + (hi - lo) / 2
+            lo < mid < hi || return exp(correct_partials(residual, x)) * u
+            x += mid - x0
+        end
+    end
+    return oftype(x, NaN) * u
+end
+### src/CreepLaw/Suspension.jl => dεII_dτII, dεII_dτII_rate
+@inline function dεII_dτII(a::RateDependentSuspension, TauII; ϕ_x, ϕ_gas, kwargs...)
+    Tc = precision_of(TauII)
+    _plain(ustrip(TauII)) < 0 && return dεII_dτII(a, -TauII; ϕ_x, ϕ_gas, kwargs...)   # τ(ε̇) is odd
+    dε_law = simplify_rate(dεII_dτII(a.law, TauII; ϕ_x, ϕ_gas, kwargs...))
+    φ = relative_fluidity(a, Tc, ϕ_x, ϕ_gas)
+    ε = compute_εII(a, TauII; ϕ_x, ϕ_gas, kwargs...)
+    is_rate_free(ε, φ) && return dε_law * φ * one(ε)   # `one` carries the Duals of ε
+    ϕx, ϕg = convert_precision(Tc, ϕ_x), convert_precision(Tc, ϕ_gas)
+    ηr, slope = relative_viscosity_and_slope(a, ε, ϕx, ϕg, true; ϕ_x, ϕ_gas, kwargs...)
+    return dε_law / (ηr * (1 + slope))
 end

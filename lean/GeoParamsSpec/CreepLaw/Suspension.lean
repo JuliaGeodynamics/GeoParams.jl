@@ -8,6 +8,7 @@ public import Mathlib.Analysis.SpecialFunctions.Pow.Asymptotics
 public import Mathlib.Analysis.SpecialFunctions.Pow.Continuity
 public import Mathlib.Analysis.SpecialFunctions.Pow.Deriv
 public import Mathlib.Analysis.SpecialFunctions.Sqrt
+public import Mathlib.Order.Monotone.Union
 
 /-!
 # Suspensions of crystals and bubbles
@@ -19,12 +20,12 @@ Specification of the relative viscosities `Roscoe1952_Crystals`, `Mueller2010_Cr
 Where Julia returns `NaN` for a volume fraction outside the documented range, the definitions return
 `0 / 0`: that is `NaN` in `Float` and a meaningless `0` in `ℝ`, so every theorem assumes a fraction
 inside the range. At maximum packing (`ϕ = ϕ_max`, or `ϕ = 1` for bubbles) Julia returns `Inf`; the
-theorems exclude that point and state the divergence as a limit.
+theorems about `η_r` exclude that point and state the divergence as a limit. The fluidity `1 / η_r`,
+with which `compute_εII` works, is zero there.
 
 The creep law of the melt is a parameter `Melt` of `Suspension`. For relative viscosities that
-depend on the strain rate, `compute_εII` iterates on `lnResidual` with Newton's method. The
-iteration, the `NaN` it returns without convergence, and its explicit results at zero stress and at
-maximum packing are not modeled.
+depend on the strain rate, `compute_εII` iterates on `lnResidual` with Newton's method and
+bisection. The iteration and the `NaN` it returns without convergence are not modeled.
 -/
 
 @[expose] public section
@@ -117,6 +118,15 @@ def Law.slope : Law α → α → α → α
   | .vona ϕm a γ0, ϕ, x => vonaSlope ϕm a γ0 ϕ x
   | _, _, _ => 0
 
+/-- `relative_fluidity(f, ϕ)`: `1 / η_r`, at rate zero for `mader` and `vona`. -/
+def Law.fluidity : Law α → α → α
+  | .none, ϕ => 1 / noEffect ϕ
+  | .roscoe ϕm n, ϕ => if le 0 ϕ && le ϕ ϕm then rpow (1 - ϕ / ϕm) n else 0 / 0
+  | .ishiiZuber, ϕ => if le 0 ϕ && le ϕ 1 then 1 - ϕ else 0 / 0
+  | .mader _ _, ϕ => if le 0 ϕ && le ϕ 1 then 1 - ϕ else 0 / 0
+  | .vona ϕm a _, ϕ =>
+    if le 0 ϕ && le ϕ ϕm then rpow (1 - ϕ / ϕm) (2 * (1 - a * (log yMin / log 10))) else 0 / 0
+
 /-- `capillary_number(f, τII)` -/
 def capillary (r Γ τ : α) : α := r * τ / Γ
 
@@ -158,13 +168,23 @@ def dτII_dεII (c g : Law α) (m : Melt α) (ε ϕx ϕg : α) : α :=
 strain rate. -/
 def ηrConst (c g : Law α) (ϕx ϕg : α) : α := c.η ϕx 0 * g.η (ϕg / (1 - ϕx)) 0
 
-/-- `compute_εII(::Suspension, τ; ϕ_x, ϕ_gas)`, for laws that do not depend on the strain rate. -/
-def εII (c g : Law α) (m : Melt α) (τ ϕx ϕg : α) : α := m.εII τ / ηrConst c g ϕx ϕg
+/-- `relative_fluidity(::Suspension, Tc, ϕ_x, ϕ_gas)` -/
+def fluidity (c g : Law α) (ϕx ϕg : α) : α := c.fluidity ϕx * g.fluidity (ϕg / (1 - ϕx))
 
-/-- `dεII_dτII(::Suspension, τ; ϕ_x, ϕ_gas)`, for laws that do not depend on the strain rate. -/
-def dεII_dτII (c g : Law α) (m : Melt α) (τ ϕx ϕg : α) : α := m.dεII τ / ηrConst c g ϕx ϕg
+/-- `compute_εII(::Suspension, τ; ϕ_x, ϕ_gas)`, for laws that do not depend on the strain rate, and
+for the others at zero stress and at maximum packing. -/
+def εII (c g : Law α) (m : Melt α) (τ ϕx ϕg : α) : α := m.εII τ * fluidity c g ϕx ϕg
 
-/-- `log(ηr) + x - lnε` of the Newton iteration in `compute_εII` for laws that depend on the strain
+/-- `dεII_dτII(::Suspension, τ; ϕ_x, ϕ_gas)`, for laws that do not depend on the strain rate, and
+for the others at zero stress and at maximum packing. -/
+def dεII_dτII (c g : Law α) (m : Melt α) (τ ϕx ϕg : α) : α := m.dεII τ * fluidity c g ϕx ϕg
+
+/-- `dεII_dτII(::Suspension, τ; ϕ_x, ϕ_gas)` for laws that depend on the strain rate, at a stress
+`τ > 0` whose strain rate `compute_εII` is `ε`. -/
+def dεII_dτII_rate (c g : Law α) (m : Melt α) (τ ε ϕx ϕg : α) : α :=
+  m.dεII τ / (ηr c g m ε ϕx ϕg * (1 + ηrSlope c g m ε ϕx ϕg))
+
+/-- `log(ηr) + x - lnε` of the iteration in `compute_εII` for laws that depend on the strain
 rate. The iteration ends at a root `x`, and the strain rate is `exp(x)`. -/
 def lnResidual (c g : Law α) (m : Melt α) (x τ ϕx ϕg : α) : α :=
   log (ηr c g m (exp x) ϕx ϕg) + x - log (m.εII τ)
@@ -766,7 +786,7 @@ stress exponent `n` [...] its viscosity grows by `(η_{r,x} η_{r,g})^(1/n)`", w
 `ϕ_x` and the bubbles at `ϕ_b = ϕ_gas / (1 - ϕ_x)`: at the same strain rate the stress grows by that
 factor. -/
 theorem τII_power_melt {c g : Law ℝ} {ϕx ϕg : ℝ} (h : Admissible c g ϕx ϕg)
-    (hc : c.RateIndependent) (hg : g.RateIndependent) {m : Melt ℝ} {C n : ℝ}
+    (hc : c.RateIndependent) (hg : g.RateIndependent) {m : Melt ℝ} {C n : ℝ} (_hn : 0 < n)
     (hm : ∀ ε, 0 ≤ ε → m.τII ε = C * ε ^ (1 / n)) {ε : ℝ} (hε : 0 ≤ ε) :
     τII c g m ε ϕx ϕg = (c.η ϕx 0 * g.η (ϕg / (1 - ϕx)) 0) ^ (1 / n) * m.τII ε := by
   have hp := (h.ηr_pos m ε).le
@@ -774,9 +794,9 @@ theorem τII_power_melt {c g : Law ℝ} {ϕx ϕg : ℝ} (h : Admissible c g ϕx 
   rw [τII, hm _ (mul_nonneg hp hε), hm _ hε, Real.mul_rpow hp hε, hr, ηrConst]; ring
 
 theorem τII_power_melt_witness : ∃ (c g : Law ℝ) (ϕx ϕg : ℝ), Admissible c g ϕx ϕg ∧
-    c.RateIndependent ∧ g.RateIndependent ∧ ∃ (m : Melt ℝ) (C n : ℝ),
+    c.RateIndependent ∧ g.RateIndependent ∧ ∃ (m : Melt ℝ) (C n : ℝ), 0 < n ∧
       (∀ ε, 0 ≤ ε → m.τII ε = C * ε ^ (1 / n)) ∧ ∃ ε : ℝ, 0 ≤ ε :=
-  ⟨_, _, _, _, admissible_example, trivial, trivial, newtonian 1, 2, 1,
+  ⟨_, _, _, _, admissible_example, trivial, trivial, newtonian 1, 2, 1, one_pos,
     fun ε _ => by simp [newtonian], 1, zero_le_one⟩
 
 /-- Invariant: without crystals and bubbles, `ϕ_x = ϕ_gas = 0`, the suspension has the stress of the
@@ -803,6 +823,84 @@ theorem τII_zero_fractions_witness : ∃ c g : Law ℝ, Admissible c g 0 0 :=
   ⟨.vona 0.4 0.06 1, .mader 1e-4 0.3, by
     constructor <;> norm_num [Law.Valid, Law.CrystalLaw, Law.BubbleLaw, Law.packing]⟩
 
+theorem Law.fluidity_mul_η {f : Law ℝ} {ϕ : ℝ} (h0 : 0 ≤ ϕ) (h1 : ϕ < f.packing) :
+    f.fluidity ϕ * f.η ϕ 0 = 1 := by
+  cases f <;> simp only [Law.packing, Law.η] at *
+  · simp [Law.fluidity, noEffect_of_mem h0 h1.le]
+  · rw [roscoe_of_mem h0 h1.le, Real.rpow_neg (one_sub_div_pos h0 h1).le]
+    simp only [Law.fluidity, le_real, h0, h1.le, decide_true, Bool.and_self, ite_true, rpow_real]
+    exact mul_inv_cancel₀ (Real.rpow_pos_of_pos (one_sub_div_pos h0 h1) _).ne'
+  · have : 1 - ϕ ≠ 0 := by linarith
+    simp [Law.fluidity, ishiiZuber_of_mem h0 h1.le, h0, h1.le, this]
+  · have : 1 - ϕ ≠ 0 := by linarith
+    simp [Law.fluidity, mader_of_mem h0 h1.le, maderY_def, h0, h1.le, this]
+  · have hX := one_sub_div_pos h0 h1
+    rw [vona_of_mem h0 h1.le, heldRate, abs_zero, zero_div, max_eq_right yMin_pos.le, neg_mul,
+      Real.rpow_neg hX.le]
+    simp only [Law.fluidity, le_real, h0, h1.le, decide_true, Bool.and_self, ite_true, rpow_real,
+      log_real]
+    exact mul_inv_cancel₀ (Real.rpow_pos_of_pos hX _).ne'
+
+theorem bubbleη_zero {g : Law ℝ} {m : Melt ℝ} (hm : m.τII 0 = 0) (ϕ : ℝ) :
+    bubbleη g m 0 ϕ = g.η ϕ 0 := by
+  cases g <;> simp [bubbleη, Law.η, hm, capillary]
+
+theorem Admissible.fluidity_mul_ηrConst {c g : Law ℝ} {ϕx ϕg : ℝ} (h : Admissible c g ϕx ϕg) :
+    fluidity c g ϕx ϕg * ηrConst c g ϕx ϕg = 1 := by
+  rw [fluidity, ηrConst, mul_mul_mul_comm, Law.fluidity_mul_η h.ϕx_nonneg h.ϕx_lt,
+    Law.fluidity_mul_η h.ϕb_nonneg h.ϕb_lt, one_mul]
+
+/-- Invariant: the fluidity that `compute_εII` and `dεII_dτII` use is `1 / η_r` at zero strain rate,
+for every pair of relative viscosities that the constructor accepts, so that `compute_εII` and
+`compute_τII` have inverse slopes at zero stress. -/
+theorem fluidity_eq_inv_ηr {c g : Law ℝ} {ϕx ϕg : ℝ} (h : Admissible c g ϕx ϕg) {m : Melt ℝ}
+    (hm : m.Valid) : fluidity c g ϕx ϕg = 1 / ηr c g m 0 ϕx ϕg := by
+  have hr : ηr c g m 0 ϕx ϕg = ηrConst c g ϕx ϕg := by
+    simp only [ηr, ηrConst, mul_zero, bubbleη_zero hm.τII_zero]
+  rw [eq_div_iff (h.ηr_pos m 0).ne', hr, h.fluidity_mul_ηrConst]
+
+theorem fluidity_eq_inv_ηr_witness : ∃ (c g : Law ℝ) (ϕx ϕg : ℝ), Admissible c g ϕx ϕg ∧
+    ∃ m : Melt ℝ, m.Valid :=
+  ⟨_, _, _, _, admissible_example_rate, _, newtonian_valid one_pos⟩
+
+theorem Law.fluidity_packing {f : Law ℝ} (hf : f.Valid) (hn : f ≠ .none) :
+    f.fluidity f.packing = 0 := by
+  cases f <;> simp only [Law.packing, Law.fluidity, Law.Valid] at *
+  · exact (hn rfl).elim
+  · simp [hf.1.le, hf.1.ne', Real.zero_rpow hf.2.2.ne']
+  · simp
+  · simp
+  · rename_i ϕm a γ0
+    have hl : Real.log yMin / Real.log 10 < 0 :=
+      div_neg_of_neg_of_pos (Real.log_neg yMin_pos yMin_lt_one) log_ten_pos
+    have he : 2 * (1 - a * (Real.log yMin / Real.log 10)) ≠ 0 :=
+      (show 0 < 2 * (1 - a * (Real.log yMin / Real.log 10)) by
+        nlinarith [mul_nonneg hf.2.2.1 (neg_nonneg.2 hl.le)]).ne'
+    simp [hf.1.le, hf.1.ne', Real.zero_rpow he]
+
+/-- "At maximum packing `η_r` is infinite: `compute_εII` and `dεII_dτII` return zero at every
+stress", if the crystals reach their maximum packing fraction or the bubbles of the bubbly melt
+reach theirs. The law `nothing` has no maximum packing, and `ϕ_x < 1` because `ϕ_b` divides by
+`1 - ϕ_x`. -/
+theorem εII_packing {c g : Law ℝ} (hc : c.Valid ∧ c.CrystalLaw) (hg : g.Valid ∧ g.BubbleLaw)
+    {ϕx ϕg : ℝ} (_hx0 : 0 ≤ ϕx) (_hx : ϕx ≤ c.packing) (_hx1 : ϕx < 1) (_hg0 : 0 ≤ ϕg)
+    (_hb : ϕg / (1 - ϕx) ≤ g.packing)
+    (hp : (c ≠ .none ∧ ϕx = c.packing) ∨ (g ≠ .none ∧ ϕg / (1 - ϕx) = g.packing))
+    (m : Melt ℝ) (τ : ℝ) :
+    εII c g m τ ϕx ϕg = 0 ∧ dεII_dτII c g m τ ϕx ϕg = 0 := by
+  have h : fluidity c g ϕx ϕg = 0 := by
+    rcases hp with ⟨hn, h⟩ | ⟨hn, h⟩
+    · rw [fluidity, h, Law.fluidity_packing hc.1 hn, zero_mul]
+    · rw [fluidity, h, Law.fluidity_packing hg.1 hn, mul_zero]
+  simp [εII, dεII_dτII, h]
+
+theorem εII_packing_witness : ∃ c g : Law ℝ, (c.Valid ∧ c.CrystalLaw) ∧ (g.Valid ∧ g.BubbleLaw) ∧
+    ∃ ϕx ϕg : ℝ, 0 ≤ ϕx ∧ ϕx ≤ c.packing ∧ ϕx < 1 ∧ 0 ≤ ϕg ∧ ϕg / (1 - ϕx) ≤ g.packing ∧
+      ((c ≠ .none ∧ ϕx = c.packing) ∨ (g ≠ .none ∧ ϕg / (1 - ϕx) = g.packing)) :=
+  ⟨.vona 0.4 0.06 1, .mader 1e-4 0.3, by norm_num [Law.Valid, Law.CrystalLaw],
+    by norm_num [Law.Valid, Law.BubbleLaw], 0.4, 0.1, by norm_num, le_rfl, by norm_num,
+    by norm_num, by norm_num [Law.packing], Or.inl ⟨by simp, rfl⟩⟩
+
 /-- `compute_εII` and `compute_τII` of a suspension whose relative viscosities do not depend on the
 strain rate are inverses of each other: `ε̇ = ε̇_law(τ) / (η_{r,x} η_{r,g})`. -/
 theorem εII_inverse {c g : Law ℝ} {ϕx ϕg : ℝ} (h : Admissible c g ϕx ϕg)
@@ -810,9 +908,12 @@ theorem εII_inverse {c g : Law ℝ} {ϕx ϕg : ℝ} (h : Admissible c g ϕx ϕg
     (∀ ε, 0 < ε → εII c g m (τII c g m ε ϕx ϕg) ϕx ϕg = ε) ∧
       ∀ τ, 0 < τ → τII c g m (εII c g m τ ϕx ϕg) ϕx ϕg = τ := by
   have hp : 0 < ηrConst c g ϕx ϕg := ηr_const hc hg m 0 ϕx ϕg ▸ h.ηr_pos m 0
+  have hf : fluidity c g ϕx ϕg = 1 / ηrConst c g ϕx ϕg :=
+    (eq_div_iff hp.ne').2 h.fluidity_mul_ηrConst
   refine ⟨fun ε hε => ?_, fun τ hτ => ?_⟩
-  · rw [εII, τII, ηr_const hc hg, hm.εII_τII (mul_pos hp hε), mul_div_cancel_left₀ _ hp.ne']
-  · rw [εII, τII, ηr_const hc hg, mul_div_cancel₀ _ hp.ne', hm.τII_εII τ hτ]
+  · rw [εII, τII, ηr_const hc hg, hm.εII_τII (mul_pos hp hε), hf, mul_one_div,
+      mul_div_cancel_left₀ _ hp.ne']
+  · rw [εII, τII, ηr_const hc hg, hf, mul_one_div, mul_div_cancel₀ _ hp.ne', hm.τII_εII τ hτ]
 
 theorem εII_inverse_witness : ∃ (c g : Law ℝ) (ϕx ϕg : ℝ), Admissible c g ϕx ϕg ∧
     c.RateIndependent ∧ g.RateIndependent ∧ ∃ m : Melt ℝ, m.Valid :=
@@ -823,7 +924,7 @@ rate is the derivative of `compute_εII`. -/
 theorem hasDerivAt_εII {c g : Law ℝ} {ϕx ϕg : ℝ} (_h : Admissible c g ϕx ϕg)
     (_hc : c.RateIndependent) (_hg : g.RateIndependent) {m : Melt ℝ} (hm : m.Valid) {τ : ℝ}
     (hτ : 0 < τ) : HasDerivAt (fun τ => εII c g m τ ϕx ϕg) (dεII_dτII c g m τ ϕx ϕg) τ :=
-  (hm.derivε τ hτ).div_const _
+  (hm.derivε τ hτ).mul_const _
 
 theorem hasDerivAt_εII_witness : ∃ (c g : Law ℝ) (ϕx ϕg : ℝ), Admissible c g ϕx ϕg ∧
     c.RateIndependent ∧ g.RateIndependent ∧ ∃ m : Melt ℝ, m.Valid ∧ ∃ τ : ℝ, 0 < τ :=
@@ -854,7 +955,8 @@ theorem lnResidual_root_witness : ∃ (c g : Law ℝ) (ϕx ϕg : ℝ), Admissibl
 
 /-- "`τ(ε̇)` is odd", which `compute_εII` uses for negative stresses: if the stress of the melt is
 odd, so is the stress of the suspension, for every pair of relative viscosities. -/
-theorem τII_odd {m : Melt ℝ} (hm : ∀ ε, m.τII (-ε) = -m.τII ε) (c g : Law ℝ) (ε ϕx ϕg : ℝ) :
+theorem τII_odd {c g : Law ℝ} {ϕx ϕg : ℝ} (_h : Admissible c g ϕx ϕg) {m : Melt ℝ}
+    (hm : ∀ ε, m.τII (-ε) = -m.τII ε) (ε : ℝ) :
     τII c g m (-ε) ϕx ϕg = -τII c g m ε ϕx ϕg := by
   have h1 : ∀ x, c.η ϕx (-x) = c.η ϕx x := by
     intro x
@@ -864,8 +966,9 @@ theorem τII_odd {m : Melt ℝ} (hm : ∀ ε, m.τII (-ε) = -m.τII ε) (c g : 
     cases g <;> simp [bubbleη, hm, capillary, mader, maderY, neg_div]
   simp only [τII, ηr, mul_neg, h1, h2, hm]
 
-theorem τII_odd_witness : ∃ m : Melt ℝ, ∀ ε, m.τII (-ε) = -m.τII ε :=
-  ⟨newtonian 1, fun ε => by simp [newtonian]⟩
+theorem τII_odd_witness : ∃ (c g : Law ℝ) (ϕx ϕg : ℝ), Admissible c g ϕx ϕg ∧
+    ∃ m : Melt ℝ, ∀ ε, m.τII (-ε) = -m.τII ε :=
+  ⟨_, _, _, _, admissible_example_rate, newtonian 1, fun ε => by simp [newtonian]⟩
 
 theorem crystal_logSlope {c : Law ℝ} (hv : c.Valid) (hc : c.CrystalLaw) {ϕ x : ℝ} (h0 : 0 ≤ ϕ)
     (h1 : ϕ < c.packing) (hx : 0 < x) (hk : ∀ ϕm a γ0, c = .vona ϕm a γ0 → x / γ0 ≠ yMin) :
@@ -937,6 +1040,60 @@ theorem hasDerivAt_τII_witness : ∃ (c g : Law ℝ) (ϕx ϕg : ℝ), Admissibl
   ⟨_, _, _, _, admissible_example_rate, _, newtonian_valid one_pos, 1, one_pos, by
     rintro _ _ _ ⟨⟩; unfold yMin; norm_num⟩
 
+theorem Melt.Valid.dεII_mul_dτII {m : Melt ℝ} (hm : m.Valid) {τ : ℝ} (hτ : 0 < τ) :
+    m.dεII τ * m.dτII (m.εII τ) = 1 := by
+  have he := hm.εII_pos τ hτ
+  have h1 : HasDerivAt m.εII (m.dεII τ) (m.τII (m.εII τ)) := by
+    rw [hm.τII_εII τ hτ]; exact hm.derivε τ hτ
+  have h2 := HasDerivAt.comp (m.εII τ) h1 (hm.deriv _ he)
+  refine h2.unique ((hasDerivAt_id' (m.εII τ)).congr_of_eventuallyEq ?_)
+  filter_upwards [eventually_gt_nhds he] with x hx
+  exact hm.εII_τII hx
+
+/-- Invariant: for relative viscosities that depend on the strain rate, `dεII_dτII` is the
+derivative of the strain rate `e(τ)` that has the given stress, where `e` is continuous and the
+stress has a slope `1 + d ln η_r / d ln ε̇ ≠ 0` and no kink from `Vona2011_Crystals`. -/
+theorem hasDerivAt_εII_rate {c g : Law ℝ} {ϕx ϕg : ℝ} (h : Admissible c g ϕx ϕg) {m : Melt ℝ}
+    (hm : m.Valid) {e : ℝ → ℝ} {τ : ℝ} (hτ : 0 < τ) (he : 0 < e τ) (hc : ContinuousAt e τ)
+    (hinv : ∀ᶠ t in 𝓝 τ, τII c g m (e t) ϕx ϕg = t)
+    (hk : ∀ ϕm a γ0, c = .vona ϕm a γ0 → 2 * e τ / γ0 ≠ yMin)
+    (hs : 1 + ηrSlope c g m (e τ) ϕx ϕg ≠ 0) :
+    HasDerivAt e (dεII_dτII_rate c g m τ (e τ) ϕx ϕg) τ := by
+  have hp := h.ηr_pos m (e τ)
+  have hq : ηr c g m (e τ) ϕx ϕg * e τ = m.εII τ := by
+    have : m.τII (ηr c g m (e τ) ϕx ϕg * e τ) = τ := hinv.self_of_nhds
+    rw [← hm.εII_τII (mul_pos hp he), this]
+  have hd := hm.dεII_mul_dτII hτ
+  have h0 : m.dτII (m.εII τ) ≠ 0 := right_ne_zero_of_mul_eq_one hd
+  have hf : dτII_dεII c g m (e τ) ϕx ϕg ≠ 0 := by
+    rw [dτII_dεII, hq]; exact mul_ne_zero (mul_ne_zero hp.ne' hs) h0
+  have := HasDerivAt.of_local_left_inverse hc (hasDerivAt_τII h hm he hk) hf hinv
+  have hv : dεII_dτII_rate c g m τ (e τ) ϕx ϕg = (dτII_dεII c g m (e τ) ϕx ϕg)⁻¹ := by
+    refine eq_inv_of_mul_eq_one_left ?_
+    rw [dεII_dτII_rate, dτII_dεII, hq, div_mul_eq_mul_div,
+      div_eq_one_iff_eq (mul_ne_zero hp.ne' hs)]
+    linear_combination (ηr c g m (e τ) ϕx ϕg * (1 + ηrSlope c g m (e τ) ϕx ϕg)) * hd
+  rw [hv]; exact this
+
+theorem hasDerivAt_εII_rate_witness : ∃ (c g : Law ℝ) (ϕx ϕg : ℝ), Admissible c g ϕx ϕg ∧
+    ∃ m : Melt ℝ, m.Valid ∧ ∃ (e : ℝ → ℝ) (τ : ℝ), 0 < τ ∧ 0 < e τ ∧ ContinuousAt e τ ∧
+      (∀ᶠ t in 𝓝 τ, τII c g m (e t) ϕx ϕg = t) ∧
+      (∀ ϕm a γ0, c = .vona ϕm a γ0 → 2 * e τ / γ0 ≠ yMin) ∧
+      1 + ηrSlope c g m (e τ) ϕx ϕg ≠ 0 := by
+  have hv : ∀ x : ℝ, vona 0.4 0 1 0.2 x = 4 := by
+    intro x
+    rw [vona_of_mem (by norm_num) (by norm_num), zero_mul, sub_zero, mul_one,
+      show (-2 : ℝ) = ((-2 : ℤ) : ℝ) by norm_num, Real.rpow_intCast]
+    norm_num
+  refine ⟨.vona 0.4 0 1, .none, 0.2, 0, ?_, _, newtonian_valid one_pos, fun t => t / 8, 1,
+    one_pos, by norm_num, by fun_prop, Eventually.of_forall fun t => ?_, ?_, ?_⟩
+  · constructor <;> norm_num [Law.Valid, Law.CrystalLaw, Law.BubbleLaw, Law.packing]
+  · simp only [τII, ηr, bubbleη, Law.η, hv, newtonian, noEffect_of_mem le_rfl zero_le_one,
+      zero_div]
+    ring
+  · rintro _ _ _ ⟨⟩; unfold yMin; norm_num
+  · simp [ηrSlope, bubbleSlope, Law.slope, vonaSlope]
+
 theorem heldStress_lt {q x y : ℝ} (hq : 0 < q) (hxy : x < y) :
     max x yMin ^ (q - 1) * x < max y yMin ^ (q - 1) * y := by
   have hy0 := yMin_pos
@@ -1002,9 +1159,9 @@ theorem τII_vona_strictMonoOn_witness : ∃ (ϕm a γ0 ϕx ϕg : ℝ) (g : Law 
       exact Real.log_le_log (by norm_num) (by norm_num)
     linarith
 
-/-- "Closer to maximum packing it does not, and the strain rate at a given stress is not unique":
-with a flow index `n ≤ 0`, the stress does not increase between any two shear rates above the cutoff
-`10⁻³⁰ γ̇₀`. -/
+/-- "The stress increases with shear rate where `n > 0` [...]; closer to maximum packing it does
+not": with a flow index `n ≤ 0`, the stress does not increase between any two shear rates above the
+cutoff `10⁻³⁰ γ̇₀`. -/
 theorem τII_vona_antitoneOn {ϕm a γ0 ϕx ϕg : ℝ} {g : Law ℝ}
     (h : Admissible (.vona ϕm a γ0) g ϕx ϕg) (hg : g.RateIndependent) {m : Melt ℝ} (hm : m.Valid)
     (hn : 1 + 2 * a * (Real.log (1 - ϕx / ϕm) / Real.log 10) ≤ 0) :
@@ -1089,11 +1246,10 @@ theorem crossStress_strictMonoOn_iff {A B : ℝ} (hA : 0 < A) (hB : 0 ≤ B) :
         mul_le_mul_of_nonpos_right h h1.le
       have := mul_pos hA hkey; nlinarith
 
-/-- "At high gas fractions the stress of capillary bubble laws can decrease with strain rate, so the
-strain rate at a given stress need not be unique": with `Mader2013_Bubbles`, crystals that do not
-depend on the strain rate and a Newtonian melt, the stress increases strictly with strain rate
-exactly if `(1 - ϕ_b)^(8/3) ≥ 1/9`, that is, up to `ϕ_b = ϕ_gas / (1 - ϕ_x) = 1 - 9^(-3/8) ≈ 0.561`.
--/
+/-- "`n = 1` for crystals that do not depend on the strain rate or none: then
+`ϕ_b < 1 - 9^(-3/8) ≈ 0.561`": with `Mader2013_Bubbles`, crystals that do not depend on the
+strain rate and a Newtonian melt, the stress increases strictly with strain rate exactly if
+`(1 - ϕ_b)^(8/3) ≥ 1/9`, that is, up to `ϕ_b = ϕ_gas / (1 - ϕ_x) = 1 - 9^(-3/8) ≈ 0.561`. -/
 theorem τII_mader_strictMonoOn_iff {r Γ ϕx ϕg η : ℝ} {c : Law ℝ}
     (h : Admissible c (.mader r Γ) ϕx ϕg) (hc : c.RateIndependent) (hη : 0 < η) :
     StrictMonoOn (fun ε => τII c (.mader r Γ) (newtonian η) ε ϕx ϕg) (Ici 0) ↔
@@ -1143,6 +1299,130 @@ theorem τII_mader_strictMonoOn_iff_witness : ∃ (r Γ ϕx ϕg η : ℝ) (c : L
   refine ⟨1e-4, 0.3, 0.3, 0.2, 1, .roscoe 0.6 2.5, ?_, trivial, one_pos⟩
   constructor <;> norm_num [Law.Valid, Law.CrystalLaw, Law.BubbleLaw, Law.packing]
 
+/-- The logarithmic slope of `Mader2013_Bubbles` is at least `-2 (ρ - 1) / (ρ + 1)`, with
+`ρ = (1 - ϕ)^(-4/3)` the square root of `η_{r0} / η_{r∞}`. -/
+theorem maderSlope_ge {ϕ : ℝ} (h0 : 0 ≤ ϕ) (h1 : ϕ < 1) (Ca : ℝ) :
+    -2 * ((1 - ϕ) ^ (-(4 / 3) : ℝ) - 1) / ((1 - ϕ) ^ (-(4 / 3) : ℝ) + 1) ≤ maderSlope ϕ Ca := by
+  have h1' : 0 < 1 - ϕ := by linarith
+  set ρ := (1 - ϕ) ^ (-(4 / 3) : ℝ) with hρ
+  have hρ1 : 1 ≤ ρ := Real.one_le_rpow_of_pos_of_le_one_of_nonpos h1' (by linarith) (by norm_num)
+  have hA := ηinf_pos h1
+  have hB : 1 / (1 - ϕ) = ρ ^ 2 * ηinf ϕ := by
+    rw [hρ, ηinf, ← Real.rpow_natCast, ← Real.rpow_mul h1'.le, ← Real.rpow_add h1', one_div,
+      ← Real.rpow_neg_one]
+    norm_num
+  have hs : maderSlope ϕ Ca = -2 * (1 / (1 - ϕ) - ηinf ϕ) * maderY Ca /
+      ((1 + maderY Ca) * (1 + maderY Ca) * mader ϕ Ca) := by
+    simp [maderSlope, ηinf, h0, h1.le]
+  have hy := maderY_nonneg Ca
+  rw [hs, mader_of_mem h0 h1.le, hB]
+  generalize maderY Ca = y at hy ⊢
+  generalize ηinf ϕ = A at hA ⊢
+  have hy1 : 0 < 1 + y := by linarith
+  have hd : (1 + y) * (1 + y) * (A + (ρ ^ 2 * A - A) / (1 + y)) = A * ((1 + y) * (y + ρ ^ 2)) := by
+    field_simp; ring
+  have hn : -2 * (ρ ^ 2 * A - A) * y = A * (-2 * (ρ ^ 2 - 1) * y) := by ring
+  rw [hd, hn, mul_div_mul_left _ _ hA.ne', div_le_div_iff₀ (by linarith) (by positivity)]
+  nlinarith [mul_nonneg (sub_nonneg.2 hρ1) (sq_nonneg (y - ρ))]
+
+/-- "For a Newtonian melt with `Mader2013_Bubbles` this holds if `(1 - ϕ_b)^(-4/3) < 1 + 2n`,
+`n = 1 + 2a log₁₀(1 - ϕ_x/ϕ_m)`, with `n > 0` the flow index of `Vona2011_Crystals`": under this
+condition the stress of a suspension with both laws increases strictly with strain rate, so at most
+one strain rate has a given stress. -/
+theorem τII_vona_mader_strictMonoOn {ϕm a γ0 r Γ ϕx ϕg η : ℝ}
+    (h : Admissible (.vona ϕm a γ0) (.mader r Γ) ϕx ϕg) (hη : 0 < η)
+    (hn : 0 < 1 + 2 * a * (Real.log (1 - ϕx / ϕm) / Real.log 10))
+    (hb : (1 - ϕg / (1 - ϕx)) ^ (-(4 / 3) : ℝ) <
+      1 + 2 * (1 + 2 * a * (Real.log (1 - ϕx / ϕm) / Real.log 10))) :
+    StrictMonoOn (fun ε => τII (.vona ϕm a γ0) (.mader r Γ) (newtonian η) ε ϕx ϕg) (Ici 0) := by
+  have ha := h.crystals.1.2.2.1
+  have hγ0 := h.crystals.1.2.2.2
+  have hlt : ϕx < ϕm := h.ϕx_lt
+  have hb0 := h.ϕb_nonneg
+  have hb1 : ϕg / (1 - ϕx) < 1 := h.ϕb_lt
+  have h1x : 0 < 1 - ϕx := by linarith [h.lt_one]
+  have hm := newtonian_valid hη
+  set ϕ := ϕg / (1 - ϕx) with hϕ
+  set q := 1 + 2 * a * (Real.log (1 - ϕx / ϕm) / Real.log 10) with hq
+  set ρ := (1 - ϕ) ^ (-(4 / 3) : ℝ) with hρ
+  have hρ0 : 0 < ρ := Real.rpow_pos_of_pos (by linarith) _
+  have hq1 : q ≤ 1 := by
+    have hl : Real.log (1 - ϕx / ϕm) / Real.log 10 ≤ 0 :=
+      div_nonpos_of_nonpos_of_nonneg (Real.log_nonpos (one_sub_div_pos h.ϕx_nonneg hlt).le
+        (one_sub_div_le h.ϕx_nonneg hlt)) log_ten_pos.le
+    have := mul_nonneg ha (neg_nonneg.2 hl)
+    rw [hq]; linarith
+  -- the stress increases with slope 1 + d ln η_r / d ln ε̇ away from the cutoff of `vona`
+  have hpos : ∀ ε, 0 < ε → 2 * ε / γ0 ≠ yMin →
+      0 < deriv (fun ε => τII (.vona ϕm a γ0) (.mader r Γ) (newtonian η) ε ϕx ϕg) ε := by
+    intro ε hε hk
+    rw [(hasDerivAt_τII h hm hε (by rintro _ _ _ ⟨⟩; exact hk)).deriv, dτII_dεII]
+    refine mul_pos (mul_pos (h.ηr_pos _ _) ?_) (show 0 < 2 * η by positivity)
+    have hv := vona_pos (a := a) (γ0 := γ0) h.ϕx_nonneg hlt (2 * ε)
+    have hb' : 0 < √(vona ϕm a γ0 ϕx (2 * ε) / (1 - ϕx)) * ε :=
+      mul_pos (Real.sqrt_pos.2 (div_pos hv h1x)) hε
+    have hbs : ∀ e, 0 < e → bubbleSlope (.mader r Γ) (newtonian η) e ϕ =
+        maderSlope ϕ (capillary r Γ (2 * η * e)) := by
+      intro e he
+      have : 2 * η * e ≠ 0 := by positivity
+      simp only [bubbleSlope, newtonian, isZero_real, this, decide_false, Bool.false_eq_true,
+        ite_false]
+      rw [mul_assoc, mul_comm e, mul_div_assoc, div_self this, mul_one]
+    simp only [ηrSlope, Law.slope, Law.η, sqrt_real, ← hϕ]
+    rw [hbs _ hb']
+    have hg := maderSlope_ge hb0 hb1
+      (capillary r Γ (2 * η * (√(vona ϕm a γ0 ϕx (2 * ε) / (1 - ϕx)) * ε)))
+    rw [← hρ, div_le_iff₀ (by linarith)] at hg
+    generalize maderSlope ϕ _ = sg at hg ⊢
+    have hs : vonaSlope ϕm a γ0 ϕx (2 * ε) = q - 1 ∨ vonaSlope ϕm a γ0 ϕx (2 * ε) = 0 := by
+      rw [vonaSlope_of_mem h.ϕx_nonneg hlt.le]
+      split_ifs
+      · left; rw [hq]; ring
+      · right; rfl
+    refine (mul_pos_iff_of_pos_right (show 0 < ρ + 1 by linarith)).1 ?_
+    rcases hs with hs | hs <;> rw [hs]
+    · nlinarith [mul_le_mul_of_nonneg_right hg (show 0 ≤ (1 + q) / 2 by linarith)]
+    · nlinarith
+  have hcont : Continuous
+      fun ε => τII (.vona ϕm a γ0) (.mader r Γ) (newtonian η) ε ϕx ϕg := by
+    have hv : Continuous (vona ϕm a γ0 ϕx) := (vona_held a hγ0 h.ϕx_nonneg hlt).2.2
+    have hmd : Continuous (mader ϕ) := by
+      rw [funext (mader_of_mem hb0 hb1.le)]
+      simp only [maderY_def]
+      refine continuous_const.add (continuous_const.div (by fun_prop) fun x => ?_)
+      positivity
+    simp only [τII, ηr, bubbleη, Law.η, newtonian, capillary, sqrt_real, ← hϕ]
+    fun_prop
+  -- on both sides of the cutoff 2 ε̇ = yMin γ̇₀
+  set εc := yMin * γ0 / 2 with hεc
+  have hc0 : 0 < εc := by have := yMin_pos; positivity
+  have hcut : ∀ ε, 2 * ε / γ0 = yMin → ε = εc := by
+    intro ε he
+    rw [div_eq_iff hγ0.ne'] at he; rw [hεc]; linarith
+  have hlow := strictMonoOn_of_deriv_pos (convex_Icc 0 εc) hcont.continuousOn fun ε hε => by
+    rw [interior_Icc] at hε
+    exact hpos ε hε.1 fun he => hε.2.ne (hcut ε he)
+  have hhigh := strictMonoOn_of_deriv_pos (convex_Ici εc) hcont.continuousOn fun ε hε => by
+    rw [interior_Ici] at hε
+    exact hpos ε (hc0.trans hε) fun he => (ne_of_gt hε) (hcut ε he)
+  have := hlow.union hhigh (isGreatest_Icc hc0.le) isLeast_Ici
+  rwa [Icc_union_Ici_eq_Ici hc0.le] at this
+
+theorem τII_vona_mader_strictMonoOn_witness : ∃ ϕm a γ0 r Γ ϕx ϕg η : ℝ,
+    Admissible (.vona ϕm a γ0) (.mader r Γ) ϕx ϕg ∧ 0 < η ∧
+      0 < 1 + 2 * a * (Real.log (1 - ϕx / ϕm) / Real.log 10) ∧
+      (1 - ϕg / (1 - ϕx)) ^ (-(4 / 3) : ℝ) <
+        1 + 2 * (1 + 2 * a * (Real.log (1 - ϕx / ϕm) / Real.log 10)) := by
+  have h : -1 ≤ Real.log (1 - 0.2 / 0.4) / Real.log 10 := by
+    rw [le_div_iff₀ log_ten_pos, neg_one_mul, ← Real.log_inv]
+    exact Real.log_le_log (by norm_num) (by norm_num)
+  have hp : (1 - 0.1 / (1 - 0.2) : ℝ) ^ (-(4 / 3) : ℝ) ≤ (1 - 0.1 / (1 - 0.2) : ℝ) ^ (-2 : ℝ) :=
+    Real.rpow_le_rpow_of_exponent_ge (by norm_num) (by norm_num) (by norm_num)
+  have h2 : (1 - 0.1 / (1 - 0.2) : ℝ) ^ (-2 : ℝ) < 2 := by
+    rw [show (-2 : ℝ) = ((-2 : ℤ) : ℝ) by norm_num, Real.rpow_intCast]; norm_num
+  exact ⟨0.4, 0.06, 1, 1e-4, 0.3, 0.2, 0.1, 1, admissible_example_rate, one_pos, by linarith,
+    by linarith⟩
+
 def entries : List Registry.Entry := [
   { thm := ``roscoe_one_le, id := "suspension-roscoe-stiffens" },
   { thm := ``roscoe_strictMonoOn, id := "suspension-roscoe-increases-with-fraction" },
@@ -1164,14 +1444,18 @@ def entries : List Registry.Entry := [
   { thm := ``vona_slope, id := "suspension-vona-slope" },
   { thm := ``τII_power_melt, id := "suspension-stress-factor" },
   { thm := ``τII_zero_fractions, id := "suspension-stress-of-melt-without-phases" },
+  { thm := ``fluidity_eq_inv_ηr, id := "suspension-fluidity-inverts-viscosity" },
+  { thm := ``εII_packing, id := "suspension-no-flow-at-packing" },
   { thm := ``εII_inverse, id := "suspension-rate-inverts-stress" },
   { thm := ``hasDerivAt_εII, id := "suspension-rate-derivative" },
   { thm := ``lnResidual_root, id := "suspension-residual-root-inverts-stress" },
   { thm := ``τII_odd, id := "suspension-stress-odd" },
   { thm := ``hasDerivAt_τII, id := "suspension-stress-derivative" },
+  { thm := ``hasDerivAt_εII_rate, id := "suspension-rate-dependent-rate-derivative" },
   { thm := ``τII_vona_strictMonoOn, id := "suspension-vona-stress-increases-with-rate" },
   { thm := ``τII_vona_antitoneOn, id := "suspension-vona-stress-not-increasing-near-packing" },
-  { thm := ``τII_mader_strictMonoOn_iff, id := "suspension-mader-stress-increases-iff" }]
+  { thm := ``τII_mader_strictMonoOn_iff, id := "suspension-mader-stress-increases-iff" },
+  { thm := ``τII_vona_mader_strictMonoOn, id := "suspension-vona-mader-stress-increases" }]
 
 end GeoParamsSpec.Suspension
 

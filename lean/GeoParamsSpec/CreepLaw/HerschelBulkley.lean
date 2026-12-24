@@ -22,7 +22,7 @@ The theorems assume the parameters that the constructor accepts (`Params.Valid`)
 which it returns if `x` is below the normal range of the floating-point type, are not modeled: the
 theorems show that its equation has exactly one root and that the root is the strain rate at which
 `compute_τII` returns the given stress. `dεII_dτII` and `dτII_dεII` differentiate `compute_εII` and
-`compute_τII` with dual numbers, so they have no formula of their own except at `ε̇ = 0`. -/
+`compute_τII` with dual numbers, so they have no formula of their own and are not modeled. -/
 
 @[expose] public section
 
@@ -61,8 +61,8 @@ def viscosity (p : Params α) (ε T : α) : α :=
   let x := ε / εr p
   if isZero x then p.η0 * 1 else p.η0 * (stressRatio x (lnη p T) p.n / x)
 
-/-- `fres(x)` of `compute_hb_εII(::HerschelBulkley, τ; T)`, whose root `x` gives the strain rate
-`x * εr`. -/
+/-- The function whose value and derivative `residual(x)` of `compute_hb_εII(::HerschelBulkley, τ;
+T)` returns. Its root `x` gives the strain rate `x * εr`. -/
 def residual (p : Params α) (x τ T : α) : α := stressRatio x (lnη p T) p.n - τ / p.τ0
 
 end Generic
@@ -187,22 +187,36 @@ theorem εII_unique_witness :
     ∃ (p : Params ℝ) (T : ℝ), p.Valid ∧ 0 < T ∧ ∃ τ : ℝ, 0 ≤ τ :=
   ⟨example₁, 1273, example₁_valid, by norm_num, 1, zero_le_one⟩
 
-/-- "`compute_εII` inverts it by Newton iteration": the strain rate `x ε̇ᵣ` of a positive root `x`
-of the residual is the one at which `compute_τII` returns the given stress, and no other `x > 0` is
-a root. -/
-theorem residual_root (hp : p.Valid) (_hT : 0 < T) {x τ : ℝ} (hx : 0 < x) :
+theorem residual_eq_zero_iff (hp : p.Valid) {x τ : ℝ} (hx : 0 < x) :
     residual p x τ T = 0 ↔ τII p (x * εr p) T = τ := by
   have hr := εr_pos hp; have h0 := hp.τ0_pos
   rw [residual, stressRatio_eq hp hx, τII_eq hp _ (mul_pos hx hr).le,
     mul_div_cancel_right₀ _ hr.ne', sub_eq_zero, eq_div_iff h0.ne', mul_comm]
 
-theorem residual_root_witness :
-    ∃ (p : Params ℝ) (T : ℝ), p.Valid ∧ 0 < T ∧ ∃ x _τ : ℝ, 0 < x :=
-  ⟨example₁, 1273, example₁_valid, by norm_num, 1, 1e8, one_pos⟩
+/-- "`compute_εII` inverts it by Newton iteration": for a stress `τ > 0` the residual has exactly
+one root `x > 0`, and `compute_τII` returns `τ` at the strain rate `x ε̇ᵣ` of that root. -/
+theorem residual_root (hp : p.Valid) (hT : 0 < T) {τ : ℝ} (hτ : 0 < τ) :
+    (∃! x, 0 < x ∧ residual p x τ T = 0) ∧
+      ∀ x, 0 < x → residual p x τ T = 0 → τII p (x * εr p) T = τ := by
+  have hr := εr_pos hp
+  refine ⟨?_, fun x hx => (residual_eq_zero_iff hp hx).1⟩
+  obtain ⟨ε, ⟨hε, hεt⟩, huniq⟩ := εII_unique hp hT hτ.le
+  have hε0 : 0 < ε := lt_of_le_of_ne hε fun h => by
+    rw [← h, τII_eq hp 0 le_rfl, zero_div, closed_zero, mul_zero] at hεt
+    exact hτ.ne hεt
+  have hx : 0 < ε / εr p := div_pos hε0 hr
+  refine ⟨ε / εr p, ⟨hx, (residual_eq_zero_iff hp hx).2 ?_⟩, fun y hy => ?_⟩
+  · rw [div_mul_cancel₀ _ hr.ne', hεt]
+  · rw [eq_div_iff hr.ne']
+    exact huniq _ ⟨(mul_pos hy.1 hr).le, (residual_eq_zero_iff hp hy.1).1 hy.2⟩
 
-/-- Invariant: `compute_hb_viscosity_εII` and `compute_τII` agree, `τ = 2 η ε̇`, on both branches.
--/
-theorem τII_viscosity (hp : p.Valid) (ε T : ℝ) : τII p ε T = 2 * viscosity p ε T * ε := by
+theorem residual_root_witness :
+    ∃ (p : Params ℝ) (T : ℝ), p.Valid ∧ 0 < T ∧ ∃ τ : ℝ, 0 < τ :=
+  ⟨example₁, 1273, example₁_valid, by norm_num, 1e8, by norm_num⟩
+
+/-- Invariant: `compute_viscosity_εII` and `compute_τII` agree, `τ = 2 η ε̇`, on both branches. -/
+theorem τII_viscosity (hp : p.Valid) (_hT : 0 < T) {ε : ℝ} (_hε : 0 ≤ ε) :
+    τII p ε T = 2 * viscosity p ε T * ε := by
   have h0 := hp.η0_pos.ne'; have h1 := hp.τ0_pos.ne'
   simp only [τII, viscosity, isZero_real, decide_eq_true_eq]
   split_ifs with h
@@ -210,7 +224,8 @@ theorem τII_viscosity (hp : p.Valid) (ε T : ℝ) : τII p ε T = 2 * viscosity
   · have hε : ε ≠ 0 := fun h' => h (by simp [h'])
     simp only [εr]; field_simp
 
-theorem τII_viscosity_witness : ∃ p : Params ℝ, p.Valid := ⟨example₁, example₁_valid⟩
+theorem τII_viscosity_witness : ∃ (p : Params ℝ) (T : ℝ), p.Valid ∧ 0 < T ∧ ∃ ε : ℝ, 0 ≤ ε :=
+  ⟨example₁, 1273, example₁_valid, by norm_num, 1, zero_le_one⟩
 
 theorem hasDerivAt_one_sub_exp : HasDerivAt (fun x : ℝ => 1 - Real.exp (-x)) 1 0 := by
   have := ((hasDerivAt_id' (0 : ℝ)).neg.exp).const_sub 1
@@ -234,8 +249,8 @@ theorem closed_hasDerivWithinAt {r n : ℝ} (hn : 0 < n) :
   simp only [slope_def_field, closed]
   simp; ring
 
-/-- Invariant: at zero strain rate `dτII_dεII` is `2 η₀`, the slope of the branch `τ₀ x` that
-`compute_τII` takes there, and this is the one-sided derivative of the stress, for every `n > 0`. -/
+/-- Invariant: the one-sided derivative of the stress at zero strain rate is `2 η₀`, the slope of
+the branch `τ₀ x` that `compute_τII` takes there, for every `n > 0`. -/
 theorem hasDerivWithinAt_τII_zero (hp : p.Valid) (_hT : 0 < T) :
     HasDerivWithinAt (fun ε => τII p ε T) (2 * p.η0) (Ici 0) 0 := by
   have hr := εr_pos hp
@@ -266,7 +281,7 @@ theorem viscosity_tendsto (hp : p.Valid) (hT : 0 < T) :
   refine h'.congr' ?_
   filter_upwards [self_mem_nhdsWithin] with ε hε
   have hε' : ε ≠ 0 := ne_of_gt hε
-  rw [slope_def_field, τII_viscosity hp, τII_viscosity hp]
+  rw [slope_def_field, τII_viscosity hp hT (le_of_lt hε), τII_viscosity hp hT le_rfl]
   field_simp; ring
 
 theorem viscosity_tendsto_witness : ∃ (p : Params ℝ) (T : ℝ), p.Valid ∧ 0 < T :=

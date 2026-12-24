@@ -3,6 +3,7 @@ include("lean_golden/common.jl")
 
 @testset "Lean conformance: Suspension" begin
     slope_and_value = GeoParams.MaterialParameters.ConstitutiveRelationships.relative_viscosity_and_slope
+    relative_fluidity = GeoParams.MaterialParameters.ConstitutiveRelationships.relative_fluidity
     laws = (
         nothing,
         Roscoe1952_Crystals(),
@@ -19,10 +20,11 @@ include("lean_golden/common.jl")
     agree(x, y) = isequal(x, y) || isapprox(x, y; rtol = RTOL)
 
     @testset "relative viscosities" begin
-        for (; law, phi, x, eta, slope) in read_golden("RelativeViscosity.csv")
+        for (; law, phi, x, eta, slope, fluidity) in read_golden("RelativeViscosity.csv")
             f = laws[Int(law)]
             ηr, sl = slope_and_value(f, phi, x)
             @test agree(ηr, eta)
+            @test agree(relative_fluidity(f, phi), fluidity)
             # the slope is zero by construction where η_r is constant, also outside the range of ϕ
             f isa GeoParams.MaterialParameters.ConstitutiveRelationships.AbstractRateDependentViscosity ||
                 (@test iszero(slope); @test agree(compute_relative_viscosity(f, phi), eta); continue)
@@ -51,8 +53,9 @@ include("lean_golden/common.jl")
                 @test compute_εII(law, tau; args...) ≈ rate rtol = RTOL
                 @test dεII_dτII(law, tau; args...) ≈ drate rtol = RTOL
             else
-                # the root of the Newton iteration, where the stress increases with strain rate
+                # the root of the iteration, where the stress increases with strain rate
                 @test compute_εII(law, tau; args...) ≈ eps rtol = 1.0e-10
+                @test dεII_dτII(law, tau; args...) ≈ drate rtol = 1.0e-10
             end
 
             law_nd = nondimensionalize(law, CD)

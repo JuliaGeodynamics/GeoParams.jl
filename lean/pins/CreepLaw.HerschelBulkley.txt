@@ -36,7 +36,7 @@
     T = hb_temperature(v, x, convert_precision(Tc, T))
     @unpack_like x Tc η0, τ0, ηr, Q, Tr = v
     lnη = log(uconvert(NoUnits, ηr / η0)) + uconvert(NoUnits, Q * (1 / T - 1 / Tr))
-    return η0, τ0, τ0 / (2 * η0), lnη, convert_precision(Tc, v.n)
+    return η0, τ0, simplify_rate(τ0 / (2 * η0)), lnη, convert_precision(Tc, v.n)
 end
 ### src/CreepLaw/HerschelBulkley.jl => stressRatio
 @inline hb_stress_ratio(x, lnη, n) = -expm1(-x) * (1 + exp(lnη + log(x) / n))
@@ -67,7 +67,7 @@ end
     τ̃ = uconvert(NoUnits, τII / τ0)
     # the Newton derivative is 0 * Inf at x = 0; below yield ε ≈ τII / 2η0, exact at zero
     iszero(_plain(τ̃)) && return τ̃ * εr
-    fres(x) = hb_stress_ratio(x, lnη, n) - τ̃
+    residual(x) = value_and_partial(ξ -> hb_stress_ratio(ξ, lnη, n) - τ̃, x)
 
     # Initial guess. For x < 1, τ̃ ≈ x + (ηT / η0) x^(1 + 1/n): the root is near the smaller of the roots of
     # τ̃ = x, where η ≈ η0, and of τ̃ = (ηT / η0) x^(1 + 1/n), whose logarithm is lnx.
@@ -85,20 +85,35 @@ end
     # below the normal range the residual loses its digits, and the guess, exact as x → 0, is the root
     _plain(x) < floatmin(Tc) && return x * εr
 
-    # the residual cancels to the last bits of τ̃ near the root, so the step stalls a few
-    # eps above zero; √eps is the step whose quadratic convergence puts the answer at that level
+    # √eps is the step whose quadratic convergence puts the answer at the last bits. On the plateau next to
+    # the yield stress dfdx is so small that the rounding of f alone gives larger steps; there a residual of
+    # a few eps is all that x can attain, and the iteration stops when it no longer decreases.
     tol = sqrt(eps(Tc))
+    noise = 4 * eps(Tc) * _plain(τ̃)
+    xbest, best = x, oftype(noise, Inf)
     it_max = 100
     for _ in 1:it_max
-        f, dfdx = value_and_partial(fres, x)
+        f, dfdx = residual(x)
         Δx = f / dfdx
+        if abs(_plain(f)) <= noise && !(abs(_plain(Δx)) < tol * _plain(x))
+            abs(_plain(f)) < best || return correct_partials(residual, xbest) * εr
+            xbest, best = x, abs(_plain(f))
+        end
         x -= Δx
         if abs(Δx) < tol * abs(x)
             # one more step: the derivatives carried by a Dual x converge one iteration
             # behind its value
-            f, dfdx = value_and_partial(fres, x)
-            return (x - f / dfdx) * εr
+            f, dfdx = residual(x)
+            Δx = f / dfdx
+            abs(_plain(Δx)) < tol * _plain(x) || return correct_partials(residual, x) * εr
+            return (x - Δx) * εr
         end
     end
     return error("compute_hb_εII: iterations did not converge")
 end
+### src/CreepLaw/HerschelBulkley.jl => residual
+@inline function compute_εII(a::HerschelBulkley, TauII; T = one(precision(a)), kwargs...)
+    return compute_hb_εII(a, TauII; T)
+end
+### src/Viscosity/Viscosity.jl => viscosity
+@inline compute_viscosity_εII(v::HerschelBulkley, εII, args) = compute_hb_viscosity_εII(v, εII; args...)
