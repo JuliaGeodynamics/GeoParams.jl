@@ -20,7 +20,8 @@ end
 function check_solidus_below_liquidus(p)
     check_finite(p, :T_s, :T_l)
     T_s, T_l = p.T_s, p.T_l
-    isdimensional(T_s) == isdimensional(T_l) || return nothing
+    isdimensional(T_s) == isdimensional(T_l) ||
+        throw(ArgumentError("$(nameof(typeof(p))) requires T_s and T_l to be both dimensional or both nondimensional; got T_s = $(UnitValue(T_s)), T_l = $(UnitValue(T_l))"))
     NumValue(T_s) < NumValue(T_l) ||
         throw(ArgumentError("$(nameof(typeof(p))) requires a solidus below the liquidus, T_s < T_l; got T_s = $(UnitValue(T_s)), T_l = $(UnitValue(T_l))"))
     return nothing
@@ -213,7 +214,8 @@ end
 @inline function slope_formula(::Type{Tc}, p::MeltingParam_Quadratic, T) where {Tc}
     @unpack_val Tc T_s, T_l = p
 
-    dϕdT = (2T_l - 2T) / ((T_l - T_s)^2)
+    # Two divisions: (T_l - T_s)^2 underflows for a narrow interval.
+    dϕdT = 2 * ((T_l - T) / (T_l - T_s)) / (T_l - T_s)
     if p.apply_bounds && (T > T_l || T < T_s)
         dϕdT = Tc(0.0)
     end

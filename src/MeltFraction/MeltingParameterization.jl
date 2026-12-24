@@ -46,12 +46,11 @@ function check_finite(p, names::Vararg{Symbol})
     return nothing
 end
 
-# `dimensionalize` replaces one field at a time, so a law may briefly hold one dimensional and one
-# nondimensional temperature. These cannot be compared; the check runs once both are converted.
 function check_solidus_below_liquidus(p)
     check_finite(p, :T_s, :T_l)
     T_s, T_l = p.T_s, p.T_l
-    isdimensional(T_s) == isdimensional(T_l) || return nothing
+    isdimensional(T_s) == isdimensional(T_l) ||
+        throw(ArgumentError("$(nameof(typeof(p))) requires T_s and T_l to be both dimensional or both nondimensional; got T_s = $(UnitValue(T_s)), T_l = $(UnitValue(T_l))"))
     NumValue(T_s) < NumValue(T_l) ||
         throw(ArgumentError("$(nameof(typeof(p))) requires a solidus below the liquidus, T_s < T_l; got T_s = $(UnitValue(T_s)), T_l = $(UnitValue(T_l))"))
     return nothing
@@ -257,9 +256,7 @@ References
         return p
     end
 end
-function MeltingParam_Smooth3rdOrder(args...)
-    return MeltingParam_Smooth3rdOrder(convert.(GeoUnit, args)...)
-end
+MeltingParam_Smooth3rdOrder(args...) = promote_construct(MeltingParam_Smooth3rdOrder, args...)
 
 function param_info(s::MeltingParam_Smooth3rdOrder) # info about the struct
     return MaterialParamsInfo(; Equation = L"\phi = f(T)")
@@ -311,7 +308,7 @@ end
 
 # MeltingParam_5thOrder  -------------------------------------------------------
 """
-    MeltingParam_5thOrder(a,b,c,d,e,f,T_s,T_l)
+    MeltingParam_5thOrder(a, b, c, d, e, f, T_s, T_l, apply_bounds = true)
 
 Uses a 5th order polynomial to describe the melt fraction `phi` between solidus temperature `T_s` and liquidus temperature `T_l`
 ```math
@@ -339,6 +336,12 @@ The default values are for a composite liquid-line-of-descent:
 !!! warning
     The default fit is not monotone: ``\\phi`` decreases from 0.9070 to 0.9006 between about 1298 K and 1337 K, where `compute_dϕdT` is negative.
 
+!!! warning
+    At `Float32` temperatures the rounding error of ``\\phi`` for the default fit reaches 0.006 to 0.009, depending on the
+    processor and the units of temperature, and ``\\phi`` may exceed 1 just below ``T_l``. The terms of the polynomial in
+    absolute temperature are as large as ``8 \\cdot 10^4`` and cancel to a value between 0 and 1. `Float64` temperatures
+    avoid this: the error is then below ``10^{-10}``.
+
 """
 @with_kw_noshow struct MeltingParam_5thOrder{T, U, U1, U2, U3, U4, U5, U6} <:
     AbstractMeltingParam{T}
@@ -360,6 +363,7 @@ The default values are for a composite liquid-line-of-descent:
     end
 end
 MeltingParam_5thOrder(args...) = promote_construct(MeltingParam_5thOrder, args...)
+MeltingParam_5thOrder(a, b, c, d, e, f, T_s, T_l) = MeltingParam_5thOrder(a, b, c, d, e, f, T_s, T_l, true)
 
 function param_info(s::MeltingParam_5thOrder) # info about the struct
     return MaterialParamsInfo(; Equation = L"\phi = aT^5 + bT^4 + cT^3 + dT^2 + eT + f")
@@ -410,7 +414,7 @@ end
 
 # MeltingParam_4thOrder  -------------------------------------------------------
 """
-    MeltingParam_4thOrder(b,c,d,e,f,T_s,T_l)
+    MeltingParam_4thOrder(b, c, d, e, f, T_s, T_l, apply_bounds = true)
 
 Uses a 4th order polynomial to describe the melt fraction `phi` between solidus temperature `T_s` and liquidus temperature `T_l`
 ```math
@@ -437,6 +441,11 @@ The default values are for Tonalite experiments from Marxer and Ulmer (2019):
 !!! warning
     The default fit gives ``\\phi ≈ 0.0097`` at ``T_s`` and ``\\phi ≈ 0.9978`` at ``T_l``, so with `apply_bounds = true` ``\\phi`` jumps to 0 below ``T_s`` and to 1 above ``T_l``.
 
+!!! warning
+    At `Float32` temperatures the rounding error of ``\\phi`` for the default fit reaches 0.001. The terms of the
+    polynomial in absolute temperature are as large as ``10^4`` and cancel to a value between 0 and 1. `Float64`
+    temperatures avoid this: the error is then below ``10^{-10}``.
+
 """
 @with_kw_noshow struct MeltingParam_4thOrder{T, U, U2, U3, U4, U5, U6} <: AbstractMeltingParam{T}
     b::GeoUnit{T, U2} = -7.594512597174117e-10 / K^4
@@ -456,6 +465,7 @@ The default values are for Tonalite experiments from Marxer and Ulmer (2019):
     end
 end
 MeltingParam_4thOrder(args...) = promote_construct(MeltingParam_4thOrder, args...)
+MeltingParam_4thOrder(b, c, d, e, f, T_s, T_l) = MeltingParam_4thOrder(b, c, d, e, f, T_s, T_l, true)
 
 function param_info(s::MeltingParam_4thOrder) # info about the struct
     return MaterialParamsInfo(; Equation = L"\phi = bT^4 + cT^3 + dT^2 + eT + f")
@@ -514,7 +524,7 @@ end
 
 # MeltingParam_Quadratic  -------------------------------------------------------
 """
-    MeltingParam_Quadratic(T_s,T_l)
+    MeltingParam_Quadratic(T_s, T_l, apply_bounds = true)
 
 Quadratic melt fraction parameterisation where melt fraction ``\\phi`` depends only on solidus (``T_s``) and liquidus (``T_l``) temperature:
 ```math
@@ -549,6 +559,7 @@ This was used, among others, in Tierney et al. (2016) Geology
     end
 end
 MeltingParam_Quadratic(args...) = promote_construct(MeltingParam_Quadratic, args...)
+MeltingParam_Quadratic(T_s, T_l) = MeltingParam_Quadratic(T_s, T_l, true)
 
 function param_info(s::MeltingParam_Quadratic) # info about the struct
     return MaterialParamsInfo(; Equation = L"\phi = 1.0 - ((T_l - T)/(T_l - T_s))^2")
@@ -574,7 +585,8 @@ end
 @inline function slope_formula(::Type{Tc}, p::MeltingParam_Quadratic, T) where {Tc}
     @unpack_val Tc T_s, T_l = p
 
-    dϕdT = (2T_l - 2T) / ((T_l - T_s)^2)
+    # Two divisions: (T_l - T_s)^2 underflows for a narrow interval.
+    dϕdT = 2 * ((T_l - T) / (T_l - T_s)) / (T_l - T_s)
     if p.apply_bounds && (T > T_l || T < T_s)
         dϕdT = Tc(0.0)
     end
@@ -594,7 +606,7 @@ end
 
 # MeltingParam_Assimilation  -------------------------------------------------------
 """
-    MeltingParam_Assimilation(T_s,T_l,a)
+    MeltingParam_Assimilation(T_s, T_l, a, apply_bounds = true)
 
 Melt fraction parameterisation that takes the assimilation of crustal host rocks into account, as used by Tierney et al. (2016) based upon a parameterisation of Spera and Bohrson (2001)
 
@@ -654,6 +666,7 @@ References
     end
 end
 MeltingParam_Assimilation(args...) = promote_construct(MeltingParam_Assimilation, args...)
+MeltingParam_Assimilation(T_s, T_l, a) = MeltingParam_Assimilation(T_s, T_l, a, true)
 
 function param_info(s::MeltingParam_Assimilation) # info about the struct
     return MaterialParamsInfo(;

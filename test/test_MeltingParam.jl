@@ -401,6 +401,13 @@ using LaTeXStrings
         @test_throws msg MeltingParam_Quadratic(MeltingParam_Quadratic(); T_s = GeoUnit(1300.0K))
         nd(T) = nondimensionalize(GeoUnit(T), CharUnits_GEO)
         @test_throws msg MeltingParam_Quadratic(; T_s = nd(1300.0K), T_l = nd(1000.0K))
+        # a dimensional and a nondimensional temperature cannot be compared
+        msg_mixed = "requires T_s and T_l to be both dimensional or both nondimensional; got T_s = 1300.0 K"
+        @test_throws msg_mixed MeltingParam_Quadratic(GeoUnit(1300.0K), nd(1000.0K), true)
+        for law in laws
+            @test_throws msg_mixed law(; T_s = GeoUnit(1300.0K), T_l = nd(1400.0K))
+            @test_throws "both nondimensional" law(law(); T_s = nd(900.0K))
+        end
         # distinct in Float64, equal in Float32
         p = MeltingParam_Quadratic(; T_s = 1000.0K, T_l = 1000.000001K)
         @test_throws msg convert_precision(Float32, p)
@@ -415,6 +422,25 @@ using LaTeXStrings
             @test Value(p_dim.T_s) ≈ T_s
             @test Value(p_dim.T_l) ≈ T_l
         end
+    end
+
+    @testset "positional constructors" begin
+        for law in (MeltingParam_Quadratic, MeltingParam_Assimilation, MeltingParam_4thOrder, MeltingParam_5thOrder)
+            p = law()
+            geounits = ntuple(i -> getfield(p, i), fieldcount(typeof(p)) - 1)
+            quantities = Value.(geounits)
+            @test law(geounits...) === law(quantities...) === p
+            @test law(quantities..., false) === law(; apply_bounds = false)
+            @test law(Float32.(quantities)...) === convert_precision(Float32, p)
+            # mixed precision promotes
+            @test law(Float32(quantities[1]), quantities[2:end]...) isa typeof(p)
+            @test_throws ArgumentError law(quantities[1:(end - 1)]...)
+        end
+        @test_throws "requires a solidus below the liquidus" MeltingParam_Quadratic(1300.0K, 1000.0K)
+        @test_throws "requires a > 0" MeltingParam_Assimilation(1000.0K, 1300.0K, -0.1)
+
+        @test MeltingParam_Smooth3rdOrder(; a = 517.9f0).a.val === Float64(517.9f0)
+        @test_throws ArgumentError MeltingParam_Smooth3rdOrder(517.9, -1619.0, 1699.0, -597.4, 273.15K, 1000.0K)
     end
 
     @testset "parameters that divide" begin
@@ -704,6 +730,24 @@ using LaTeXStrings
                 @test isfinite(ϕ) && isfinite(dϕ)
                 @test ϕ === compute_meltfraction(p32, args) && dϕ === compute_dϕdT(p32, args)
             end
+        end
+    end
+
+    # The docstrings of both laws state the size of this error.
+    @testset "Float32 rounding error of the polynomial fits" begin
+        max_error(p, Ts) = maximum(abs(compute_meltfraction(p, (; T)) - compute_meltfraction(p, (; T = Float64(T)))) for T in Ts)
+        for (p, bound) in ((MeltingParam_4thOrder(), 0.0015), (MeltingParam_5thOrder(), 0.01))
+            Ts = range(nextfloat(Float32(NumValue(p.T_s))), prevfloat(Float32(NumValue(p.T_l))); length = 100_001)
+            @test bound / 10 < max_error(p, Ts) < bound
+        end
+    end
+
+    @testset "quadratic slope of a narrow interval" begin
+        for (F, w) in ((Float64, 1.0e-162), (Float32, 1.0f-23))
+            p = MeltingParam_Quadratic(; T_s = zero(F) * K, T_l = w * K)
+            @test compute_dϕdT(p, (; T = zero(F))) ≈ 2 / w
+            @test compute_dϕdT(p, (; T = w / 2)) ≈ 1 / w
+            @test compute_dϕdT(p, (; T = w)) === zero(F)
         end
     end
 

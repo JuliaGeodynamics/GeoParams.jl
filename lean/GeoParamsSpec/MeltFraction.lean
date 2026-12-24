@@ -19,10 +19,10 @@ and `MeltingParam_Assimilation`, each with its `compute_dϕdT` and its flag `app
 
 The constructors reject the parameters outside `ValidCaricchi`, `ValidSmooth3`,
 `ValidInterval` and `ValidAssimilation` with an `ArgumentError`. They also reject parameters
-that are not finite, and an `a` of `MeltingParam_Assimilation` too small for `1 / a` to be
-finite; real numbers have neither. The laws with a solidus and a liquidus do not test their
-bounds in the same order; that would only matter for `T_l < T < T_s`, which `ValidInterval`
-excludes.
+that are not finite, an interval of which only one end is dimensional, and an `a` of
+`MeltingParam_Assimilation` too small for `1 / a` to be finite; real numbers have none of these.
+The laws with a solidus and a liquidus do not test their bounds in the same order; that would
+only matter for `T_l < T < T_s`, which `ValidInterval` excludes.
 
 `quadratic`, `poly4` and `poly5` evaluate the documented formula as it stands, so that they
 follow it is not a theorem; the golden vectors compare them with Julia for both values of
@@ -122,7 +122,7 @@ def quadratic (applyBounds : Bool) (Ts Tl T : α) : α :=
 
 /-- `compute_dϕdT(::MeltingParam_Quadratic; T)` -/
 def quadratic_dϕdT (applyBounds : Bool) (Ts Tl T : α) : α :=
-  boundedD applyBounds Ts Tl T ((2 * Tl - 2 * T) / ((Tl - Ts) * (Tl - Ts)))
+  boundedD applyBounds Ts Tl T (2 * ((Tl - T) / (Tl - Ts)) / (Tl - Ts))
 
 /-- `MeltingParam_4thOrder(; b, c, d, e, f, T_s, T_l, apply_bounds)` -/
 def poly4 (applyBounds : Bool) (b c d e f Ts Tl T : α) : α :=
@@ -221,14 +221,26 @@ theorem boundedSolidusFirst_of_mem (hT : T ∈ Icc Ts Tl) (ab : Bool) (ϕ : ℝ)
 theorem boundedD_of_mem (hT : T ∈ Icc Ts Tl) (ab : Bool) (d : ℝ) : boundedD ab Ts Tl T d = d := by
   simp [boundedD, not_lt.2 hT.1, not_lt.2 hT.2]
 
-/-- Inside `(T_s, T_l)` the bounds do not change a function near `T`. -/
-theorem bounded_eventuallyEq (hT : T ∈ Ioo Ts Tl) (ab : Bool) (f : ℝ → ℝ) :
+/-- Without `apply_bounds`, or inside `(T_s, T_l)`, the bounds do not change a derivative. -/
+theorem boundedD_of_inactive {ab : Bool} (h : ab = false ∨ T ∈ Ioo Ts Tl) (d : ℝ) :
+    boundedD ab Ts Tl T d = d := by
+  rcases h with rfl | hT
+  · simp [boundedD]
+  · exact boundedD_of_mem (Ioo_subset_Icc_self hT) ab d
+
+/-- Without `apply_bounds`, or inside `(T_s, T_l)`, the bounds do not change a function near
+`T`. -/
+theorem bounded_eventuallyEq {ab : Bool} (h : ab = false ∨ T ∈ Ioo Ts Tl) (f : ℝ → ℝ) :
     (fun T => bounded ab Ts Tl T (f T)) =ᶠ[𝓝 T] f := by
+  rcases h with rfl | hT
+  · simp [bounded]
   filter_upwards [Ioo_mem_nhds hT.1 hT.2] with x hx
   exact bounded_of_mem (Ioo_subset_Icc_self hx) _ _
 
-theorem boundedSolidusFirst_eventuallyEq (hT : T ∈ Ioo Ts Tl) (ab : Bool) (f : ℝ → ℝ) :
-    (fun T => boundedSolidusFirst ab Ts Tl T (f T)) =ᶠ[𝓝 T] f := by
+theorem boundedSolidusFirst_eventuallyEq {ab : Bool} (h : ab = false ∨ T ∈ Ioo Ts Tl)
+    (f : ℝ → ℝ) : (fun T => boundedSolidusFirst ab Ts Tl T (f T)) =ᶠ[𝓝 T] f := by
+  rcases h with rfl | hT
+  · simp [boundedSolidusFirst]
   filter_upwards [Ioo_mem_nhds hT.1 hT.2] with x hx
   exact boundedSolidusFirst_of_mem (Ioo_subset_Icc_self hx) _ _
 
@@ -322,6 +334,19 @@ theorem caricchi_strictMono {a b c : ℝ} (hb : 0 < b) (ab : Bool) :
 
 theorem caricchi_strictMono_witness : ∃ _a b _c : ℝ, 0 < b :=
   ⟨800, 23, 273.15, by norm_num⟩
+
+/-- "A negative `b` is accepted and reverses the curve: ϕ then decreases with temperature." -/
+theorem caricchi_strictAnti {a b c : ℝ} (hb : b < 0) (ab : Bool) :
+    StrictAnti (caricchiLaw ab a b c) := by
+  rw [caricchiLaw_eq]
+  intro x y hxy
+  simp only [caricchi, sigmoidFraction_eq]
+  apply one_div_lt_one_div_of_lt (by positivity)
+  have : (a - (x - c)) / b < (a - (y - c)) / b := (div_lt_div_right_of_neg hb).2 (by linarith)
+  gcongr
+
+theorem caricchi_strictAnti_witness : ∃ _a b _c : ℝ, b < 0 :=
+  ⟨800, -23, 273.15, by norm_num⟩
 
 /-- Invariant: `compute_dϕdT` ("derivative of melt fraction versus" temperature) is the
 derivative of the law. -/
@@ -589,47 +614,56 @@ theorem quadratic_continuous (hs : ValidInterval Ts Tl) (ab : Bool) :
 theorem quadratic_continuous_witness : ∃ Ts Tl : ℝ, ValidInterval Ts Tl :=
   ⟨963.15, 1273.15, by norm_num⟩
 
-/-- Invariant: `compute_dϕdT` is the derivative of the law between solidus and liquidus. -/
-theorem quadratic_hasDerivAt (hT : T ∈ Ioo Ts Tl) (ab : Bool) :
+/-- Invariant: `compute_dϕdT` is the derivative of the law between solidus and liquidus, and with
+`apply_bounds = false` at every temperature. -/
+theorem quadratic_hasDerivAt (hs : ValidInterval Ts Tl) (ab : Bool) (T : ℝ)
+    (h : ab = false ∨ T ∈ Ioo Ts Tl) :
     HasDerivAt (quadratic ab Ts Tl) (quadratic_dϕdT ab Ts Tl T) T := by
-  have hd : Tl - Ts ≠ 0 := (sub_pos.2 (hT.1.trans hT.2)).ne'
+  have hd : Tl - Ts ≠ 0 := (sub_pos.2 hs).ne'
   have hr := ((hasDerivAt_const T Tl).sub (hasDerivAt_id' T)).div_const (Tl - Ts)
-  have h := (hr.mul hr).const_sub 1
-  refine HasDerivAt.congr_of_eventuallyEq ?_ (bounded_eventuallyEq hT _ _)
-  rw [quadratic_dϕdT, boundedD_of_mem (Ioo_subset_Icc_self hT)]
-  convert h using 1
+  have hd' := (hr.mul hr).const_sub 1
+  refine HasDerivAt.congr_of_eventuallyEq ?_ (bounded_eventuallyEq h _)
+  rw [quadratic_dϕdT, boundedD_of_inactive h]
+  convert hd' using 1
   simp only [Pi.sub_apply]; field_simp; ring
 
-theorem quadratic_hasDerivAt_witness : ∃ Ts Tl T : ℝ, T ∈ Ioo Ts Tl :=
-  ⟨963.15, 1273.15, 1000, by norm_num⟩
+theorem quadratic_hasDerivAt_witness : ∃ Ts Tl : ℝ, ValidInterval Ts Tl ∧
+    ∃ (ab : Bool) (T : ℝ), ab = false ∨ T ∈ Ioo Ts Tl :=
+  ⟨963.15, 1273.15, by norm_num, true, 1000, .inr (by norm_num)⟩
 
 /-! ### Polynomial fits -/
 
-/-- Invariant: `compute_dϕdT` is the derivative of the law between solidus and liquidus. -/
-theorem poly4_hasDerivAt {b c d e f : ℝ} (hT : T ∈ Ioo Ts Tl) (ab : Bool) :
+/-- Invariant: `compute_dϕdT` is the derivative of the law between solidus and liquidus, and with
+`apply_bounds = false` at every temperature. -/
+theorem poly4_hasDerivAt {b c d e f : ℝ} (_hs : ValidInterval Ts Tl) (ab : Bool) (T : ℝ)
+    (h : ab = false ∨ T ∈ Ioo Ts Tl) :
     HasDerivAt (poly4 ab b c d e f Ts Tl) (poly4_dϕdT ab b c d e Ts Tl T) T := by
   have hx := hasDerivAt_id' T
-  have h := (hx.mul ((hx.mul ((hx.mul ((hx.mul_const b).const_add c)).const_add d)).const_add
+  have hd := (hx.mul ((hx.mul ((hx.mul ((hx.mul_const b).const_add c)).const_add d)).const_add
     e)).const_add f
-  refine HasDerivAt.congr_of_eventuallyEq ?_ (boundedSolidusFirst_eventuallyEq hT _ _)
-  rw [poly4_dϕdT, boundedD_of_mem (Ioo_subset_Icc_self hT)]
-  convert h using 1; simp only [Pi.mul_apply]; ring
+  refine HasDerivAt.congr_of_eventuallyEq ?_ (boundedSolidusFirst_eventuallyEq h _)
+  rw [poly4_dϕdT, boundedD_of_inactive h]
+  convert hd using 1; simp only [Pi.mul_apply]; ring
 
-theorem poly4_hasDerivAt_witness : ∃ Ts Tl T _b _c _d _e _f : ℝ, T ∈ Ioo Ts Tl :=
-  ⟨963.15, 1270.15, 1000, 0, 0, 0, 0, 0, by norm_num⟩
+theorem poly4_hasDerivAt_witness : ∃ Ts Tl _b _c _d _e _f : ℝ, ValidInterval Ts Tl ∧
+    ∃ (ab : Bool) (T : ℝ), ab = false ∨ T ∈ Ioo Ts Tl :=
+  ⟨963.15, 1270.15, 0, 0, 0, 0, 0, by norm_num, true, 1000, .inr (by norm_num)⟩
 
-/-- Invariant: `compute_dϕdT` is the derivative of the law between solidus and liquidus. -/
-theorem poly5_hasDerivAt {a b c d e f : ℝ} (hT : T ∈ Ioo Ts Tl) (ab : Bool) :
+/-- Invariant: `compute_dϕdT` is the derivative of the law between solidus and liquidus, and with
+`apply_bounds = false` at every temperature. -/
+theorem poly5_hasDerivAt {a b c d e f : ℝ} (_hs : ValidInterval Ts Tl) (ab : Bool) (T : ℝ)
+    (h : ab = false ∨ T ∈ Ioo Ts Tl) :
     HasDerivAt (poly5 ab a b c d e f Ts Tl) (poly5_dϕdT ab a b c d e Ts Tl T) T := by
   have hx := hasDerivAt_id' T
-  have h := (hx.mul ((hx.mul ((hx.mul ((hx.mul ((hx.mul_const a).const_add b)).const_add
+  have hd := (hx.mul ((hx.mul ((hx.mul ((hx.mul ((hx.mul_const a).const_add b)).const_add
     c)).const_add d)).const_add e)).const_add f
-  refine HasDerivAt.congr_of_eventuallyEq ?_ (boundedSolidusFirst_eventuallyEq hT _ _)
-  rw [poly5_dϕdT, boundedD_of_mem (Ioo_subset_Icc_self hT)]
-  convert h using 1; simp only [Pi.mul_apply]; ring
+  refine HasDerivAt.congr_of_eventuallyEq ?_ (boundedSolidusFirst_eventuallyEq h _)
+  rw [poly5_dϕdT, boundedD_of_inactive h]
+  convert hd using 1; simp only [Pi.mul_apply]; ring
 
-theorem poly5_hasDerivAt_witness : ∃ Ts Tl T _a _b _c _d _e _f : ℝ, T ∈ Ioo Ts Tl :=
-  ⟨963.15, 1388.2, 1000, 0, 0, 0, 0, 0, 0, by norm_num⟩
+theorem poly5_hasDerivAt_witness : ∃ Ts Tl _a _b _c _d _e _f : ℝ, ValidInterval Ts Tl ∧
+    ∃ (ab : Bool) (T : ℝ), ab = false ∨ T ∈ Ioo Ts Tl :=
+  ⟨963.15, 1388.2, 0, 0, 0, 0, 0, 0, by norm_num, true, 1000, .inr (by norm_num)⟩
 
 /-- `MeltingParam_4thOrder()` -/
 noncomputable def poly4Default : ℝ → ℝ :=
@@ -861,10 +895,10 @@ theorem assimilation_continuous {a : ℝ} (hv : ValidAssimilation Ts Tl a) (ab :
 theorem assimilation_continuous_witness : ∃ Ts Tl a : ℝ, ValidAssimilation Ts Tl a :=
   ⟨973.15, 1173.15, 0.005, by norm_num, by norm_num⟩
 
-private theorem assimilation_dϕdT_eq (hT : T ∈ Icc Ts Tl) (ab : Bool) (a : ℝ) :
+private theorem assimilation_dϕdT_eq {ab : Bool} (h : ∀ d, boundedD ab Ts Tl T d = d) (a : ℝ) :
     assimilation_dϕdT ab Ts Tl a T = assimK a * a * Real.exp (assimK a *
       min ((T - Ts) / (Tl - Ts)) (1 - (T - Ts) / (Tl - Ts))) / (Tl - Ts) := by
-  simp only [assimilation_dϕdT, boundedD_of_mem hT, Scalar.exp_real, Scalar.lt_real,
+  simp only [assimilation_dϕdT, h, Scalar.exp_real, Scalar.lt_real,
     decide_eq_true_eq]
   congr 4
   split_ifs with h
@@ -878,7 +912,7 @@ theorem assimilation_dϕdT_continuousOn {a : ℝ} (_hv : ValidAssimilation Ts Tl
   refine ContinuousOn.congr (f := fun T => assimK a * a * Real.exp (assimK a *
     min ((T - Ts) / (Tl - Ts)) (1 - (T - Ts) / (Tl - Ts))) / (Tl - Ts)) (by fun_prop) ?_
   intro T hT
-  exact assimilation_dϕdT_eq hT ab a
+  exact assimilation_dϕdT_eq (boundedD_of_mem hT ab) a
 
 theorem assimilation_dϕdT_continuousOn_witness : ∃ Ts Tl a : ℝ, ValidAssimilation Ts Tl a :=
   ⟨973.15, 1173.15, 0.005, by norm_num, by norm_num⟩
@@ -899,26 +933,27 @@ theorem assimilation_dϕdT_jumps {a : ℝ} (hv : ValidAssimilation Ts Tl a) :
       push Not at h
       exact hT ⟨h.2, h.1⟩
     simp [assimilation_dϕdT, boundedD, this]
-  · rw [assimilation_dϕdT_eq ⟨le_rfl, hs.le⟩]; simp
-  · rw [assimilation_dϕdT_eq ⟨hs.le, le_rfl⟩, div_self hd.ne']; simp
+  · rw [assimilation_dϕdT_eq (boundedD_of_mem ⟨le_rfl, hs.le⟩ true)]; simp
+  · rw [assimilation_dϕdT_eq (boundedD_of_mem ⟨hs.le, le_rfl⟩ true), div_self hd.ne']; simp
 
 theorem assimilation_dϕdT_jumps_witness : ∃ Ts Tl a : ℝ, ValidAssimilation Ts Tl a :=
   ⟨973.15, 1173.15, 0.005, by norm_num, by norm_num⟩
 
-/-- Invariant: `compute_dϕdT` is the derivative of the law between solidus and liquidus,
-including `X = 1/2`, where the branches meet. -/
-theorem assimilation_hasDerivAt {a : ℝ} (hv : ValidAssimilation Ts Tl a) (hT : T ∈ Ioo Ts Tl)
-    (ab : Bool) : HasDerivAt (assimilation ab Ts Tl a) (assimilation_dϕdT ab Ts Tl a T) T := by
+/-- Invariant: `compute_dϕdT` is the derivative of the law between solidus and liquidus, and with
+`apply_bounds = false` at every temperature, including `X = 1/2`, where the branches meet. -/
+theorem assimilation_hasDerivAt {a : ℝ} (hv : ValidAssimilation Ts Tl a) (ab : Bool) (T : ℝ)
+    (h : ab = false ∨ T ∈ Ioo Ts Tl) :
+    HasDerivAt (assimilation ab Ts Tl a) (assimilation_dϕdT ab Ts Tl a T) T := by
   have ha := hv.2
-  rw [assimilation_eq, assimilation_dϕdT_eq (Ioo_subset_Icc_self hT)]
-  refine HasDerivAt.congr_of_eventuallyEq ?_ (bounded_eventuallyEq hT _ _)
-  have h := (assimX_hasDerivAt ha ((T - Ts) / (Tl - Ts))).comp T
+  rw [assimilation_eq, assimilation_dϕdT_eq (boundedD_of_inactive h)]
+  refine HasDerivAt.congr_of_eventuallyEq ?_ (bounded_eventuallyEq h _)
+  have hd := (assimX_hasDerivAt ha ((T - Ts) / (Tl - Ts))).comp T
     (((hasDerivAt_id' T).sub_const Ts).div_const (Tl - Ts))
-  rwa [mul_one_div] at h
+  rwa [mul_one_div] at hd
 
-theorem assimilation_hasDerivAt_witness :
-    ∃ Ts Tl T a : ℝ, ValidAssimilation Ts Tl a ∧ T ∈ Ioo Ts Tl :=
-  ⟨973.15, 1173.15, 1000, 0.005, ⟨by norm_num, by norm_num⟩, by norm_num⟩
+theorem assimilation_hasDerivAt_witness : ∃ Ts Tl a : ℝ, ValidAssimilation Ts Tl a ∧
+    ∃ (ab : Bool) (T : ℝ), ab = false ∨ T ∈ Ioo Ts Tl :=
+  ⟨973.15, 1173.15, 0.005, ⟨by norm_num, by norm_num⟩, true, 1000, .inr (by norm_num)⟩
 
 /-- Invariant: the melt fraction never decreases with temperature. -/
 theorem assimilation_monotone {a : ℝ} (hv : ValidAssimilation Ts Tl a) (ab : Bool) :
@@ -977,6 +1012,7 @@ def entries : List Registry.Entry := [
   { thm := ``caricchi_formula, id := "meltfraction-caricchi-formula" },
   { thm := ``caricchi_bounds_inactive, id := "meltfraction-caricchi-bounds-inactive" },
   { thm := ``caricchi_strictMono, id := "meltfraction-caricchi-increasing" },
+  { thm := ``caricchi_strictAnti, id := "meltfraction-caricchi-decreasing" },
   { thm := ``caricchi_hasDerivAt, id := "meltfraction-caricchi-derivative" },
   { thm := ``smooth3_mem, id := "meltfraction-smooth3-range" },
   { thm := ``smooth3_bounds_inactive, id := "meltfraction-smooth3-bounds-inactive" },
