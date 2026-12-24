@@ -19,7 +19,7 @@ src/CreepLaw/NonLinearPeierlsCreep.jl	modeled	CreepLaw.Peierls; not modeled: der
 src/CreepLaw/PeierlsCreep.jl	modeled	CreepLaw.Peierls; not modeled: derivatives
 src/CreepLaw/Suspension.jl	excluded: not yet modeled (WP3.2)	
 src/CreepLaw/VolumeBoundaryDiffusionCreep.jl	modeled	CreepLaw.VolumeBoundaryDiffusion
-src/Density/Density.jl	excluded: not yet modeled (WP3.4 and WP3.5)	
+src/Density/Density.jl	modeled	Density.EquationOfState; not modeled: ConstantDensity, Vector_Density; not yet modeled: PT_Density, Compressible_Density, T_Density, MeltDependent_Density, BubbleFlow_Density, GasPyroclast_Density, ThreePhase_Density (WP3.4)
 src/Elasticity/Elasticity.jl	modeled	Elasticity; not modeled: compute_p, volumetric derivatives, effective strain rate
 src/Energy/Conductivity.jl	excluded: not yet modeled (WP3.7)	
 src/Energy/Energy.jl	excluded: no constitutive law	
@@ -55,7 +55,7 @@ src/TensorAlgebra/TensorAlgebra.jl	modeled	TensorAlgebra
 src/Traits/density.jl	excluded: no constitutive law	
 src/Traits/rheology.jl	excluded: no constitutive law	
 src/Units.jl	modeled	Scaling; not modeled: dimensionalize
-src/Utils.jl	modeled	Composite; only nreduce, the other helpers hold no constitutive law
+src/Utils.jl	modeled	Composite, Density.EquationOfState; only nreduce, fastpow and pow_check, the other helpers hold no constitutive law
 src/Viscosity/Viscosity.jl	excluded: not yet modeled	
 src/ZirconAge/ZirconAges.jl	excluded: zircon ages	
 src/aliases.jl	excluded: no constitutive law	
