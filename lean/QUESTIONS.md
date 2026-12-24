@@ -237,3 +237,33 @@ settled, add `(ruled: <decision>)` to its `Ruling` field. Do not delete items.
   field, which changes the positional constructor; or B, which multiplies every value by
   `ϕ_ref^(-n)`, a factor of `1e6` for the defaults; or C, which changes calls without a porosity.
 - Ruling: A. The field is kept and the docstring states that it is not used.
+
+## BubbleFlow_Density: at which pressure are the melt and gas densities evaluated?
+
+- Julia: `src/Density/Density.jl`, call method of `BubbleFlow_Density`
+- Reading A: at the pressure of the call, as in `MeltDependent_Density`, `GasPyroclast_Density` and
+  `ThreePhase_Density`. Its loss is a bug.
+- Reading B: at `P = 0`, so that only sub-laws without a pressure dependence are meaningful.
+- Modeled: B, in `bubbleFlow` and `mixtures-bubble-sublaw-pressure`. Tested in the testset
+  "BubbleFlow_Density evaluates its sub-laws at P = 0" of `test/test_Density.jl`.
+- Why: the code does B: the method takes `P` as a keyword and passes on `kwargs`, which no longer
+  holds it. A is the likely intent. With `ρgas = IdealGas_Density()` and `c0 = 0.05` at `T = 1200.0`,
+  the density is `0.0` at `P = 5e7` and `NaN` at `P = 5e8`. With `ρmelt = PT_Density(; ρ0 = 2200kg / m^3)`
+  it is `2138.8` at `P = 5e8`, where the melt has a density of `3238.8`. For a state with units, both
+  throw a `DimensionError`.
+  Remedies: call `compute_density(rho.ρmelt, (; P, kwargs...))` and the same for the gas, which
+  changes every result with a pressure-dependent sub-law; or keep B, which the docstring states.
+- Ruling: open
+
+## Conduit densities: what does `get_α` of a mixture mean?
+
+- Julia: `src/Density/Density.jl`, `get_α` of `MeltDependent_Density`, `BubbleFlow_Density` and
+  `GasPyroclast_Density`
+- Reading A: the thermal expansivity `-(dρ/dT) / ρ` of the mixture.
+- Reading B: an effective coefficient that applies the formula of the density to the coefficients.
+- Modeled: neither
+- Why: the code does B. For `δ = 0`, `β = 0.5` and `α = 3e-5` in both sub-laws, `get_α` of
+  `GasPyroclast_Density` returns `1.5e-5`, while the density falls with the temperature by the
+  relative rate `3e-5`. Remedy for A: weight the coefficients by the partial densities, which changes
+  the returned values.
+- Ruling: open

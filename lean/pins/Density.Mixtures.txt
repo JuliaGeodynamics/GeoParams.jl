@@ -1,0 +1,207 @@
+### src/Density/Density.jl => ptDensity
+@with_kw_noshow struct PT_Density{_T, U1, U2, U3, U4, U5} <: AbstractDensity{_T}
+    ρ0::GeoUnit{_T, U1} = 2900.0kg / m^3 # density
+    α::GeoUnit{_T, U2} = 3.0e-5 / K       # T-dependence of density
+    β::GeoUnit{_T, U3} = 1.0e-9 / Pa      # P-dependence of density
+    T0::GeoUnit{_T, U4} = 0.0C           # Reference temperature
+    P0::GeoUnit{_T, U5} = 0.0MPa         # Reference pressure
+end
+
+### src/Density/Density.jl => ptDensity
+@inline function (ρ::PT_Density)(; P::Number = 0.0e0, T::Number = 0.0e0, kwargs...)
+    Tc = precision_of(P)
+    T = convert_precision(Tc, T)
+    @unpack_like T Tc ρ0, α, β, P0, T0 = ρ
+
+    return @muladd ρ0 * (1 - α * (T - T0) + β * (P - P0))
+end
+
+### src/Density/Density.jl => ptDensity
+@inline (ρ::PT_Density)(args) = ρ(; args...)
+@inline compute_density(s::PT_Density, args) = s(args)
+
+### src/Density/Density.jl => compressible
+@with_kw_noshow struct Compressible_Density{_T, U1, U2, U3} <: AbstractDensity{_T}
+    ρ0::GeoUnit{_T, U1} = 2900.0kg / m^3 # density
+    β::GeoUnit{_T, U2} = 1.0e-9 / Pa     # P-dependence of density
+    P0::GeoUnit{_T, U3} = 0.0MPa         # Reference pressure
+end
+
+### src/Density/Density.jl => compressible
+function (s::Compressible_Density)(; P = 0.0e0, kwargs...)
+    Tc = precision_of(P)
+    @unpack_like P Tc ρ0, β, P0 = s
+
+    return ρ0 * exp(β * (P - P0))
+end
+
+### src/Density/Density.jl => compressible
+@inline (s::Compressible_Density)(args) = s(; args...)
+@inline compute_density(s::Compressible_Density, args) = s(args)
+
+### src/Density/Density.jl => tDensity
+@with_kw_noshow struct T_Density{_T, U1, U2, U3} <: AbstractDensity{_T}
+    ρ0::GeoUnit{_T, U1} = 2900.0kg / m^3 # density
+    α::GeoUnit{_T, U2} = 3.0e-5 / K       # T-dependence of density
+    T0::GeoUnit{_T, U3} = 273.15K        # Reference temperature
+end
+
+### src/Density/Density.jl => tDensity
+function (s::T_Density)(; T = 0.0e0, kwargs...)
+    Tc = precision_of(T)
+    @unpack_like T Tc ρ0, α, T0 = s
+
+    return @muladd ρ0 * (1 - α * (T - T0))
+end
+
+### src/Density/Density.jl => tDensity
+@inline (s::T_Density)(args) = s(; args...)
+@inline compute_density(s::T_Density, args) = s(args)
+
+### src/Density/Density.jl => meltDependent
+@with_kw_noshow struct MeltDependent_Density{_T, U, S1 <: AbstractDensity, S2 <: AbstractDensity} <: AbstractDensity{_T}
+    ρsolid::S1 = ConstantDensity(ρ = 2900kg / m^3) # density of the solid
+    ρmelt::S2 = ConstantDensity(ρ = 2200kg / m^3)  # density of the melt
+    ρ::GeoUnit{_T, U} = 2900.0kg / m^3          # to keep track on whether this struct is dimensional or not
+end
+
+### src/Density/Density.jl => meltDependent, Law
+function (rho::MeltDependent_Density{_T})(; ϕ = 0.0e0, kwargs...) where {_T}
+    ρsolid = compute_density(rho.ρsolid, kwargs)
+    ρmelt = compute_density(rho.ρmelt, kwargs)
+
+    return @muladd ϕ * ρmelt + (1 - ϕ) * ρsolid
+end
+
+### src/Density/Density.jl => meltDependent, Law
+@inline (s::MeltDependent_Density)(args) = s(; args...)
+@inline compute_density(s::MeltDependent_Density, args) = s(args)
+
+### src/Density/Density.jl => ValidBubbleFlow, ValidGasPyroclast
+function check_fraction(p, names::Vararg{Symbol})
+    for name in names
+        v = getfield(p, name)
+        0 <= NumValue(v) <= 1 ||
+            throw(ArgumentError("$(nameof(typeof(p))) requires 0 ≤ $name ≤ 1; got $name = $(UnitValue(v))"))
+    end
+    return nothing
+end
+
+### src/Density/Density.jl => ValidBubbleFlow
+function check_nonnegative(p, name::Symbol)
+    v = getfield(p, name)
+    0 <= NumValue(v) < Inf ||
+        throw(ArgumentError("$(nameof(typeof(p))) requires a finite $name ≥ 0; got $name = $(UnitValue(v))"))
+    return nothing
+end
+
+### src/Density/Density.jl => ValidBubbleFlow, bubbleFlow
+@with_kw_noshow struct BubbleFlow_Density{_T, U1, U2, U3, S1 <: AbstractDensity, S2 <: AbstractDensity} <: ConduitDensity{_T}
+    ρmelt::S1 = ConstantDensity(ρ = 2200kg / m^3)   # density of the melt
+    ρgas::S2 = ConstantDensity(ρ = 1kg / m^3)       # density of the gas
+    c0::GeoUnit{_T, U1} = 0.0e0 * NoUnits         # total volatile content
+    a::GeoUnit{_T, U2} = 4.1e-6Pa^(-1 // 2)         # gas solubility constant
+    ρ::GeoUnit{_T, U3} = 2900.0kg / m^3          # to keep track on whether this struct is dimensional or not
+
+    function BubbleFlow_Density{_T, U1, U2, U3, S1, S2}(ρmelt, ρgas, c0, a, ρ) where {_T, U1, U2, U3, S1, S2}
+        p = new{_T, U1, U2, U3, S1, S2}(ρmelt, ρgas, c0, a, ρ)
+        check_fraction(p, :c0)
+        check_nonnegative(p, :a)
+        return p
+    end
+end
+
+### src/Density/Density.jl => bubbleFlow, dissolved, cutoff, abs', Law
+@inline function (rho::BubbleFlow_Density)(; P = 0.0e0, kwargs...)
+    Tc = precision_of(P)
+    ρmelt = compute_density(rho.ρmelt, kwargs)
+    ρgas = compute_density(rho.ρgas, kwargs)
+    @unpack_like P Tc c0, a = rho
+
+    cutoff = c0^2 / a^2
+
+    if P < cutoff
+        c = a * sqrt(abs(P))
+    else
+        c = c0
+    end
+
+    return inv((c0 - c) / ρgas + (1 - (c0 - c)) / ρmelt)
+end
+
+### src/Density/Density.jl => bubbleFlow, dissolved, cutoff, abs', Law
+@inline (s::BubbleFlow_Density)(args) = s(; args...)
+@inline compute_density(s::BubbleFlow_Density, args) = s(args)
+
+### src/Density/Density.jl => ValidGasPyroclast, gasPyroclast
+@with_kw_noshow struct GasPyroclast_Density{_T, U1, U2, U3, S1 <: AbstractDensity, S2 <: AbstractDensity} <: ConduitDensity{_T}
+    ρmelt::S1 = ConstantDensity(ρ = 2200kg / m^3)   # density of the melt
+    ρgas::S2 = ConstantDensity(ρ = 1kg / m^3)      # density of the gas
+    δ::GeoUnit{_T, U1} = 0.0e0 * NoUnits          # volume fraction of free gas in flow
+    β::GeoUnit{_T, U2} = 0.0e0 * NoUnits          # gas volume fraction enclosed within the particles
+    ρ::GeoUnit{_T, U3} = 2900.0kg / m^3         # to keep track on whether this struct is dimensional or not
+
+    function GasPyroclast_Density{_T, U1, U2, U3, S1, S2}(ρmelt, ρgas, δ, β, ρ) where {_T, U1, U2, U3, S1, S2}
+        p = new{_T, U1, U2, U3, S1, S2}(ρmelt, ρgas, δ, β, ρ)
+        check_fraction(p, :δ, :β)
+        return p
+    end
+end
+
+### src/Density/Density.jl => gasPyroclast, Law
+@inline function (rho::GasPyroclast_Density{_T})(; kwargs...) where {_T}
+    Tc = precision_of(values(kwargs))
+    ρmelt = compute_density(rho.ρmelt, kwargs)
+    ρgas = compute_density(rho.ρgas, kwargs)
+    @unpack_val Tc δ, β = rho
+
+    return @muladd ρgas * δ + ρmelt * (1 - β) * (1 - δ)
+end
+
+### src/Density/Density.jl => gasPyroclast, Law
+@inline (s::GasPyroclast_Density)(args) = s(; args...)
+@inline compute_density(s::GasPyroclast_Density, args) = s(args)
+
+### src/Density/Density.jl => threePhase
+@with_kw_noshow struct ThreePhase_Density{_T, U, S1 <: AbstractDensity, S2 <: AbstractDensity, S3 <: AbstractDensity} <: AbstractDensity{_T}
+    ρmelt::S1 = ConstantDensity(ρ = 2300kg / m^3)   # melt
+    ρsolid::S2 = ConstantDensity(ρ = 2600kg / m^3)      # crystals
+    ρgas::S3 = IdealGas_Density()               # gas
+    ρ::GeoUnit{_T, U} = 2400.0kg / m^3              # dimensional-tracking sentinel
+end
+
+### src/Density/Density.jl => threePhase, Law
+@inline function (rho::ThreePhase_Density)(; ϕ_gas = 0, ϕ_x = 0, kwargs...)
+    ρmelt = compute_density(rho.ρmelt, kwargs)
+    ρsolid = compute_density(rho.ρsolid, kwargs)
+    # Skip the gas EOS entirely when no gas is present: a zero-weighted term
+    # must not depend on ρgas's domain restrictions (RedlichKwong_Density and
+    # HalbachChatterjee_Density return NaN for P ≤ 0, IdealGas_Density for P = T = 0).
+    ρgas = iszero(ϕ_gas) ? zero(ρmelt) : compute_density(rho.ρgas, kwargs)
+    ϕ_m = 1 - ϕ_x - ϕ_gas
+    return @muladd ϕ_m * ρmelt + ϕ_gas * ρgas + ϕ_x * ρsolid
+end
+
+### src/Density/Density.jl => threePhase, Law
+@inline (s::ThreePhase_Density)(args) = s(; args...)
+@inline compute_density(s::ThreePhase_Density, args) = s(args)
+
+### src/Density/Density.jl => phaseAverage
+function compute_density(s::AbstractMaterialParamsStruct, args)
+    return compute_density(s.Density[1], args)
+end
+
+### src/Density/Density.jl => phaseAverage
+@inline compute_density_ratio(args::Vararg{Any, N}) where {N} = compute_param_times_frac(compute_density, args...)
+
+### src/Computations.jl => phaseAverage
+@generated function compute_param_times_frac(
+        fn::F, PhaseRatios::Union{NTuple{N}, SVector{N}}, MatParam::NTuple{N, AbstractMaterialParamsStruct}, argsi
+    ) where {F <: Function, N}
+    # Unrolled dot product
+    return quote
+        val = zero($(eltype(PhaseRatios)))
+        Base.Cartesian.@nexprs $N i -> val += @inbounds PhaseRatios[i] * fn(MatParam[i], argsi)
+        return val
+    end
+end
