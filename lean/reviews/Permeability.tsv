@@ -1,4 +1,4 @@
-key	b421531d8c2714e9b18bff8a35d4fe5b745190bcfcd33f227538ccf0dfe2cf10
+key	0c2bb1b9b89c17715a31567f92265f5ff38ce7db1df059110cd3096e16d82cce
 id	verdict	reason
 permeability-hazen-increasing	FAITHFUL	0 < C is the constructor's 0 <= C without the zero that the docstring names; Ici 0 is the constructor's D10 >= 0. Excludes C / D10^2 or a law that does not read D10.
 permeability-hazen-homogeneous	FAITHFUL	ValidHazen is the constructor check "finite and not negative"; 0 < L is a characteristic length. Excludes C * D10 and C * D10^3, which scale by L and L^3; nondimensionalize divides D10 by L and leaves C, confirmed by running both forms.

@@ -1,4 +1,4 @@
-key	29898f3d6c679cf6f3aa489cd1d179b9c11d2b8ccd0da52e2df069c292d8b6a0
+key	c4276dc7476bb7b8d19e491f5ab32d21c728ec1e0b172b88cdf05b551c7e3f2b
 id	verdict	reason
 simpleviscous-arrhenius-reference-viscosity	FAITHFUL	η0 > 0 and T_η + T_O > 0 from the constructor checks (pinned). The documented meaning of η0 for any strain rate. Excludes the sum E/(T + T_O) + E/(T_η + T_O) in the exponent, a missing T_O in one denominator, and τ = η ε without the 2
 simpleviscous-arrhenius-weakens-with-temperature	FAITHFUL	η0 > 0 and T_η + T_O > 0 from the constructor checks (pinned); T + T_O > 0 is the set Ioi(-T_O), non-empty, and E_η > 0 is the documented condition; ε > 0. Excludes exp(-E/(T + T_O) + E/(T_η + T_O)) and any factor increasing in T

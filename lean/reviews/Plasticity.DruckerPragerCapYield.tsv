@@ -1,4 +1,4 @@
-key	22b22e784529a7655a762e85e6130246c1ccc17b75b2829f909c4fd2ac86eda5
+key	75eb1d830e644ee5cca785637f5cf6767020fcd18f90851683fe382c98a0835f
 id	verdict	reason
 druckerpragercapyield-yield-continuous	FAITHFUL	Joint continuity in (P, τII) for every P and τII ≥ 0, a square root; no other hypothesis. The branches are those of compute_F under the documented test τII (py - pd) ≥ τd (py - P). Excludes a switch at P = pd for every τII, and a cap without the factor a.
 druckerpragercapyield-potential-continuous	FAITHFUL	"The branches of Q join smoothly on the ray from (pq, 0) through (pd, τd), for a dilation angle of either sign"; τII ≥ 0 is a square root and no sign of sin Ψ is assumed. Excludes a switch at P = pd or on the ray from (py, 0), and a shear constant other than sdf - kq pdf.
