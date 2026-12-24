@@ -11,9 +11,36 @@ export LinearMeltViscosity,
     compute_τII!,
     compute_τII
 
+# Temperature in the unit `u` of the temperatures of a law, and a plain number if the state `x` is one
+@inline _melt_temperature(x, T, u) = T
+@inline _melt_temperature(x, T::Quantity, u) = ustrip(uconvert(u, T))
+@inline _melt_temperature(x::Quantity, T::Quantity, u) = uconvert(u, T)
+
+# Kernels of `evaluate_widening` for the laws whose viscosity `_melt_η` depends on the state only through
+# its precision and units. The viscosity can exceed the range of Float32 where the result does not.
+@inline function _melt_εII(a, TauII, args::Vararg{Any, N}) where {N}
+    η = _melt_η(a, TauII, args...)
+    return simplify_rate(TauII / (2 * η)), (η,)
+end
+
+@inline function _melt_dεII_dτII(a, TauII, args::Vararg{Any, N}) where {N}
+    η = _melt_η(a, TauII, args...)
+    return simplify_rate(inv(2 * η)), (η,)
+end
+
+@inline function _melt_τII(a, EpsII, args::Vararg{Any, N}) where {N}
+    η = _melt_η(a, EpsII, args...)
+    return 2 * η * EpsII, (η,)
+end
+
+@inline _melt_dτII_dεII(a, EpsII, args::Vararg{Any, N}) where {N} = 2 * _melt_η(a, EpsII, args...)
+
+# `η` above the pole, and `NaN` of the same type at and below it; `dT` is the temperature above the pole.
+@inline _above_pole(η, dT) = _plain(ustrip(dT)) > 0 ? η : η * precision_of(η)(NaN)
+
 # Linear melt viscosity ------------------------------------------------
 """
-    LinearMeltViscosity(η=1e20Pa*s)
+    LinearMeltViscosity(; A = -9.6012, B = 1.3374e4K, T0 = 307.8043K, η0 = 1Pas)
 
 Defines a simple temperature-dependent melt viscosity, given by
 ```math
@@ -25,46 +52,54 @@ or
 ```
 where
 ```math
-    \\eta =   \\eta_0*10^{A + \\frac{B}{T - T0}} ;
+    \\eta =   \\eta_0 10^{A + \\frac{B}{T - T_0}} ;
 ```
-and `\\eta_0` is the scaling viscosity, `A` and `B` are constants, and `T_0` is a reference temperature, and `T` is the temperature [in K].
+and ``\\eta_0`` is the scaling viscosity, ``A`` and ``B`` are constants, ``T_0`` is a reference temperature, and ``T`` is the temperature [in K].
 
-Typical parameters for basalt (default) are: `A = -9.6012`, `B = 1.3374e+04K`, `T_0 = 307.8043K` and `\\eta_0 = 1Pas`.
+The law describes melts at ``T > T_0``. There, with ``B > 0``, the viscosity decreases with temperature from infinity
+at ``T_0`` towards ``\\eta_0 10^A``. At ``T \\le T_0`` the viscosity is not defined: the viscosity, the strain rate, the
+stress and their derivatives are `NaN`. This includes calls without `T`, which defaults to 1.
 
-Typical parameters for rhyolite are: `A = -8.1590`, `B = 2.4050e+04K`, `T_0 = -430.9606K` and `\\eta_0 = 1Pas`.
+The constructor throws an `ArgumentError` unless `η0` is positive and all parameters are finite.
+
+Typical parameters for basalt (default) are: `A = -9.6012`, `B = 1.3374e+04K`, `T0 = 307.8043K` and `η0 = 1Pas`.
+
+Typical parameters for rhyolite are: `A = -8.1590`, `B = 2.4050e+04K`, `T0 = -430.9606K` and `η0 = 1Pas`.
 """
 @with_kw_noshow struct LinearMeltViscosity{T, U, U1, U2} <: AbstractCreepLaw{T}
     A::GeoUnit{T, U} = -9.6012NoUnits
     B::GeoUnit{T, U1} = 1.3374e+4K
     T0::GeoUnit{T, U1} = 307.8043K          # reference T
     η0::GeoUnit{T, U2} = 1Pas               # scaling viscosity
+
+    function LinearMeltViscosity{T, U, U1, U2}(A, B, T0, η0) where {T, U, U1, U2}
+        law = new{T, U, U1, U2}(A, B, T0, η0)
+        check_finite_parameters(law, :A, :B, :T0)
+        check_positive_parameters(law, :η0)
+        return law
+    end
 end
 LinearMeltViscosity(args...) = promote_construct(LinearMeltViscosity, args...)
 
 function param_info(a::LinearMeltViscosity) # info about the struct
     return MaterialParamsInfo(;
-        Equation = L"\tau_{ij} = 2 \eta  \dot{\varepsilon}_{ij}; \eta=10^{A + \frac{B}{T-T_0}}",
+        Equation = L"\tau_{ij} = 2 \eta  \dot{\varepsilon}_{ij}; \eta=\eta_0 10^{A + \frac{B}{T - T_0}}",
     )
 end
 
-# Calculation routine
-@inline function compute_εII(a::LinearMeltViscosity, TauII; T = one(precision(a)), kwargs...)
-    Tc = precision_of(TauII)
-    T = convert_precision(Tc, T)
-    @unpack_val Tc A, B, T0, η0 = a
-    η = η0 * 10^(A + (B / (T - T0)))
-    ε = TauII / (2 * η)
-    return ε
+# Viscosity in the precision and units of the state `x`
+@inline function _melt_η(a::LinearMeltViscosity, x, T)
+    Tc = precision_of(x)
+    T = convert_precision(Tc, _melt_temperature(x, T, a.T0.unit))
+    @unpack_like x Tc A, B, T0, η0 = a
+    return _above_pole(η0 * 10^(A + (B / (T - T0))), T - T0)
 end
 
-@inline function compute_εII(a::LinearMeltViscosity, TauII::Quantity; T = 1K, args...)
-    Tc = precision_of(TauII)
-    T = convert_precision(Tc, T)
-    @unpack_units Tc A, B, T0, η0 = a
-    η = η0 * 10^(A + (B / (T - T0)))
-    ε = TauII / (2 * η)
-    return ε
-end
+# Calculation routine
+@inline compute_εII(a::LinearMeltViscosity, TauII; T = one(precision(a)), kwargs...) =
+    evaluate_widening(_melt_εII, a, TauII, T)
+@inline compute_εII(a::LinearMeltViscosity, TauII::Quantity; T = 1K, kwargs...) =
+    first(_melt_εII(a, TauII, T))
 
 """
     compute_εII!(EpsII::AbstractArray{_T,N}, s::LinearMeltViscosity, TauII::AbstractArray{_T,N}; T, kwargs...)
@@ -83,47 +118,20 @@ end
     return nothing
 end
 
-@inline function dεII_dτII(a::LinearMeltViscosity, TauII::Quantity; T = 1K, kwargs...)
-    Tc = precision_of(TauII)
-    T = convert_precision(Tc, T)
-    @unpack_units Tc A, B, T0, η0 = a
-    η = η0 * 10^(A + (B / (T - T0)))
-
-    return inv(2 * η)
-end
-
-@inline function dεII_dτII(a::LinearMeltViscosity, TauII; T = one(precision(a)), kwargs...)
-    Tc = precision_of(TauII)
-    T = convert_precision(Tc, T)
-    @unpack_val Tc A, B, T0, η0 = a
-    η = η0 * 10^(A + (B / (T - T0)))
-
-    return inv(2 * η)
-end
+@inline dεII_dτII(a::LinearMeltViscosity, TauII; T = one(precision(a)), kwargs...) =
+    evaluate_widening(_melt_dεII_dτII, a, TauII, T)
+@inline dεII_dτII(a::LinearMeltViscosity, TauII::Quantity; T = 1K, kwargs...) =
+    first(_melt_dεII_dτII(a, TauII, T))
 
 """
     compute_τII(s::LinearMeltViscosity, EpsII; kwargs...)
 
 Returns second invariant of the stress tensor given a 2nd invariant of strain rate tensor
 """
-@inline function compute_τII(a::LinearMeltViscosity, EpsII; T = one(precision(a)), kwargs...)
-    Tc = precision_of(EpsII)
-    T = convert_precision(Tc, T)
-    @unpack_val Tc A, B, T0, η0 = a
-    η = η0 * 10^(A + (B / (T - T0)))
-
-    return 2 * η * EpsII
-end
-
-@inline function compute_τII(a::LinearMeltViscosity, EpsII::Quantity; T = 1K, kwargs...)
-    Tc = precision_of(EpsII)
-    T = convert_precision(Tc, T)
-    @unpack_units Tc A, B, T0, η0 = a
-
-    η = η0 * 10^(A + (B / (T - T0)))
-
-    return 2 * η * EpsII
-end
+@inline compute_τII(a::LinearMeltViscosity, EpsII; T = one(precision(a)), kwargs...) =
+    evaluate_widening(_melt_τII, a, EpsII, T)
+@inline compute_τII(a::LinearMeltViscosity, EpsII::Quantity; T = 1K, kwargs...) =
+    first(_melt_τII(a, EpsII, T))
 
 function compute_τII!(
         TauII::AbstractArray{_T, N},
@@ -139,23 +147,8 @@ function compute_τII!(
     return nothing
 end
 
-@inline function dτII_dεII(a::LinearMeltViscosity, EpsII; T = one(precision(a)), kwargs...)
-    Tc = precision_of(EpsII)
-    T = convert_precision(Tc, T)
-    @unpack_val Tc A, B, T0, η0 = a
-    η = η0 * 10^(A + (B / (T - T0)))
-
-    return 2 * η
-end
-
-@inline function dτII_dεII(a::LinearMeltViscosity, EpsII::Quantity; T = 1K, kwargs...)
-    Tc = precision_of(EpsII)
-    T = convert_precision(Tc, T)
-    @unpack_units Tc A, B, T0, η0 = a
-    η = η0 * 10^(A + (B / (T - T0)))
-
-    return 2 * η
-end
+@inline dτII_dεII(a::LinearMeltViscosity, EpsII; T = one(precision(a)), kwargs...) = _melt_dτII_dεII(a, EpsII, T)
+@inline dτII_dεII(a::LinearMeltViscosity, EpsII::Quantity; T = 1K, kwargs...) = _melt_dτII_dεII(a, EpsII, T)
 
 # Print info
 function show(io::IO, g::LinearMeltViscosity)
@@ -168,11 +161,13 @@ end
 
 #-------------------------------------------------------------------------
 """
-    ViscosityPartialMelt_Costa_etal_2009(LinearMeltViscosity())
+    ViscosityPartialMelt_Costa_etal_2009(η = LinearMeltViscosity(), ε0 = 1/s)
+    ViscosityPartialMelt_Costa_etal_2009(; η = LinearMeltViscosity(), ε0 = 1/s)
 
 The viscosity of a partially molten rock depends on the melt viscosity, melt fraction and strainrate.
 
-This implements a parameterisation of Costa et al. [2009].
+This implements a parameterisation of Costa et al. [2009]. The characteristic strain rate `ε0` must be finite and
+positive, otherwise the constructor throws an `ArgumentError`.
 
 Reference
 ===
@@ -183,15 +178,17 @@ Costa, A., Caricchi, L., Bagdassarov, N., 2009. A model for the rheology of part
     AbstractCreepLaw{T}
     η::S1 = LinearMeltViscosity()     # Basalt melt viscosity
     ε0::GeoUnit{T, U} = 1.0 / s                           # characteristic strainrate
+
+    function ViscosityPartialMelt_Costa_etal_2009{T, U, S1}(η, ε0) where {T, U, S1 <: AbstractCreepLaw}
+        law = new{T, U, S1}(η, ε0)
+        check_positive_parameters(law, :ε0)
+        return law
+    end
 end
-function ViscosityPartialMelt_Costa_etal_2009(args...)
-    return ViscosityPartialMelt_Costa_etal_2009(
-        args[1]..., convert.(GeoUnit, args[2:end])...
-    )
-end
-function ViscosityPartialMelt_Costa_etal_2009(melt_viscosity::AbstractCreepLaw, args...)
-    return ViscosityPartialMelt_Costa_etal_2009(melt_viscosity, convert.(GeoUnit, args)...)
-end
+ViscosityPartialMelt_Costa_etal_2009(melt_viscosity::AbstractCreepLaw) =
+    ViscosityPartialMelt_Costa_etal_2009(; η = melt_viscosity)
+ViscosityPartialMelt_Costa_etal_2009(melt_viscosity::AbstractCreepLaw, ε0::Number) =
+    ViscosityPartialMelt_Costa_etal_2009(melt_viscosity, convert(GeoUnit, ε0))
 function param_info(a::ViscosityPartialMelt_Costa_etal_2009) # info about the struct
     return MaterialParamsInfo(;
         Equation = L"Costa et al. (2009) effective viscosity parameterisation"
@@ -343,18 +340,31 @@ or
 ```
 where
 ```math
-    \\eta = \\eta_0 * 10^{AT + \\frac{BT}{T - CT}}
+    \\eta = \\eta_0 10^{\\max\\left(-6, AT + \\frac{BT}{T - CT}\\right)}
 ```
+with ``AT = -4.55``. ``BT`` and ``CT`` [K] are derived from the melt composition in mol%; passing either as a keyword
+throws an `ArgumentError`.
+
+The law describes melts at ``T > CT``. There, with ``BT > 0`` as in natural melts, the viscosity decreases with
+temperature from infinity at ``CT`` towards ``\\eta_0 10^{AT}``. The floor ``10^{-6}`` of ``\\eta/\\eta_0`` is below
+``10^{AT}`` for the default ``AT``, so it is reached only by laws with ``AT < -6``, at high temperature.
+At ``T \\le CT`` the viscosity is not defined and the floor does not apply: the viscosity, the strain rate, the
+stress and their derivatives are `NaN`. This includes calls without `T`, which defaults to 1.
 
 ## Parameters
 - `oxd_wt::NTuple{9,T}`: Melt composition as 9-element Tuple containing concentrations
             in [wt%] of the following oxides ordered in the exact sequence \n
             (SiO2 TiO2 Al2O3 FeO MgO CaO Na2O K2O H2O) \n
-            Default values are for a hydrous N-MORB melt.
+            Default values are for a hydrous N-MORB melt. The first eight oxides are
+            normalized so that all nine sum to 100 wt%.
+
+The constructor throws an `ArgumentError` unless `η0` and the molar weights are positive, no concentration is
+negative, the first eight do not all vanish, H2O does not exceed 100 wt%, and all parameters are finite.
 
 `compute_εII`/`compute_τII` (and their derivatives) also accept an `mH2O`
-keyword (melt water content, mass fraction) that overrides the struct's own
-`oxd_wt[9]` for that call, recomputing only the water-dependent aggregates.
+keyword (melt water content, mass fraction between 0 and 1) that overrides the struct's own
+`oxd_wt[9]` for that call, recomputing only the water-dependent aggregates. The
+in-place versions accept a number or an array.
 `mH2O` is accepted as given: GeoParams does not check it for consistency
 with any `Solubility` or other closure's dissolved-water output — that is
 the caller's/solver's responsibility.
@@ -379,44 +389,58 @@ struct GiordanoMeltViscosity{T, T1, T2, U, U1, U2} <: AbstractCreepLaw{T}
             bb = (159.56, -173.34, 72.13, 75.69, -38.98, -84.08, 141.54, -2.43, -0.91, 17.62) .* K,
             cc = (2.75, 15.72, 8.32, 10.2, -12.29, -99.54, 0.3) .* K,
             AT = -4.55NoUnits,
-            BT = 5515.26K,
-            CT = 489.21K,
+            BT = nothing,
+            CT = nothing,
             η0 = 1Pas
         )
-
-        BT, CT = calculate_BT_CT(oxd_wt, MW, bb, cc)
+        isnothing(BT) && isnothing(CT) ||
+            throw(ArgumentError("GiordanoMeltViscosity: BT and CT are derived from the composition oxd_wt and cannot be set; got BT = $BT, CT = $CT"))
+        check_melt_composition(oxd_wt, MW)
 
         ATU = convert(GeoUnit, AT)
-        BTU = convert(GeoUnit, BT)
-        CTU = convert(GeoUnit, CT)
         η0U = convert(GeoUnit, η0)
 
         bbU = ntuple(i -> convert(GeoUnit, bb[i]), 10)
         ccU = ntuple(i -> convert(GeoUnit, cc[i]), 7)
 
-        T = eltype(oxd_wt)
+        # BT and CT carry the unit of the coefficients, also where these are nondimensional
+        T = float(promote_type(map(typeof, oxd_wt)...))
+        BT, CT = calculate_BT_CT(convert(NTuple{9, T}, oxd_wt), MW, unpack_vals(bbU), unpack_vals(ccU))
+        BTU = GeoUnit(BT, first(bbU).unit, first(bbU).isdimensional)
+        CTU = GeoUnit(CT, first(ccU).unit, first(ccU).isdimensional)
+
         T1 = eltype(bbU)
         T2 = eltype(ccU)
         U = typeof(ATU).types[2]
         U1 = typeof(BTU).types[2]
         U2 = typeof(η0U).types[2]
 
-        return new{T, T1, T2, U, U1, U2}(oxd_wt, MW, bbU, ccU, ATU, BTU, CTU, η0U)
+        law = new{T, T1, T2, U, U1, U2}(oxd_wt, MW, bbU, ccU, ATU, BTU, CTU, η0U)
+        check_finite_parameters(law, :AT, :BT, :CT)
+        check_positive_parameters(law, :η0)
+        return law
     end
 
+    # Rebuilds a law from its fields; BT and CT are derived again.
     function GiordanoMeltViscosity(oxd_wt, MW, bb, cc, AT, BT, CT, η0)
-        return GiordanoMeltViscosity(;
-            oxd_wt = oxd_wt, MW = MW, bb = bb, cc = cc, AT = AT, BT = BT, CT = CT, η0 = η0
-        )
+        return GiordanoMeltViscosity(; oxd_wt, MW, bb, cc, AT, η0)
     end
 
 end
 
 function param_info(a::GiordanoMeltViscosity) # info about the struct
-    return MaterialParamsInfo(; Equation = L"\tau_{ij} = 2 \eta  \dot{\varepsilon}_{ij}; \eta=10^{(AT + BT \over (T - CT))}")
+    return MaterialParamsInfo(; Equation = L"\tau_{ij} = 2 \eta  \dot{\varepsilon}_{ij}; \eta=\eta_0 10^{AT + \frac{BT}{T - CT}}")
 end
 
-# function calculate_BT_CT!(BT, CT, oxd_wt, MW, bb, cc)
+function check_melt_composition(oxd_wt, MW)
+    (oxd_wt isa NTuple{9, Real} && all(x -> 0 <= x < Inf, oxd_wt) && any(>(0), oxd_wt[1:8]) && oxd_wt[9] <= 100) ||
+        throw(ArgumentError("GiordanoMeltViscosity requires oxd_wt to hold 9 finite concentrations ≥ 0 in wt%, the first eight not all zero and H2O ≤ 100; got oxd_wt = $oxd_wt"))
+    all(x -> 0 < x < Inf, MW) ||
+        throw(ArgumentError("GiordanoMeltViscosity requires finite molar weights MW > 0; got MW = $MW"))
+    return nothing
+end
+
+# Parameters BT and CT of a melt with the concentrations `oxd_wt` in wt%
 function calculate_BT_CT(oxd_wt, MW, bb, cc)
     tmp = ntuple(i -> oxd_wt[i], Val(8))
     sum_oxd_wt = sum(tmp)
@@ -458,100 +482,78 @@ function calculate_BT_CT(oxd_wt, MW, bb, cc)
     return BT, CT
 end
 
-# Shared viscosity evaluation for all compute_εII/compute_τII/d·_d· dispatches
-# below. `mH2O` (melt water content, mass fraction) defaults to the struct's
-# own frozen `oxd_wt[9]`; BT/CT are only recomputed when it's overridden, so
-# the default call path stays exactly as fast as before this kwarg existed —
-# `calculate_BT_CT` was precomputed in the constructor precisely so the
-# hot-loop callable is O(1). `mH2O` is accepted as given: GeoParams does not
-# check it for consistency with any `Solubility`/other closure's dissolved
-# water — that is the caller/solver's responsibility.
-@inline function _giordano_η(a::GiordanoMeltViscosity, T; mH2O = a.oxd_wt[9] / 100)
-    Tc = precision_of(T)
+# Viscosity in the precision and units of the state `x`. BT and CT are recomputed only for a water
+# content `mH2O` (mass fraction) other than the stored one.
+@inline function _melt_η(a::GiordanoMeltViscosity, x, T, mH2O)
+    Tc = precision_of(x)
+    T = convert_precision(Tc, _melt_temperature(x, T, a.CT.unit))
     mH2O = convert_precision(Tc, mH2O)
-    @unpack_like T Tc AT, BT, CT, η0 = a
+    @unpack_like x Tc AT, BT, CT, η0 = a
     if mH2O != convert_precision(Tc, a.oxd_wt[9] / 100)
         oxd_wt = convert_precision(Tc, (a.oxd_wt[1:8]..., 100 * mH2O))
-        bb, cc = T isa Quantity ? (unpack_units(a.bb), unpack_units(a.cc)) : (unpack_vals(Tc, a.bb), unpack_vals(Tc, a.cc))
+        bb, cc = x isa Quantity ? convert_precision(Tc, (unpack_units(a.bb), unpack_units(a.cc))) :
+            (unpack_vals(Tc, a.bb), unpack_vals(Tc, a.cc))
         BT, CT = calculate_BT_CT(oxd_wt, convert_precision(Tc, a.MW), bb, cc)
     end
-    return η0 * exp10(max(-6, AT + BT / (T - CT)))
+    return _above_pole(η0 * exp10(max(-6, AT + BT / (T - CT))), T - CT)
 end
 
 #calculation routine
-@inline function compute_εII(a::GiordanoMeltViscosity, TauII; T = one(precision(a)), mH2O = a.oxd_wt[9] / 100, kwargs...)
-    η = _giordano_η(a, T; mH2O)
-    return TauII / η / 2
-end
-
-@inline function compute_εII(a::GiordanoMeltViscosity, TauII::Quantity; T = 1K, mH2O = a.oxd_wt[9] / 100, kwargs...)
-    η = _giordano_η(a, T; mH2O)
-    return TauII / η / 2
-end
+@inline compute_εII(a::GiordanoMeltViscosity, TauII; T = one(precision(a)), mH2O = a.oxd_wt[9] / 100, kwargs...) =
+    evaluate_widening(_melt_εII, a, TauII, T, mH2O)
+@inline compute_εII(a::GiordanoMeltViscosity, TauII::Quantity; T = 1K, mH2O = a.oxd_wt[9] / 100, kwargs...) =
+    first(_melt_εII(a, TauII, T, mH2O))
 
 """
-    compute_εII!(EpsII::AbstractArray{_T,N}, s::GiordanoMeltViscosity, TauII::AbstractArray{_T,N}; T, kwargs...)
+    compute_εII!(EpsII::AbstractArray{_T,N}, s::GiordanoMeltViscosity, TauII::AbstractArray{_T,N}; T, mH2O, kwargs...)
 """
 @inline function compute_εII!(
         EpsII::AbstractArray{_T, N},
         a::GiordanoMeltViscosity,
         TauII::AbstractArray;
         T = one(_T),
+        mH2O = a.oxd_wt[9] / 100,
         kwargs...,
     ) where {N, _T}
-    for i in each_argument_index(EpsII, TauII, T)
-        EpsII[i] = compute_εII(a, convert_precision(_T, TauII[i]); T = argument_at(T, i), kwargs...)
+    for i in each_argument_index(EpsII, TauII, T, mH2O)
+        EpsII[i] = compute_εII(a, convert_precision(_T, TauII[i]); T = argument_at(T, i), mH2O = argument_at(mH2O, i))
     end
     return nothing
 end
 
-@inline function dεII_dτII(a::GiordanoMeltViscosity, TauII::Quantity; T = 1K, mH2O = a.oxd_wt[9] / 100, kwargs...)
-    η = _giordano_η(a, T; mH2O)
-    return inv(2 * η)
-end
-
-@inline function dεII_dτII(a::GiordanoMeltViscosity, TauII; T = one(precision(a)), mH2O = a.oxd_wt[9] / 100, kwargs...)
-    η = _giordano_η(a, T; mH2O)
-    return inv(2 * η)
-end
+@inline dεII_dτII(a::GiordanoMeltViscosity, TauII; T = one(precision(a)), mH2O = a.oxd_wt[9] / 100, kwargs...) =
+    evaluate_widening(_melt_dεII_dτII, a, TauII, T, mH2O)
+@inline dεII_dτII(a::GiordanoMeltViscosity, TauII::Quantity; T = 1K, mH2O = a.oxd_wt[9] / 100, kwargs...) =
+    first(_melt_dεII_dτII(a, TauII, T, mH2O))
 
 """
     compute_τII(s::GiordanoMeltViscosity, EpsII; kwargs...)
 
 Returns second invariant of the stress tensor given a 2nd invariant of strain rate tensor
 """
-@inline function compute_τII(a::GiordanoMeltViscosity, EpsII; T = one(precision(a)), mH2O = a.oxd_wt[9] / 100, kwargs...)
-    η = _giordano_η(a, T; mH2O)
-    return 2 * η * EpsII
-end
-
-@inline function compute_τII(a::GiordanoMeltViscosity, EpsII::Quantity; T = 1K, mH2O = a.oxd_wt[9] / 100, kwargs...)
-    η = _giordano_η(a, T; mH2O)
-    return 2 * η * EpsII
-end
+@inline compute_τII(a::GiordanoMeltViscosity, EpsII; T = one(precision(a)), mH2O = a.oxd_wt[9] / 100, kwargs...) =
+    evaluate_widening(_melt_τII, a, EpsII, T, mH2O)
+@inline compute_τII(a::GiordanoMeltViscosity, EpsII::Quantity; T = 1K, mH2O = a.oxd_wt[9] / 100, kwargs...) =
+    first(_melt_τII(a, EpsII, T, mH2O))
 
 @inline function compute_τII!(
         TauII::AbstractArray{_T, N},
         a::GiordanoMeltViscosity,
         EpsII::AbstractArray;
         T = one(_T),
+        mH2O = a.oxd_wt[9] / 100,
         kwargs...,
     ) where {N, _T}
-    for i in each_argument_index(TauII, EpsII, T)
-        TauII[i] = compute_τII(a, convert_precision(_T, EpsII[i]); T = argument_at(T, i), kwargs...)
+    for i in each_argument_index(TauII, EpsII, T, mH2O)
+        TauII[i] = compute_τII(a, convert_precision(_T, EpsII[i]); T = argument_at(T, i), mH2O = argument_at(mH2O, i))
     end
     return nothing
 end
 
-@inline function dτII_dεII(a::GiordanoMeltViscosity, EpsII; T = one(precision(a)), mH2O = a.oxd_wt[9] / 100, kwargs...)
-    η = _giordano_η(a, T; mH2O)
-    return 2 * η
-end
-
-@inline function dτII_dεII(a::GiordanoMeltViscosity, EpsII::Quantity; T = 1K, mH2O = a.oxd_wt[9] / 100, kwargs...)
-    η = _giordano_η(a, T; mH2O)
-    return 2 * η
-end
+@inline dτII_dεII(a::GiordanoMeltViscosity, EpsII; T = one(precision(a)), mH2O = a.oxd_wt[9] / 100, kwargs...) =
+    _melt_dτII_dεII(a, EpsII, T, mH2O)
+@inline dτII_dεII(a::GiordanoMeltViscosity, EpsII::Quantity; T = 1K, mH2O = a.oxd_wt[9] / 100, kwargs...) =
+    _melt_dτII_dεII(a, EpsII, T, mH2O)
 
 # Print info
 function show(io::IO, g::GiordanoMeltViscosity)

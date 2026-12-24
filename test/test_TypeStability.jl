@@ -94,6 +94,15 @@ end
         @test_stable compute_τII(p, εII, args)
     end
 
+    @testset "Melt viscosities" begin
+        for p in (LinearMeltViscosity(), GiordanoMeltViscosity()), F in (Float64, Float32)
+            for args in ((; T = F(600)), (; T = F(1273), mH2O = F(0.03))), f in (compute_εII, compute_τII, dεII_dτII, dτII_dεII)
+                @test_stable f(p, F(1.0e6), args)
+            end
+            @test_stable compute_εII(p, F(1.0e6)Pa, (; T = F(1273)K))
+        end
+    end
+
     @testset "Non-linear Peierls creep" begin
         # NonLinearPeierlsCreep implements only the stress -> strain direction.
         p = SetNonLinearPeierlsCreep(NonLinearPeierls.dry_olivine_Mei_2010)
