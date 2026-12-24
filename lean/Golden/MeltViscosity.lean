@@ -35,18 +35,18 @@ def results (l : Law Float) : List Float :=
 /-- Laws 1 `LinearMeltViscosity` and 2 `GiordanoMeltViscosity`; the parameter sets are listed in
 `test/test_LeanMeltViscosity.jl`. `mH2O = -1` stands for the stored water content; the linear law has
 none. `B` and `pole` are `BT` and `CT` for the composition used. The temperatures lie on both sides
-of the poles and reach the floor of law 2. -/
+of the poles, below which the results are `NaN`, and reach the floor of law 2 with `AT < -6`. -/
 def meltViscosityCSV : String :=
   csv ["law", "set", "mH2O", "T", "B", "pole", "eta", "eps", "tau", "deps", "dtau"] <| Id.run do
     let mut rows := []
     for (set, p) in linearSets do
-      for T in [150.0, 700.0, 873.15, 1273.15, 1473.0, 1900.0] do
+      for T in [150.0, p.T0, 700.0, 873.15, 1273.15, 1473.0, 1900.0] do
         rows := rows ++ [[1.0, set, -1.0, T, p.B, p.T0] ++ results (.linear p T)]
     for (set, p) in giordanoSets do
       for m in [-1.0, 0.0, 0.01, 0.045, 1.0] do
         let mH2O := if m == -1.0 then p.oxd 8 / 100 else m
         let w := p.composition mH2O
-        for T in [150.0, 873.15, 1273.15, 1473.0, 1900.0, 2600.0] do
+        for T in [150.0, p.CT w, 873.15, 1273.15, 1473.0, 1900.0, 2600.0] do
           rows := rows ++ [[2.0, set, m, T, p.BT w, p.CT w] ++ results (.giordano p T mH2O)]
     return rows
 

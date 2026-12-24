@@ -38,14 +38,17 @@ include("lean_golden/common.jl")
             @test BT ≈ B rtol = RTOL
             @test CT ≈ pole rtol = RTOL
         end
-        @test dτII_dεII(p, ε̇; T, water...) / 2 ≈ eta rtol = RTOL
+        same(x, y) = isnan(y) ? isnan(x) : isapprox(x, y; rtol = RTOL)
+        @test isnan(eta) == (T <= pole)
+        @test same(dτII_dεII(p, ε̇; T, water...) / 2, eta)
         p_nd = nondimensionalize(p, CD)
         T_nd = nondimensionalize(T * K, CD)
         for ((f, x, u, v), y) in zip(laws, (eps, tau, deps, dtau))
-            @test f(p, x; T, water...) ≈ y rtol = RTOL
-            @test ustrip(v, f(p, x * u; T = T * K, water...)) ≈ y rtol = RTOL
+            @test same(f(p, x; T, water...), y)
+            @test same(ustrip(v, f(p, x * u; T = T * K, water...)), y)
+            T == pole && continue   # rounding decides on which side of the pole the scaled temperature lies
             y_nd = f(p_nd, nondimensionalize(x * u, CD); T = T_nd, water...)
-            @test ustrip(v, dimensionalize(y_nd, v, CD)) ≈ y rtol = RTOL
+            @test same(ustrip(v, dimensionalize(y_nd, v, CD)), y)
         end
     end
 end

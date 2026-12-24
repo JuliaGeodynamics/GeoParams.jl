@@ -1,6 +1,9 @@
 ### src/CreepLaw/MeltViscosity.jl => Linear.η, Giordano.η
 @inline _melt_temperature(x, T, u) = T
 
+### src/CreepLaw/MeltViscosity.jl => abovePole, Linear.η, vft
+@inline _above_pole(η, dT) = _plain(ustrip(dT)) > 0 ? η : η * precision_of(η)(NaN)
+
 ### src/CreepLaw/MeltViscosity.jl => Law.εII
 @inline function _melt_εII(a, TauII, args::Vararg{Any, N}) where {N}
     η = _melt_η(a, TauII, args...)
@@ -42,7 +45,7 @@ end
     Tc = precision_of(x)
     T = convert_precision(Tc, _melt_temperature(x, T, a.T0.unit))
     @unpack_like x Tc A, B, T0, η0 = a
-    return η0 * 10^(A + (B / (T - T0)))
+    return _above_pole(η0 * 10^(A + (B / (T - T0))), T - T0)
 end
 
 ### src/CreepLaw/MeltViscosity.jl => Law.εII
@@ -83,22 +86,25 @@ function GiordanoMeltViscosity(;
             bb = (159.56, -173.34, 72.13, 75.69, -38.98, -84.08, 141.54, -2.43, -0.91, 17.62) .* K,
             cc = (2.75, 15.72, 8.32, 10.2, -12.29, -99.54, 0.3) .* K,
             AT = -4.55NoUnits,
-            BT = 5515.26K,
-            CT = 489.21K,
+            BT = nothing,
+            CT = nothing,
             η0 = 1Pas
         )
+        isnothing(BT) && isnothing(CT) ||
+            throw(ArgumentError("GiordanoMeltViscosity: BT and CT are derived from the composition oxd_wt and cannot be set; got BT = $BT, CT = $CT"))
         check_melt_composition(oxd_wt, MW)
 
-        T = float(promote_type(map(typeof, oxd_wt)...))
-        BT, CT = calculate_BT_CT(convert(NTuple{9, T}, oxd_wt), MW, bb, cc)
-
         ATU = convert(GeoUnit, AT)
-        BTU = convert(GeoUnit, BT)
-        CTU = convert(GeoUnit, CT)
         η0U = convert(GeoUnit, η0)
 
         bbU = ntuple(i -> convert(GeoUnit, bb[i]), 10)
         ccU = ntuple(i -> convert(GeoUnit, cc[i]), 7)
+
+        # BT and CT carry the unit of the coefficients, also where these are nondimensional
+        T = float(promote_type(map(typeof, oxd_wt)...))
+        BT, CT = calculate_BT_CT(convert(NTuple{9, T}, oxd_wt), MW, unpack_vals(bbU), unpack_vals(ccU))
+        BTU = GeoUnit(BT, first(bbU).unit, first(bbU).isdimensional)
+        CTU = GeoUnit(CT, first(ccU).unit, first(ccU).isdimensional)
 
         T1 = eltype(bbU)
         T2 = eltype(ccU)
@@ -175,7 +181,7 @@ end
             (unpack_vals(Tc, a.bb), unpack_vals(Tc, a.cc))
         BT, CT = calculate_BT_CT(oxd_wt, convert_precision(Tc, a.MW), bb, cc)
     end
-    return η0 * exp10(max(-6, AT + BT / (T - CT)))
+    return _above_pole(η0 * exp10(max(-6, AT + BT / (T - CT))), T - CT)
 end
 
 ### src/CreepLaw/CreepLaw.jl => Linear.Valid, Giordano.Valid
