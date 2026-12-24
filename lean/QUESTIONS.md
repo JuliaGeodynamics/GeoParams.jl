@@ -291,3 +291,28 @@ settled, add `(ruled: <decision>)` to its `Ruling` field. Do not delete items.
   compressible material and `E` is that of an incompressible one.
 - Ruling: (ruled: B. Any two parameters determine the others, `ν = 1/2` only for
   `Kb = Inf`, and an inconsistent set throws an `ArgumentError`.)
+
+## PowerlawViscous: should the stress carry the factor 2 of the other viscous laws?
+
+- Julia: `src/CreepLaw/CreepLaw.jl`, docstring and `compute_τII` of `PowerlawViscous`
+- Reading A: `τ = η0 ε0 (ε / ε0)^n`, as the docstring says. The effective viscosity `τ / (2 ε)` at `ε0`
+  is `η0 / 2`.
+- Reading B: `η0` is the effective viscosity at `ε0`, so that `τ = 2 η0 ε0 (ε / ε0)^n`.
+- Modeled: A, in `Powerlaw.τII` and `simpleviscous-powerlaw-reference-viscosity`
+- Why: the code, the formula of the docstring and `test/test_CreepLaw.jl` agree on A. But the docstring
+  calls `η0` the "reference viscosity", and `LinearViscous` and `ArrheniusType` use `τ = 2 η ε`:
+  `compute_τII(PowerlawViscous(; η0 = 1e20Pa*s, n = 1), 1e-14)` is `1.0e6`, and
+  `compute_τII(LinearViscous(; η = 1e20Pa*s), 1e-14)` is `2.0e6`. B doubles every stress. The docstring
+  states the factor.
+- Ruling: open
+
+## MeltWeakening: which melt fraction does the wrapped law see when `ϕ` is omitted?
+
+- Julia: `src/CreepLaw/MeltWeakening.jl`, `compute_εII` and the other three functions, default `ϕ = 0`
+- Reading A: `ϕ = 0` is passed on, so the wrapped law is evaluated without melt.
+- Reading B: `ϕ` is not passed on, and the wrapped law uses its own default.
+- Modeled: A, in `MeltWeakening.no_melt`
+- Why: they differ only for a wrapped law that reads `ϕ` and has another default. The one in GeoParams
+  is `ViscosityPartialMelt_Costa_etal_2009`, with `ϕ = 1`, which the docstring of `MeltWeakening` excludes as
+  crystal-bearing magma. The docstring states A.
+- Ruling: open
