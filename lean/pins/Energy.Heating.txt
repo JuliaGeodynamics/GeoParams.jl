@@ -1,0 +1,124 @@
+### src/Density/Density.jl => radioactive
+function check_positive(p, names::Vararg{Symbol})
+    for name in names
+        v = getfield(p, name)
+        0 < NumValue(v) < Inf ||
+            throw(ArgumentError("$(nameof(typeof(p))) requires $name > 0; got $name = $(UnitValue(v))"))
+    end
+    return nothing
+end
+
+### src/Energy/RadioactiveHeat.jl => radioactive
+@with_kw_noshow struct ExpDepthDependentRadioactiveHeat{T, U, U1} <:
+    AbstractRadioactiveHeat{T}
+    H_0::GeoUnit{T, U} = 1.0e-6Watt / m^3
+    h_r::GeoUnit{T, U1} = 10.0e3m
+    z_0::GeoUnit{T, U1} = 0m
+
+    function ExpDepthDependentRadioactiveHeat{T, U, U1}(H_0, h_r, z_0) where {T, U, U1}
+        p = new{T, U, U1}(H_0, h_r, z_0)
+        check_positive(p, :h_r)
+        return p
+    end
+end
+
+### src/Energy/RadioactiveHeat.jl => radioactive
+_quantity(x::Number) = x
+_quantity(x::GeoUnit) = Value(x)
+
+# `h_r` and `z_0` share one unit type: lengths in the same unit are left alone, others are converted to m
+function _same_unit(h_r, z_0)
+    a, b = _quantity(h_r), _quantity(z_0)
+    dimension(a) == dimension(b) && dimension(a) in (NoDims, dimension(m)) ||
+        throw(ArgumentError("ExpDepthDependentRadioactiveHeat requires that h_r and z_0 both have length units or both be plain numbers; got h_r = $a, z_0 = $b"))
+    # a nondimensional GeoUnit cannot be converted by its unit
+    scaled = any(x -> x isa GeoUnit && !isdimensional(x), (h_r, z_0))
+    return unit(a) == unit(b) || scaled ? (h_r, z_0) : promote(a, b)
+end
+ExpDepthDependentRadioactiveHeat(H_0, h_r, z_0) =
+    promote_construct(ExpDepthDependentRadioactiveHeat, H_0, _same_unit(h_r, z_0)...)
+
+### src/Energy/RadioactiveHeat.jl => radioactive
+function (s::ExpDepthDependentRadioactiveHeat)(; z = 0, kwargs...)
+    Tc = precision_of(z)
+    @unpack_like z Tc H_0, z_0, h_r = s
+
+    H_r = H_0 * exp(-(z - z_0) / h_r)
+
+    return H_r
+end
+
+### src/Energy/Shearheating.jl => shearHeating
+@with_kw_noshow struct ConstantShearheating{T, U} <: AbstractShearheating{T}
+    Χ::GeoUnit{T, U} = 0.0 * NoUnits
+
+    function ConstantShearheating{T, U}(Χ) where {T, U}
+        p = new{T, U}(Χ)
+        0 ≤ NumValue(p.Χ) ≤ 1 ||
+            throw(ArgumentError("ConstantShearheating requires 0 ≤ Χ ≤ 1; got Χ = $(UnitValue(p.Χ))"))
+        return p
+    end
+end
+
+### src/Energy/Shearheating.jl => shearHeating
+@inline function compute_shearheating(s::ConstantShearheating, τ, ε, ε_el)
+    Tc = precision_of(τ)
+    @unpack_val Tc Χ = s
+    H_s = Χ * _compute_shearheating(τ, ε, ε_el)
+    return H_s
+end
+
+### src/Energy/Shearheating.jl => shearHeating
+@inline function compute_shearheating(s::AbstractShearheating{_T}, τ::Any, ε::Any) where {_T}
+    return compute_shearheating(s, τ, ε, nothing)
+end
+
+### src/Energy/Shearheating.jl => shearSum, sumList, entriesOf
+@inline function _compute_shearheating(τ, ε, ε_el)
+    check_components(τ, ε, ε_el)
+    return _contract(τ, ε, ε_el)
+end
+
+### src/Energy/Shearheating.jl => shearSum, sumList, entriesOf
+@inline function check_components(τ, ε, ε_el)
+    nτ, nε, nel = length(τ), length(ε), isnothing(ε_el) ? length(ε) : length(ε_el)
+    nτ == nε == nel || throw(
+        DimensionMismatch(lazy"shear heating requires the same number of components in τ, ε and ε_el; got $nτ, $nε and $nel")
+    )
+    return nothing
+end
+
+### src/Energy/Shearheating.jl => shearVoigt2, expand2, voigt2
+const Voigt2D = Tuple{Any, Any, Any}
+
+### src/Energy/Shearheating.jl => shearVoigt3, expand3, voigt3
+const Voigt3D = Tuple{Any, Any, Any, Any, Any, Any}
+
+### src/Energy/Shearheating.jl => shearVoigt2, expand2, voigt2
+@inline _full_tensor(x::Voigt2D) = (x..., x[3])
+
+### src/Energy/Shearheating.jl => shearVoigt3, expand3, voigt3
+@inline _full_tensor(x::Voigt3D) = (x..., x[4], x[5], x[6])
+
+### src/Energy/Shearheating.jl => shearVoigt2, shearVoigt3
+@inline _full_tensor(::Nothing) = nothing
+
+### src/Energy/Shearheating.jl => shearVoigt2, expand2, voigt2
+@inline _compute_shearheating(τ::Voigt2D, ε::Voigt2D, ε_el::Union{Nothing, Voigt2D}) =
+    _contract(_full_tensor(τ), _full_tensor(ε), _full_tensor(ε_el))
+
+### src/Energy/Shearheating.jl => shearVoigt3, expand3, voigt3
+@inline _compute_shearheating(τ::Voigt3D, ε::Voigt3D, ε_el::Union{Nothing, Voigt3D}) =
+    _contract(_full_tensor(τ), _full_tensor(ε), _full_tensor(ε_el))
+
+### src/Energy/Shearheating.jl => shearSum, sumList, entriesOf
+@inline _contract(τ, ε, ::Nothing) = sum(τi * εi for (τi, εi) in zip(τ, ε))
+
+### src/Energy/Shearheating.jl => shearSum, sumList, entriesOf
+@inline _contract(τ, ε, ε_el) = sum(τi * (εi - εi_el) for (τi, εi, εi_el) in zip(τ, ε, ε_el))
+
+### src/Energy/Shearheating.jl => shearSum, sumList, entriesOf
+@inline _contract(τ::Tuple, ε::Tuple, ::Nothing) = +(map(*, τ, ε)...)
+
+### src/Energy/Shearheating.jl => shearSum, sumList, entriesOf
+@inline _contract(τ::Tuple, ε::Tuple, ε_el::Tuple) = +(map((τi, εi, εi_el) -> τi * (εi - εi_el), τ, ε, ε_el)...)

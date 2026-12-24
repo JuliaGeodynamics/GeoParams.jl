@@ -882,3 +882,250 @@ end
         @test allocations(s, xs) == 0
     end
 end
+
+@testset "energy laws: documented domains" begin
+    # constructors reject parameters outside the documented or meaningful range
+    for Χ in (-0.1, 1.1, NaN)
+        @test_throws "0 ≤ Χ ≤ 1" ConstantShearheating(Χ)
+        @test_throws "0 ≤ Χ ≤ 1" ConstantShearheating(; Χ = Χ * NoUnits)
+    end
+    @test ConstantShearheating(1).Χ.val == 1.0
+    for x in (0.0, -1.0, NaN, Inf)
+        @test_throws "h_r > 0" ExpDepthDependentRadioactiveHeat(; h_r = x * m)
+        @test_throws "molmass > 0" T_HeatCapacity_Whittington(; molmass = x * kg / mol)
+        @test_throws "ΔTg > 0" T_HeatCapacity_Moitra_smoothed(; ΔTg = x * K)
+    end
+    # each constructor still accepts plain numbers and fields
+    for law in (T_HeatCapacity_Whittington(), T_HeatCapacity_Moitra_smoothed(), ExpDepthDependentRadioactiveHeat(), ConstantShearheating(0.5))
+        fields = ntuple(i -> getfield(law, i), fieldcount(typeof(law)))
+        rebuilt = typeof(law).name.wrapper(fields...)
+        @test rebuilt === law
+        CD = GEO_units()
+        @test all(NumValue(getfield(dimensionalize(nondimensionalize(law, CD), CD), i)) ≈ NumValue(fields[i]) for i in eachindex(fields))
+    end
+end
+
+@testset "latent heat with units" begin
+    for Cp in (ConstantHeatCapacity(), T_HeatCapacity_Whittington())
+        law = Latent_HeatCapacity(; Cp)
+        plain = compute_heatcapacity(law, (; T = 900.0, dϕdT = 1.0e-3))
+        @test ustrip(J / kg / K, compute_heatcapacity(law, (; T = 900.0K, dϕdT = 1.0e-3 / K))) ≈ plain
+        @test ustrip(J / kg / K, compute_heatcapacity(law, (; T = 900.0K))) ≈ compute_heatcapacity(law, (; T = 900.0))
+        @test compute_heatcapacity(law, (; T = 900.0)) == compute_heatcapacity(Cp, (; T = 900.0))
+        @test (@inferred compute_heatcapacity(law, (; T = 900.0f0, dϕdT = 1.0f-3))) isa Float32
+        @test (@inferred compute_heatcapacity(law, (; T = 900.0f0))) isa Float32
+    end
+end
+
+@testset "three-phase heat capacity without melt" begin
+    law = ThreePhase_HeatCapacity()
+    args = (; T = 1100.0, P = 1.0e6)
+    ρg = compute_density(law.ρ.ρgas, args)
+    cpx = compute_heatcapacity(law.Cpsolid, args)
+    for i in 0:100
+        ϕ_gas, ϕ_x = i / 100, (100 - i) / 100   # 1 - 0.9 - 0.1 is below zero in floating point
+        @test compute_heatcapacity(law, (; args..., ϕ_gas, ϕ_x)) ≈
+            (ϕ_x * 2600 * cpx + ϕ_gas * ρg * 3880) / (ϕ_x * 2600 + ϕ_gas * ρg)
+    end
+    @test isnan(compute_heatcapacity(law, (; args..., ϕ_gas = 0.2, ϕ_x = 0.9)))
+end
+
+@testset "enthalpy of a law without a low-temperature branch" begin
+    for law in (T_HeatCapacity_Moitra(; Tg = 0.0K), T_HeatCapacity_Whittington(; Tcutoff = 0.0K))
+        h(T) = compute_enthalpy(law, (; T))
+        @test isfinite(h(900.0))
+        @test FD.derivative(h, 900.0) ≈ compute_heatcapacity(law, (; T = 900.0))
+        @test ustrip(J / kg, compute_enthalpy(law, (; T = 900.0K))) ≈ h(900.0)
+        @test (@inferred compute_enthalpy(law, (; T = 900.0f0))) isa Float32
+    end
+end
+
+@testset "radioactive heat call forms" begin
+    law = ExpDepthDependentRadioactiveHeat()
+    H = 1.0e-6 * exp(-1)
+    @test ustrip(Watt / m^3, compute_radioactive_heat(law, (; z = 1.0e4m))) ≈ H
+    @test ustrip(Watt / m^3, compute_radioactive_heat(law, (; z = 10.0km))) ≈ H
+    @test compute_radioactive_heat(law; z = 1.0e4, T = 900.0) ≈ H
+    @test compute_radioactive_heat(law, [0, 10000]) ≈ [1.0e-6, H]
+    @test compute_radioactive_heat(law, [0.0f0, 1.0f4]) isa Vector{Float32}
+    @test law([0.0, 1.0e4], (; T = 900.0)) ≈ [1.0e-6, H]
+end
+
+@testset "shear heating: Voigt tuples and component counts" begin
+    law = ConstantShearheating(1.0)
+    # full contractions of τ and of ε - ε_el, where each shear component counts twice
+    τ2, ε2, e2 = (1.0, 2.0, 3.0), (0.5, 1.0, 1.5), (0.1, 0.2, 0.3)
+    τ3, ε3, e3 = (1.0, 2.0, 3.0, 4.0, 5.0, 6.0), (0.5, 1.0, 1.5, 2.0, 2.5, 3.0), (0.1, 0.2, 0.3, 0.4, 0.5, 0.6)
+    twice(τ, ε, w) = sum(w .* τ .* ε)
+    allocations(l::L, xs::X) where {L, X} = @allocated compute_shearheating(l, xs...)
+    for (τ, ε, e, w) in ((τ2, ε2, e2, (1, 1, 2)), (τ3, ε3, e3, (1, 1, 1, 2, 2, 2)))
+        # entries of different types, in any of the arguments
+        mixed(x) = (Float32(x[1]), Base.tail(x)...)
+        whole = (Int.(τ)[1], Base.tail(τ)...)
+        for t in (τ, mixed(τ), whole), r in (ε, mixed(ε))
+            @test (@inferred compute_shearheating(law, t, r)) ≈ twice(τ, ε, w)
+            for el in (e, mixed(e))
+                @test (@inferred compute_shearheating(law, t, r, el)) ≈ twice(τ, ε .- e, w) rtol = 1.0e-6
+                allocations(law, (t, r, el))
+                @test allocations(law, (t, r, el)) == 0
+            end
+        end
+        # derivatives with respect to one stress or strain-rate component
+        n = length(τ)
+        for i in 1:n
+            at(x, v) = ntuple(j -> j == i ? v : x[j], n)
+            @test FD.derivative(v -> compute_shearheating(law, at(τ, v), ε), τ[i]) ≈ w[i] * ε[i]
+            @test FD.derivative(v -> compute_shearheating(law, τ, at(ε, v), e), ε[i]) ≈ w[i] * τ[i]
+        end
+        # arrays with different element types
+        fields(x) = ntuple(j -> fill(j == 1 ? Float32(x[j]) : x[j], 4), n)
+        H_s = zeros(4)
+        compute_shearheating!(H_s, law, fields(τ), fields(ε))
+        @test all(≈(twice(τ, ε, w)), H_s)
+        compute_shearheating!(H_s, law, fields(τ), fields(ε), fields(e))
+        @test all(≈(twice(τ, ε .- e, w); rtol = 1.0e-6), H_s)
+        inplace(H, l, t, r, el) = @allocated compute_shearheating!(H, l, t, r, el)
+        inplace(H_s, law, fields(τ), fields(ε), fields(e))
+        @test inplace(H_s, law, fields(τ), fields(ε), fields(e)) == 0
+    end
+    @test FD.derivative(x -> compute_shearheating(law, (1.0, 2.0, x), (1.0, 1.0, 1.0)), 3.0) == 2
+
+    # any container other than a tuple holds all components
+    @test compute_shearheating(law, SA[1.0, 2.0, 3.0], SA[1.0, 1.0, 1.0]) == 6
+    # tuples of all components may also have entries of different types
+    @test (@inferred compute_shearheating(law, (1.0f0, 2.0, 2.0, 3.0), (1, 1.0, 1.0, 1.0))) == 8
+
+    # every argument has the same number of components
+    three, four = (1.0, 2.0, 3.0), (1.0, 1.0, 1.0, 1.0)
+    message = "same number of components"
+    for convert in (identity, SVector, collect)
+        a, b = convert(three), convert(four)
+        @test_throws message compute_shearheating(law, a, b)
+        @test_throws message compute_shearheating(law, b, a)
+        @test_throws message compute_shearheating(law, a, b, b)
+        @test_throws message compute_shearheating(law, b, b, a)
+        @test_throws DimensionMismatch compute_shearheating(law, a, b)
+    end
+    @test_throws message compute_shearheating(law, (1.0,), four)
+    allocations(law, (SVector(four), SVector(four)))
+    @test allocations(law, (SVector(four), SVector(four))) == 0
+end
+
+@testset "smoothed glass transition far from Tg" begin
+    for (FT, ΔTg) in ((Float32, 20.0), (Float64, 20.0), (Float64, 0.5), (Float64, 1.0e-3), (Float32, 1.0e-3))
+        law = T_HeatCapacity_Moitra_smoothed(; ΔTg = ΔTg * K)
+        stepped = T_HeatCapacity_Moitra()
+        cp(l) = T -> compute_heatcapacity(l, (; T))
+        for T in FT.((298, 300, 600, 1400, 2000))
+            @test cp(law)(T) ≈ cp(stepped)(T)
+            @test (@inferred FD.derivative(cp(law), T)) isa FT
+            @test FD.derivative(cp(law), T) ≈ FD.derivative(cp(stepped), T)
+        end
+    end
+    # inside the transition the derivative is that of the documented formula
+    law = T_HeatCapacity_Moitra_smoothed()
+    glass(T) = 2020 - 0.133T + 4.54e6 / T^2 - 21100 / sqrt(T)
+    melt(T) = 2150 - 0.5T
+    H(T) = 1 / (1 + exp(-4 * (T - 1000) / 20))
+    documented(T) = (1 - H(T)) * glass(T) + H(T) * melt(T)
+    for T in (960.0, 990.0, 1000.0, 1005.0, 1040.0)
+        @test compute_heatcapacity(law, (; T)) ≈ documented(T)
+        @test FD.derivative(T -> compute_heatcapacity(law, (; T)), T) ≈ FD.derivative(documented, T)
+        @test ustrip(J / kg / K, compute_heatcapacity(law, (; T = T * K))) ≈ documented(T)
+    end
+end
+
+@testset "depth-dependent radioactive heat: units and precision of the arguments" begin
+    H(law, z) = compute_radioactive_heat(law, (; z))
+    default = ExpDepthDependentRadioactiveHeat()
+    # lengths in different units are stored in m
+    for law in (
+            ExpDepthDependentRadioactiveHeat(; h_r = 10km),
+            ExpDepthDependentRadioactiveHeat(; h_r = 10.0f3m),
+            ExpDepthDependentRadioactiveHeat(1.0e-6Watt / m^3, 10km, 0m),
+            ExpDepthDependentRadioactiveHeat(1.0f-6Watt / m^3, 10.0e3m, 0m),
+        )
+        @test (law.h_r.val, law.h_r.unit) == (1.0e4, m)
+        @test H(law, 5.0e3) ≈ H(default, 5.0e3)
+        @test H(law, 5.0km) ≈ H(default, 5.0km)
+    end
+    offset = ExpDepthDependentRadioactiveHeat(; h_r = 10km, z_0 = 500m)
+    @test H(offset, 5.0e3) ≈ 1.0e-6 * exp(-0.45)
+    # one unit is kept
+    @test ExpDepthDependentRadioactiveHeat(; h_r = 10km, z_0 = 0km).h_r.unit == km
+    @test ExpDepthDependentRadioactiveHeat(1.0f-6, 1.0f4, 0.0f0) isa ExpDepthDependentRadioactiveHeat{Float32}
+    @test ExpDepthDependentRadioactiveHeat(1.0e-6, 10000, 0).h_r.val == 1.0e4
+    # GeoUnits convert like the quantities they hold, also next to one
+    H_0 = GeoUnit(1.0e-6Watt / m^3)
+    for lengths in ((GeoUnit(10km), GeoUnit(500m)), (GeoUnit(10km), 500m), (10km, GeoUnit(500m)), (GeoUnit(10.0f0km), GeoUnit(500.0m)))
+        law = ExpDepthDependentRadioactiveHeat(H_0, lengths...)
+        @test (law.h_r.val, law.h_r.unit, law.z_0.val, law.z_0.unit) == (1.0e4, m, 500.0, m)
+        @test law.h_r.isdimensional
+    end
+    @test ExpDepthDependentRadioactiveHeat(H_0, GeoUnit(10km), GeoUnit(1km)).z_0.unit == km
+    scaled = nondimensionalize(default, GEO_units())
+    @test ExpDepthDependentRadioactiveHeat(scaled.H_0, scaled.h_r, scaled.z_0) === scaled
+    @test_throws "accepts arguments of types" ExpDepthDependentRadioactiveHeat(scaled.H_0, scaled.h_r, GeoUnit(1km))
+    # a plain number next to a length has no unit to convert from
+    message = "both have length units or both be plain numbers"
+    @test_throws message ExpDepthDependentRadioactiveHeat(; h_r = 10000)
+    @test_throws message ExpDepthDependentRadioactiveHeat(; z_0 = 500.0)
+    @test_throws message ExpDepthDependentRadioactiveHeat(; h_r = 10K)
+    @test_throws message ExpDepthDependentRadioactiveHeat(H_0, GeoUnit(1.0e4), GeoUnit(0m))
+    @test_throws ArgumentError ExpDepthDependentRadioactiveHeat(; h_r = 10000)
+    @test_throws "h_r > 0" ExpDepthDependentRadioactiveHeat(; h_r = -10km)
+    @test compute_radioactive_heat(default, [0.0], (; T = 900.0)) ≈ [1.0e-6]
+end
+
+@testset "shear heating in-place for material parameters" begin
+    materials = (
+        SetMaterialParams(; Phase = 1, ShearHeat = ConstantShearheating(1.0)),
+        SetMaterialParams(; Phase = 2, ShearHeat = ConstantShearheating(0.5)),
+        SetMaterialParams(; Phase = 3, Density = ConstantDensity()),
+    )
+    fields(x) = map(v -> v .* [1.0 2.0; 3.0 4.0], x)
+    τ, ε, ε_el = fields((1.0, 2.0, 3.0)), fields((1.0, 1.0, 1.0)), fields((0.1, 0.1, 0.1))
+    phases = [1 2; 3 1]
+    ratios = zeros(2, 2, 3)
+    ratios[:, :, 1] .= 0.25
+    ratios[:, :, 2] .= 0.75
+    allocations(H, xs::X) where {X} = @allocated compute_shearheating!(H, xs...)
+    for elastic in ((), (ε_el,))
+        at(x, I) = map(y -> y[I], x)
+        scalar(I, xs...) = compute_shearheating(xs..., at(τ, I), at(ε, I), map(x -> at(x, I), elastic)...)
+        H = zeros(2, 2)
+        for xs in ((materials[1],), (materials[3],), (materials, phases), (collect(materials), phases), (materials, ratios))
+            fill!(H, NaN)
+            @test compute_shearheating!(H, xs..., τ, ε, elastic...) === nothing
+            for I in CartesianIndices(H)
+                expected = length(xs) == 1 ? scalar(I, xs...) :
+                    xs[2] === phases ? scalar(I, materials, phases[I]) :
+                    scalar(I, materials, Tuple(ratios[I, :]))
+                @test H[I] ≈ expected
+            end
+            xs[1] isa Vector && continue
+            args = (xs..., τ, ε, elastic...)
+            allocations(H, args)
+            @test allocations(H, args) == 0
+        end
+    end
+    H = zeros(2, 2)
+    @test_throws "one dimension more" compute_shearheating!(H, materials, ratios[:, :, 1], τ, ε)
+    # the same error as for the pointwise call
+    law, message = ConstantShearheating(1.0), "same number of components"
+    @test_throws message compute_shearheating!(H, law, τ, ε[1:2])
+    @test_throws message compute_shearheating!(H, law, τ, ε, ε_el[1:2])
+    @test_throws message compute_shearheating!(H, law, τ[1:2], ε, ε_el)
+    @test_throws message compute_shearheating!(H, materials, phases, τ, ε[1:2])
+    @test_throws DimensionMismatch compute_shearheating!(H, materials[1], τ, ε[1:2])
+end
+
+@testset "equations of the energy laws" begin
+    equation(law) = string(param_info(law).Equation)
+    @test occursin(raw"C_p + Q_L \frac{\partial \phi}{\partial T}", equation(Latent_HeatCapacity()))
+    @test occursin(raw"H_0 \exp(", equation(ExpDepthDependentRadioactiveHeat()))
+    @test startswith(strip(equation(ConstantShearheating()), '\$'), raw"H_s = \Chi")
+    for law in (Latent_HeatCapacity(), ExpDepthDependentRadioactiveHeat(), ConstantShearheating())
+        @test !occursin("\\\\", equation(law)) && !occursin(raw"\H", equation(law))
+    end
+end

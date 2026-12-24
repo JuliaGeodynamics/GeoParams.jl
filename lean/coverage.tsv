@@ -19,14 +19,14 @@ src/CreepLaw/NonLinearPeierlsCreep.jl	modeled	CreepLaw.Peierls; not modeled: der
 src/CreepLaw/PeierlsCreep.jl	modeled	CreepLaw.Peierls; not modeled: derivatives
 src/CreepLaw/Suspension.jl	excluded: not yet modeled (WP3.2)	
 src/CreepLaw/VolumeBoundaryDiffusionCreep.jl	modeled	CreepLaw.VolumeBoundaryDiffusion
-src/Density/Density.jl	modeled	Density.EquationOfState; not modeled: ConstantDensity, Vector_Density; not yet modeled: PT_Density, Compressible_Density, T_Density, MeltDependent_Density, BubbleFlow_Density, GasPyroclast_Density, ThreePhase_Density (WP3.4)
+src/Density/Density.jl	modeled	Density.EquationOfState, Energy.HeatCapacity, Energy.Heating; not modeled: ConstantDensity, Vector_Density; not yet modeled: PT_Density, Compressible_Density, T_Density, MeltDependent_Density, BubbleFlow_Density, GasPyroclast_Density, ThreePhase_Density (WP3.4)
 src/Elasticity/Elasticity.jl	modeled	Elasticity; not modeled: compute_p, volumetric derivatives, effective strain rate
 src/Energy/Conductivity.jl	modeled	Energy.Conductivity; not modeled: ConstantConductivity
 src/Energy/Energy.jl	excluded: no constitutive law	
-src/Energy/HeatCapacity.jl	excluded: not yet modeled (WP3.6)	
+src/Energy/HeatCapacity.jl	modeled	Energy.HeatCapacity; not modeled: ConstantHeatCapacity, Vector_HeatCapacity, enthalpy of phase diagrams
 src/Energy/LatentHeat.jl	excluded: constant value	
-src/Energy/RadioactiveHeat.jl	excluded: not yet modeled (WP3.6)	
-src/Energy/Shearheating.jl	excluded: not yet modeled (WP3.6)	
+src/Energy/RadioactiveHeat.jl	modeled	Energy.Heating; not modeled: ConstantRadioactiveHeat
+src/Energy/Shearheating.jl	modeled	Energy.Heating
 src/Fragmentation/Fragmentation.jl	excluded: not yet modeled	
 src/Fugacity/WaterFugacity.jl	excluded: not yet modeled	
 src/GeoParams.jl	excluded: no constitutive law	
