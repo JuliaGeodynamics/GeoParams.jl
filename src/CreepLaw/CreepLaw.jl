@@ -96,6 +96,24 @@ end
 @inline simplify_rate(x::Quantity{<:Any, dimension(1 / s)}) = uconvert(s^-1, x)
 @inline simplify_rate(x::Quantity{<:Any, dimension(1 / (Pa * s))}) = uconvert(Pa^-1 * s^-1, x)
 
+# Result `x` of a power law `a` in the unit `u`. Unitful turns a floating-point exponent into a rational one that is not
+# exact, so the exponents in the dimension of `x` are off by rounding: about 1e-16, or 1e-7 for Float32 parameters. The
+# tolerance is far below the last digit of published exponents, so units of `A` that do not fit the law throw.
+@inline function result_in_unit(a, x, u)
+    residual = dimension(x) / dimension(u)
+    all(d -> abs(d.power) <= 1.0e-4, Units.dimension_types(residual)) || throw_result_dimension(a, x, u)
+    return ustrip(uconvert(u * upreferred(residual), x)) * u
+end
+
+@noinline function throw_result_dimension(a, x, u)
+    throw(
+        ArgumentError(
+            "$(nameof(typeof(a))) \"$(unsafe_string(a.Name))\" gives a result of dimension $(dimension(x)) instead of " *
+                "$(dimension(u)); check the units of its parameters, in particular of A, and of the arguments"
+        )
+    )
+end
+
 # Newton steps on the derivatives that a Dual root x carries, for nested Duals up to second order; its value stays.
 # `f(x)` returns the residual and its slope.
 @inline correct_partials(f::F, x) where {F} = x

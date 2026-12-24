@@ -1058,3 +1058,73 @@ end
     @test compute_τII(law, 0.0 / s; T = 50.0K) === 0.0Pa
     @test compute_τII(law, 1.0e-15; T = 50.0) == Inf
 end
+
+@testset "units of the power-law creep results" begin
+    G = GeoParams
+    functions = (
+        (compute_εII, 1.0e8, Pa, s^-1), (compute_τII, 1.0e-15, s^-1, Pa),
+        (dεII_dτII, 1.0e8, Pa, Pa^-1 * s^-1), (dτII_dεII, 1.0e-15, s^-1, Pa * s),
+    )
+    database(M, L) = [
+        first(getfield(M, name)()) for name in names(M; all = true)
+            if !startswith(string(name), "#") && getfield(M, name) isa Function &&
+            hasmethod(getfield(M, name), Tuple{}) && name ∉ (:eval, :include) && first(getfield(M, name)()) isa L
+    ]
+    # `f` is a pressure, except in laws whose `A` has the unit of a law without fugacity: a water content.
+    function fugacity_unit(law)
+        pressures = -only(d.power for d in typeof(G.Unitful.dimension(law.A.unit)).parameters[1] if G.Unitful.name(d) == :Mass)
+        return isapprox(pressures, law.n.val + law.r.val; atol = 1.0e-6) ? Pa : NoUnits
+    end
+
+    @testset "$(nameof(L))" for (M, L, transform, N) in (
+            (G.Dislocation, DislocationCreep, Transform_DislocationCreep, 75),
+            (G.Diffusion, DiffusionCreep, Transform_DiffusionCreep, 23),
+            (G.GBS, GrainBoundarySliding, Transform_GrainBoundarySliding, 6),
+        )
+        laws = database(M, L)
+        @test length(laws) >= N
+        problems = String[]
+        for raw in laws
+            si = transform(raw)
+            args = (; T = 1500.0, P = 1.0e8, d = 1.0e-3, f = 1.0e6)
+            uf = hasproperty(raw, :r) ? fugacity_unit(raw) : NoUnits
+            uargs = (; T = 1500.0K, P = 1.0e8Pa, d = 1.0e-3m, f = 1.0e6 * uf)
+            for law in (raw, si), (f, x, ux, uy) in functions
+                y = f(law, x * ux; uargs...)
+                unit(y) == uy && isapprox(ustrip(uconvert(uy, y)), f(si, x; args...); rtol = 1.0e-12) ||
+                    push!(problems, "$f of $(unsafe_string(raw.Name)): unit $(unit(y) == uy)")
+            end
+        end
+        @test isempty(problems)
+    end
+
+    @testset "Float32" begin
+        for law in (
+                DislocationCreep(; n = 2.9f0NoUnits, A = 1.5f-20Pa^(-29 // 10) / s, E = 4.76f5J / mol, V = 6.0f-6m^3 / mol, R = 8.3145f0J / mol / K),
+                SetDislocationCreep(G.Dislocation.diabase_Caristan_1982),
+            )
+            for (f, x, ux, uy) in functions
+                y = f(law, Float32(x) * ux; T = 1500.0f0K, P = 0.0f0Pa)
+                @test unit(y) == uy
+                @test ustrip(y) isa Float32
+                @test ustrip(y) ≈ f(law, x; T = 1500.0, P = 0.0) rtol = 1.0e-4
+            end
+        end
+    end
+
+    @testset "inconsistent units" begin
+        uargs = (; T = 1500.0K, P = 0.0Pa)
+        laws = (
+            DislocationCreep(; Name = "wrong", n = 3, A = 1.0e-20Pa^-2 / s),
+            DiffusionCreep(; Name = "wrong", n = 1, p = -3, A = 1.0e-20Pa^-1 * m^2 / s),
+            GrainBoundarySliding(; Name = "wrong", n = 3, p = -2, A = 1.0e-20Pa^-3 * m^3 / s),
+        )
+        for law in laws, (f, x, ux, _) in functions
+            @test_throws "$(nameof(typeof(law))) \"wrong\" gives a result of dimension" f(law, x * ux; uargs...)
+            @test_throws ArgumentError f(law, x * ux; uargs...)
+        end
+        # an exponent that differs from that in the unit of `A` by a digit of the literature values
+        law = DislocationCreep(; n = 3.05, A = 1.0e-20Pa^-3.04 / s)
+        @test_throws "check the units" compute_εII(law, 1.0e8Pa; uargs...)
+    end
+end
