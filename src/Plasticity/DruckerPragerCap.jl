@@ -16,7 +16,11 @@ strength `pT`. The yield function ``F`` and plastic flow potential ``Q`` are
 ```math
     Q = \\tau_{II} - k_q P - \\text{const} \\quad\\text{or}\\quad b\\left(\\sqrt{\\tau_{II}^2 + (P-p_q)^2} - R_f\\right)
 ```
-where the first form is the shear branch and the second the tensile cap. As in [`DruckerPrager`](@ref),
+where the first form is the shear branch and the second the tensile cap. The shear branch of ``F`` applies where
+``\\tau_{II}(p_y - p_d) ≥ \\tau_d(p_y - P)``, with ``(p_d, \\tau_d)`` the delimiter point at which the line and the
+circle ``F = 0`` meet. On the yield surface the branch thus changes at ``P = p_d``; elsewhere the pressure at which it
+changes depends on ``\\tau_{II}``. The branches of ``Q`` are separated in the same way, with ``p_q`` in place of
+``p_y``. As in [`DruckerPrager`](@ref),
 plastic strain rate is ``\\dot{\\varepsilon}^{pl}_{ij} = \\dot{\\lambda}\\,\\partial Q/\\partial \\sigma_{ij}``,
 with `η_vp` providing Duvaut-Lions (Duretz-type) viscoplastic regularisation.
 
