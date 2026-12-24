@@ -1014,30 +1014,19 @@ Dimensionalizes a material parameter structure (e.g., Density, CreepLaw)
 @generated function dimensionalize(
         MatParam::AbstractMaterialParam, g::Union{GeoUnits, Nothing}
     )
-    fields = fieldnames(MatParam)
-    N = length(fields)
+    Keys = fieldnames(MatParam)
+    N = length(Keys)
+    # All fields are replaced at once: constructors may reject a mix of dimensional and
+    # nondimensional fields.
     return quote
         Base.@_inline_meta
-        Base.@nexprs $N i ->
-        MatParam = begin
-            field = $(fields)[i]
-            _dimensionalize(MatParam, getfield(MatParam, field), g, field)
-        end
-        return MatParam   # needed so zero-field structs (e.g. NoSoftening) return the struct, not `nothing`
+        Vals = Base.@ntuple $N i -> _dimensionalize(getfield(MatParam, $Keys[i]), g)
+        strip_type_parameters(MatParam)(Vals...)
     end
 end
 
-@inline function _dimensionalize(
-        MatParam, z::Union{GeoUnit, AbstractMaterialParam}, g::Union{GeoUnits, Nothing}, param
-    )
-    # non-dimensionalize:
-    z = dimensionalize(z, g)
-    # Replace field (using Setfield package):
-    MatParam = set(MatParam, Setfield.PropertyLens{param}(), z)
-    return MatParam
-end
-
-@inline _dimensionalize(MatParam, ::Any, ::Any, ::Any) = MatParam
+@inline _dimensionalize(z::Union{GeoUnit, AbstractMaterialParam}, g::Union{GeoUnits, Nothing}) = dimensionalize(z, g)
+@inline _dimensionalize(z, ::Any) = z
 
 """
     Dimensionalize(phase_mat::MaterialParams, g::GeoUnits{TYPE})
