@@ -20,6 +20,9 @@ class Scalar (α : Type) extends Add α, Sub α, Mul α, Div α, Neg α, Inv α,
   log : α → α
   sin : α → α
   cos : α → α
+  acos : α → α
+  /-- Real cube root, odd in its argument. -/
+  cbrt : α → α
   /-- `iszero(x)` -/
   isZero : α → Bool
   /-- `x < y` -/
@@ -43,6 +46,8 @@ noncomputable instance instScalarReal : Scalar ℝ where
   log := Real.log
   sin := Real.sin
   cos := Real.cos
+  acos := Real.arccos
+  cbrt x := if x < 0 then -(-x) ^ (1 / 3 : ℝ) else x ^ (1 / 3 : ℝ)
   isZero x := decide (x = 0)
   lt x y := decide (x < y)
   le x y := decide (x ≤ y)
@@ -56,6 +61,17 @@ namespace Scalar
 @[simp] theorem sqrt_real : (sqrt : ℝ → ℝ) = Real.sqrt := rfl
 @[simp] theorem sin_real : (sin : ℝ → ℝ) = Real.sin := rfl
 @[simp] theorem cos_real : (cos : ℝ → ℝ) = Real.cos := rfl
+@[simp] theorem acos_real : (acos : ℝ → ℝ) = Real.arccos := rfl
+
+/-- `cbrt` is the real cube root. -/
+theorem cbrt_real_pow (x : ℝ) : (cbrt x : ℝ) ^ 3 = x := by
+  have h : ∀ y : ℝ, 0 ≤ y → (y ^ (1 / 3 : ℝ)) ^ 3 = y := fun y hy => by
+    rw [← Real.rpow_natCast, ← Real.rpow_mul hy]; norm_num
+  change (if x < 0 then -(-x) ^ (1 / 3 : ℝ) else x ^ (1 / 3 : ℝ)) ^ 3 = x
+  split_ifs with hx
+  · rw [neg_pow, h (-x) (by linarith)]; ring
+  · exact h x (not_lt.1 hx)
+
 @[simp] theorem log_real : (log : ℝ → ℝ) = Real.log := rfl
 @[simp] theorem isZero_real (x : ℝ) : isZero x = decide (x = 0) := rfl
 @[simp] theorem lt_real (x y : ℝ) : lt x y = decide (x < y) := rfl
@@ -79,6 +95,8 @@ instance : Scalar Float where
   log := Float.log
   sin := Float.sin
   cos := Float.cos
+  acos := Float.acos
+  cbrt := Float.cbrt
   isZero x := x == 0.0
   lt x y := x < y
   le x y := x <= y
