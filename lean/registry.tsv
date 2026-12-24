@@ -13,6 +13,7 @@ meltfraction-assimilation-symmetry	MeltFraction	proven	GeoParamsSpec.MeltFractio
 meltfraction-assimilation-unbounded	MeltFraction	proven	GeoParamsSpec.MeltFraction.assimilation_unbounded
 meltfraction-bounds-outside	MeltFraction	proven	GeoParamsSpec.MeltFraction.bounded_laws_outside
 meltfraction-caricchi-bounds-inactive	MeltFraction	proven	GeoParamsSpec.MeltFraction.caricchi_bounds_inactive
+meltfraction-caricchi-decreasing	MeltFraction	proven	GeoParamsSpec.MeltFraction.caricchi_strictAnti
 meltfraction-caricchi-derivative	MeltFraction	proven	GeoParamsSpec.MeltFraction.caricchi_hasDerivAt
 meltfraction-caricchi-formula	MeltFraction	proven	GeoParamsSpec.MeltFraction.caricchi_formula
 meltfraction-caricchi-increasing	MeltFraction	proven	GeoParamsSpec.MeltFraction.caricchi_strictMono
