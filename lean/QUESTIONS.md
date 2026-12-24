@@ -417,3 +417,19 @@ settled, add `(ruled: <decision>)` to its `Ruling` field. Do not delete items.
   is `ViscosityPartialMelt_Costa_etal_2009`, with `ϕ = 1`, which the docstring of `MeltWeakening` excludes as
   crystal-bearing magma. The docstring states A.
 - Ruling: open
+
+## Creep laws: must a unitful result have exactly the dimension of a strain rate or a stress?
+
+- Julia: unitful methods of `compute_εII` and `compute_τII` in `src/CreepLaw/GrainBoundarySliding.jl`
+  and `src/CreepLaw/DislocationCreep.jl`
+- Reading A: yes, so that the result converts to `1/s` or `Pa`.
+- Reading B: the dimension is that of the Unitful expression, up to the rounding of its exponents.
+- Modeled: neither. The theorems are about values in consistent units.
+- Why: Unitful turns a power with a `Float64` exponent into a rational exponent, which for 2.9 is not
+  `29//10`. For `p = first(GeoParams.GBS.dry_olivine_disGBS_Hansen_2011())` (`n = 2.9`) the unit of
+  `x = compute_εII(p, 1e8Pa; T = 1500.0K, P = 0.0Pa)` has a length exponent of about 1e-16, and
+  `uconvert(s^-1, x)` throws a `DimensionError`. Many laws of the database with a non-integer
+  exponent behave the same. The value is correct, and plain numbers and nondimensional laws are not
+  affected. Remedies: evaluate the values in SI units and attach the unit of the result; or round
+  the exponents of the result to those of `1/s` and `Pa`.
+- Ruling: open
