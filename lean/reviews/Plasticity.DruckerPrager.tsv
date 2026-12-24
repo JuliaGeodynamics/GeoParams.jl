@@ -1,4 +1,4 @@
-key	86b283d83a2224d29881362b9bea5eca5dd1b111af26778032c1821fb18ddacc
+key	8bb1e98c5f8321f78263bd71d19e83674a9f25ca99ef83ce21dc5f1ba4574bb3
 id	verdict	reason
 druckerprager-coulomb	FAITHFUL	"τII exceeds σ_y when, on some plane, the shear stress exceeds C + σn tan(ϕ)". cos ϕ > 0 follows from "0 ≤ ϕ < 90", which check_angles enforces, and 0 ≤ τII holds for a square root. Excludes C without cos ϕ, tan ϕ for sin ϕ, and P + Pf for P - Pf.
 druckerprager-flow-gradient	FAITHFUL	τII ≠ 0: "At zero stress, the apex of the cone, Q has no gradient and zeros are returned by convention". The keyword τII is documented as the invariant of τij, so modeling its default fixes nothing. Excludes a shear component halved like the diagonal ones.

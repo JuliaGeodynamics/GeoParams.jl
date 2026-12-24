@@ -17,7 +17,7 @@ src/CreepLaw/MeltViscosity.jl	modeled	CreepLaw.MeltViscosity; not modeled: Visco
 src/CreepLaw/MeltWeakening.jl	modeled	CreepLaw.MeltWeakening
 src/CreepLaw/NonLinearPeierlsCreep.jl	modeled	CreepLaw.Peierls; not modeled: derivative, iterative stress
 src/CreepLaw/PeierlsCreep.jl	modeled	CreepLaw.Peierls; not modeled: derivatives (automatic differentiation)
-src/CreepLaw/Suspension.jl	modeled	CreepLaw.Suspension
+src/CreepLaw/Suspension.jl	modeled	CreepLaw.Suspension, Domain.Suspension
 src/CreepLaw/VolumeBoundaryDiffusionCreep.jl	modeled	CreepLaw.VolumeBoundaryDiffusion
 src/Density/Density.jl	modeled	Density.EquationOfState, Density.Mixtures, Energy.Conductivity, Energy.HeatCapacity, Energy.Heating, Scaling.Viscous; not modeled: ConstantDensity, Vector_Density, get_α
 src/Elasticity/Elasticity.jl	modeled	Elasticity; not modeled: effective strain rate

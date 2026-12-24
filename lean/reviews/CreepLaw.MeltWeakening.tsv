@@ -1,4 +1,4 @@
-key	853ff1a4d1c7c3683669a8bb3b77b1ea518835d08e23c551077c4669fe3c9cb5
+key	9f3b9120a743542daeb74c055cfa1269865444d4a1210fd0b4ddfa9cd88590ec
 id	verdict	reason
 meltweakening-no-melt	FAITHFUL	α ≥ 0 from the constructor (pinned); any wrapped law and state. Documented ("for ϕ = 0 the result equals that of law at ϕ = 0") and checked in Julia with PowerlawViscous, a nested wrapper and Costa et al. (2009), which reads ϕ. Excludes factors such as 1 + exp(αϕ), exp(α(1 - ϕ)) or a stored reference melt fraction in any of the four functions
 meltweakening-viscosity-drop	FAITHFUL	α ≥ 0 from the constructor (pinned); the wrapped law deforms at τ, which excludes division by zero. The documented drop of the viscosity by exp(-αϕ) at a given stress. Excludes exp(-αϕ) as the factor of the strain rate, and 1 + αϕ

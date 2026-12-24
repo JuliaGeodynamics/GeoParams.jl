@@ -38,9 +38,11 @@ function imports!(seen, m)
     return seen
 end
 
+# Covers the Lean source of `m` and of the modules it imports, directly or not, and the pin files of all of them.
 function review_key(m)
-    parts = [squash(readtext(leanpath(x))) for x in sort!(collect(imports!(Set{String}(), m)))]
-    push!(parts, squash(readtext("lean", "pins", m * ".txt")))
+    seen = sort!(collect(imports!(Set{String}(), m)))
+    parts = [squash(readtext(leanpath(x))) for x in seen]
+    append!(parts, squash(readtext("lean", "pins", x * ".txt")) for x in seen if x ∉ EXEMPT)
     return bytes2hex(sha256(join(parts, '\0')))
 end
 

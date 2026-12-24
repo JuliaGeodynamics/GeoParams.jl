@@ -84,7 +84,8 @@ id<TAB>verdict<TAB>reason
   hypotheses and name the wrong formula that the statement excludes; for a
   refuted entry, name the documented promise and the counterexample. For
   `HOLLOW`, give the number of the question that failed and why.
-- The key ties the review to the exact text reviewed. Copy it from the `reviews`
+- The key ties the review to the exact text reviewed: the module, the modules it
+  imports, and the pin files of all of them. Copy it from the `reviews`
   testset, which prints `stale review: <Module>, current key <key>` until the
   file carries it:
 

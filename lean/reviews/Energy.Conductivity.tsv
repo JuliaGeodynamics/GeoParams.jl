@@ -1,4 +1,4 @@
-key	f5de6603c3dd289c98dd7407b5a7ea79bb4dc5bce30aaa2c4a1f54afe742c382
+key	0f85c1f24a64bc4e6c0b084f0bf01e57e08e2a4bbf5f46bc3d7c30236e09b1de
 id	verdict	reason
 conductivity-whittington-positive	FAITHFUL	Range and defaults quoted from the docstring: "positive between 200 and 5000 K". The claim is about the defaults. Excludes c0 / T instead of c0 / T^2, which gives k < 0 at 200 K; Julia's minimum on the range is 0.271 W/m/K.
 conductivity-whittington-negative	FAITHFUL	Documented quirk of the defaults: "turn negative near 153 K". Julia changes sign at 153.342 K, with k(153) = -0.0435 and k(154) = 0.0824. Excludes a clamped heat capacity and the high-temperature branch below the cutoff. T > 0 leaves out the pole.
