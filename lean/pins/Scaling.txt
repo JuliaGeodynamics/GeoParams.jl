@@ -57,6 +57,19 @@ function _check_characteristic_values(; values...)
 end
 
 ### src/Units.jl => Units, Units.Valid
+function _check_derived_scales(g::GeoUnits)
+    for name in (
+            :s, :kg, :Amount, :time, :N, :J, :W, :area, :volume, :velocity, :density, :acceleration,
+            :force, :strainrate, :heatcapacity, :conductivity, :chemicaldiffusion,
+        )
+        v = getproperty(g, name)
+        (ustrip(v) > 0 && isfinite(ustrip(v))) ||
+            throw(ArgumentError("the characteristic values give $name = $v; every derived scale must be finite and positive"))
+    end
+    return g
+end
+
+### src/Units.jl => Units, Units.Valid
 function GEO_units(; length = 1000km, temperature = 1000C, stress = 10MPa, viscosity = 1.0e20Pas)
     if unit(temperature) == NoUnits
         temperature = temperature * C
@@ -83,20 +96,22 @@ function GEO_units(; length = 1000km, temperature = 1000C, stress = 10MPa, visco
     Sigma_SI = uconvert(Pa, 1.0 * Sigma)
     _check_characteristic_values(; length = Le_SI, temperature = T_SI, stress = Sigma_SI, viscosity = Eta)
     Time_SI = Eta / Sigma_SI
-    Amount_SI = upreferred(Sigma_SI * Le_SI^3 / (Unitful.R * T_SI))   # gas constant becomes 1
+    Amount_SI = upreferred(Sigma_SI * Le_SI^3 / (Unitful.R * T_SI))   # gas constant becomes 1, up to the digits of a law's `R`
     t = uconvert(Myr, Time_SI)
 
-    return GeoUnits{GEO}(;
-        length = Le,
-        temperature = T,
-        stress = Sigma,
-        viscosity = Eta,
-        time = t,
-        m = Le_SI,
-        K = T_SI,
-        Pa = Sigma_SI,
-        s = Time_SI,
-        Amount = Amount_SI,
+    return _check_derived_scales(
+        GeoUnits{GEO}(;
+            length = Le,
+            temperature = T,
+            stress = Sigma,
+            viscosity = Eta,
+            time = t,
+            m = Le_SI,
+            K = T_SI,
+            Pa = Sigma_SI,
+            s = Time_SI,
+            Amount = Amount_SI,
+        )
     )
 end
 
@@ -127,20 +142,22 @@ function SI_units(; length = 1000m, temperature = 1000K, stress = 10Pa, viscosit
     Sigma_SI = uconvert(Pa, 1.0 * Sigma)
     _check_characteristic_values(; length = Le_SI, temperature = T_SI, stress = Sigma_SI, viscosity = Eta)
     Time_SI = Eta / Sigma_SI
-    Amount_SI = upreferred(Sigma_SI * Le_SI^3 / (Unitful.R * T_SI))   # gas constant becomes 1
+    Amount_SI = upreferred(Sigma_SI * Le_SI^3 / (Unitful.R * T_SI))   # gas constant becomes 1, up to the digits of a law's `R`
     t = uconvert(s, Time_SI)
 
-    return GeoUnits{SI}(;
-        length = Le,
-        temperature = T,
-        stress = Sigma,
-        viscosity = Eta,
-        time = t,
-        m = Le_SI,
-        K = T_SI,
-        Pa = Sigma_SI,
-        s = Time_SI,
-        Amount = Amount_SI,
+    return _check_derived_scales(
+        GeoUnits{SI}(;
+            length = Le,
+            temperature = T,
+            stress = Sigma,
+            viscosity = Eta,
+            time = t,
+            m = Le_SI,
+            K = T_SI,
+            Pa = Sigma_SI,
+            s = Time_SI,
+            Amount = Amount_SI,
+        )
     )
 end
 
