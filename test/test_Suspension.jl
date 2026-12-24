@@ -413,3 +413,32 @@ using GeoParams, ForwardDiff
         @test_throws "surface tension Γ must be positive" Mader2013_Bubbles(Γ = -1J / m^2)
     end
 end
+
+@testset "Suspension: strain rate where Newton steps leave the floating-point range" begin
+    law = Suspension(LinearViscous(η = 1.0e5Pa * s); crystals = Vona2011_Crystals(0.4, 0.06, 1.0 / s), bubbles = Mader2013_Bubbles())
+    # the stress decreases with strain rate over part of this range
+    args = (; ϕ_x = 0.1, ϕ_gas = 0.63)
+    for ε in (0.1521552, exp10.(-6:0.25:3)...)
+        τ = compute_τII(law, ε; args...)
+        @test compute_τII(law, @inferred(compute_εII(law, τ; args...)); args...) ≈ τ rtol = 1.0e-8
+        τ32 = Float32(τ)
+        ε32 = @inferred compute_εII(law, τ32; args...)
+        @test ε32 isa Float32
+        @test compute_τII(law, ε32; args...) ≈ τ32 rtol = 1.0e-4
+    end
+    τ = compute_τII(law, 0.1521552; args...)
+    ε = compute_εII(law, τ; args...)
+    @test ForwardDiff.derivative(τ -> compute_εII(law, τ; args...), τ) ≈ dεII_dτII(law, τ; args...)
+    @test 1 / dεII_dτII(law, τ; args...) ≈ dτII_dεII(law, ε; args...)
+    # no strain rate exists for a stress that is not a number
+    @test isnan(compute_εII(law, NaN; args...))
+    @test isnan(compute_εII(law, Inf; args...))
+end
+
+@testset "Suspension: exceptions to zero strain rate at maximum packing" begin
+    crystals = Roscoe1952_Crystals(ϕ_max = 1)
+    @test isnan(compute_εII(Suspension(LinearViscous(); crystals), 1.0e6; ϕ_x = 1.0, ϕ_gas = 0.0))
+    packed = Suspension(PowerlawViscous(; n = 2.0); crystals = Roscoe1952_Crystals(ϕ_max = 0.6))
+    @test compute_εII(packed, 0.0; ϕ_x = 0.6, ϕ_gas = 0.0) == 0
+    @test isnan(dεII_dτII(packed, 0.0; ϕ_x = 0.6, ϕ_gas = 0.0))
+end

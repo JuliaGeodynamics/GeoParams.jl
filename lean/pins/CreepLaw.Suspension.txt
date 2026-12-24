@@ -198,25 +198,29 @@ end
     end
     # η_r is largest at zero strain rate, so the residual is not positive at lnε + ln φ; no upper bound is known
     lo, hi, width = _plain(lnε) + _plain(log(φ)) - 1, Tc(Inf), one(Tc)
+    ghi = Tc(NaN)   # residual at hi
     x, _ = promote(lnε, φ)
     for i in 1:200
         g, dg = residual(x)
         x0, g0 = _plain(x), _plain(g)
-        isnan(g0) && break
         dx = g / dg
         abs(_plain(dx)) < sqrt(eps(Tc)) && return exp(correct_partials(residual, x - dx)) * u
         # the sum log(ηr) + x - lnε has no digits below a few eps of its terms
         abs(g0) <= 4 * eps(Tc) * max(1, abs(x0), abs(_plain(lnε))) && return exp(correct_partials(residual, x)) * u
-        g0 < 0 ? (lo = x0) : (hi = x0)
+        g0 < 0 ? (lo = x0) : ((hi, ghi) = (x0, g0))
+        # Steps move the value only: far from the root the partials of dx can overflow. `correct_partials` sets them.
         if i <= 50 && lo < _plain(x - dx) < hi
-            x -= dx
+            x = oftype(x, _plain(x - dx))
         elseif isinf(hi)
             x += width
             width *= 2
         else
             mid = lo + (hi - lo) / 2
-            lo < mid < hi || return exp(correct_partials(residual, x)) * u
-            x += mid - x0
+            if !(lo < mid < hi)
+                isfinite(ghi) || break
+                return exp(correct_partials(residual, x)) * u
+            end
+            x = oftype(x, mid)
         end
     end
     return oftype(x, NaN) * u

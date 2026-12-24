@@ -329,6 +329,9 @@ strain rate.
 
 At maximum packing ``\\eta_r`` is infinite: `compute_εII` and `dεII_dτII` return zero at every stress, the limit of slow flow
 as the volume fraction approaches packing, and `compute_τII` is `NaN` at zero strain rate, where it is not determined.
+There are two exceptions. With `Roscoe1952_Crystals(ϕ_max = 1)` and `ϕ_x = 1` no melt is left for the gas, ``\\phi_b`` is
+0/0 and the results are `NaN`. A melt law whose stress exponent is below 1 has an infinite ``d\\dot{\\varepsilon}_{II}/d\\tau_{II}``
+at zero stress, where `dεII_dτII` is `NaN` at maximum packing.
 
 The crystal and gas volume fractions of the whole suspension are passed at runtime as `ϕ_x` and `ϕ_gas`, the
 same keywords that [`ThreePhase_Density`](@ref GeoParams.MaterialParameters.Density.ThreePhase_Density) uses, e.g. `compute_εII(law, τII; T, ϕ_x = 0.3, ϕ_gas = 0.1)`.
@@ -456,7 +459,8 @@ const RateDependentSuspension = Union{
 @inline is_rate_free(ε, φ) = iszero(_plain(ustrip(ε))) || !(_plain(φ) >= floatmin(_plain(φ)))
 
 # The melt law fixes η_r(ε̇) ε̇ = ε̇_law(τII), solved for x = ln ε̇ by Newton iteration. Where rounding or a slope close to
-# zero defeats a step, the bracket [lo, hi] of the root is halved instead.
+# zero defeats a step, the bracket [lo, hi] of the root is halved instead. The residual is `NaN` where a rate leaves the
+# range of `Tc`; that bounds the search from above, but the bracket then holds a root only if a positive residual is found.
 @inline function compute_εII(a::RateDependentSuspension, TauII; ϕ_x, ϕ_gas, kwargs...)
     Tc = precision_of(TauII)
     _plain(ustrip(TauII)) < 0 && return -compute_εII(a, -TauII; ϕ_x, ϕ_gas, kwargs...)   # τ(ε̇) is odd
@@ -473,25 +477,29 @@ const RateDependentSuspension = Union{
     end
     # η_r is largest at zero strain rate, so the residual is not positive at lnε + ln φ; no upper bound is known
     lo, hi, width = _plain(lnε) + _plain(log(φ)) - 1, Tc(Inf), one(Tc)
+    ghi = Tc(NaN)   # residual at hi
     x, _ = promote(lnε, φ)
     for i in 1:200
         g, dg = residual(x)
         x0, g0 = _plain(x), _plain(g)
-        isnan(g0) && break
         dx = g / dg
         abs(_plain(dx)) < sqrt(eps(Tc)) && return exp(correct_partials(residual, x - dx)) * u
         # the sum log(ηr) + x - lnε has no digits below a few eps of its terms
         abs(g0) <= 4 * eps(Tc) * max(1, abs(x0), abs(_plain(lnε))) && return exp(correct_partials(residual, x)) * u
-        g0 < 0 ? (lo = x0) : (hi = x0)
+        g0 < 0 ? (lo = x0) : ((hi, ghi) = (x0, g0))
+        # Steps move the value only: far from the root the partials of dx can overflow. `correct_partials` sets them.
         if i <= 50 && lo < _plain(x - dx) < hi
-            x -= dx
+            x = oftype(x, _plain(x - dx))
         elseif isinf(hi)
             x += width
             width *= 2
         else
             mid = lo + (hi - lo) / 2
-            lo < mid < hi || return exp(correct_partials(residual, x)) * u
-            x += mid - x0
+            if !(lo < mid < hi)
+                isfinite(ghi) || break
+                return exp(correct_partials(residual, x)) * u
+            end
+            x = oftype(x, mid)
         end
     end
     return oftype(x, NaN) * u
