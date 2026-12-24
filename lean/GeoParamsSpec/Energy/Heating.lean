@@ -16,7 +16,8 @@ The constructors reject `h_r ≤ 0` and `Χ` outside `[0, 1]` with an `ArgumentE
 
 `shearSum` is the sum over the entries of the arguments that Julia computes for a `Matrix` or for a
 tuple of all components. `shearVoigt2` and `shearVoigt3` are the methods for tuples of 3 and 6
-numbers of one type, which hold a symmetric tensor in Voigt notation.
+entries, which hold a symmetric tensor in Voigt notation. Arguments of different lengths, for which
+Julia throws a `DimensionMismatch`, cannot be written here: the length is part of their type.
 -/
 
 @[expose] public section
@@ -35,16 +36,16 @@ def radioactive (H0 hr z0 z : α) : α := H0 * exp (-(z - z0) / hr)
 /-- `sum(x)`, from the left as for a tuple in Julia -/
 def sumList (x : List α) : α := x.foldl (· + ·) 0
 
-/-- `_compute_shearheating(τ, ε, ε_el)`, entry by entry. `none` stands for `ε_el = nothing`. -/
+/-- `_contract(τ, ε, ε_el)`, entry by entry. `none` stands for `ε_el = nothing`. -/
 def shearSum {n : ℕ} (τ ε : Fin n → α) (εel : Option (Fin n → α)) : α :=
   match εel with
   | none => sumList (List.ofFn fun i => τ i * ε i)
   | some e => sumList (List.ofFn fun i => τ i * (ε i - e i))
 
-/-- `(x..., x[end])` of a 3-tuple -/
+/-- `_full_tensor(x)` of a 3-tuple -/
 def expand2 (x : Fin 3 → α) : Fin 4 → α := ![x 0, x 1, x 2, x 2]
 
-/-- `(x..., x[4:end]...)` of a 6-tuple -/
+/-- `_full_tensor(x)` of a 6-tuple -/
 def expand3 (x : Fin 6 → α) : Fin 9 → α := ![x 0, x 1, x 2, x 3, x 4, x 5, x 3, x 4, x 5]
 
 /-- `_compute_shearheating(τ, ε, ε_el)` for 3-tuples -/

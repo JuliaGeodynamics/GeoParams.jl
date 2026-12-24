@@ -105,8 +105,13 @@ def Moitra.enthalpy (p : Moitra α) (T : α) : α :=
   twoBranch (fun T => p.a0 * T + p.b0 * (T * T) / 2 - p.c0 / T + 2 * p.d0 * sqrt T)
     (fun T => p.a1 * T + p.b1 * (T * T) / 2) p.Tg T
 
+/-- `smooth_step(θ)` -/
+def logistic (θ : α) : α :=
+  let e := exp (if lt 0 θ then -θ else θ)
+  (if lt 0 θ then 1 else e) / (1 + e)
+
 /-- The weight `H` of the melt branch in `T_HeatCapacity_Moitra_smoothed` -/
-def smoothStep (Tg ΔTg T : α) : α := 1 / (1 + exp (-4 * (T - Tg) / ΔTg))
+def smoothStep (Tg ΔTg T : α) : α := logistic (4 * (T - Tg) / ΔTg)
 
 /-- `compute_heatcapacity(::T_HeatCapacity_Moitra_smoothed; T)`, with the fields `p` and `ΔTg` -/
 def Moitra.cpSmoothed (p : Moitra α) (ΔTg T : α) : α :=
@@ -375,7 +380,22 @@ theorem moitra_default_strictAntiOn :
 /-! ### Smoothed glass transition -/
 
 private theorem smoothStep_eq (Tg ΔTg T : ℝ) :
-    smoothStep Tg ΔTg T = 1 / (1 + Real.exp (-4 * (T - Tg) / ΔTg)) := rfl
+    smoothStep Tg ΔTg T = 1 / (1 + Real.exp (-4 * (T - Tg) / ΔTg)) := by
+  have h : -4 * (T - Tg) / ΔTg = -(4 * (T - Tg) / ΔTg) := by ring
+  rw [h, smoothStep, logistic]
+  generalize 4 * (T - Tg) / ΔTg = θ
+  simp only [Scalar.lt_real, Scalar.exp_real, decide_eq_true_eq]
+  split_ifs
+  · rfl
+  · rw [Real.exp_neg]
+    have := Real.exp_pos θ
+    field_simp
+    ring
+
+/-- "``H = 1 / (1 + exp(-4 (T - T_g)/ΔT_g))``": both branches of the code, which avoids large
+exponentials, give the documented weight. -/
+theorem smoothStep_formula (Tg ΔTg T : ℝ) (_hΔ : 0 < ΔTg) :
+    smoothStep Tg ΔTg T = 1 / (1 + Real.exp (-4 * (T - Tg) / ΔTg)) := smoothStep_eq Tg ΔTg T
 
 private theorem smoothStep_mem (Tg ΔTg T : ℝ) : smoothStep Tg ΔTg T ∈ Ioo (0 : ℝ) 1 := by
   have := Real.exp_pos (-4 * (T - Tg) / ΔTg)
@@ -398,7 +418,7 @@ theorem smoothed_between (p : Moitra ℝ) (ΔTg T : ℝ) (_hΔ : 0 < ΔTg) (_hT 
 theorem smoothed_continuousOn (p : Moitra ℝ) (ΔTg : ℝ) (_hΔ : 0 < ΔTg) :
     ContinuousOn (p.cpSmoothed ΔTg) (Ioi 0) := by
   have hH : Continuous (smoothStep p.Tg ΔTg) := by
-    change Continuous fun T => 1 / (1 + Real.exp (-4 * (T - p.Tg) / ΔTg))
+    rw [funext (smoothStep_eq p.Tg ΔTg)]
     refine continuous_const.div (by fun_prop) fun T => ?_
     have := Real.exp_pos (-4 * (T - p.Tg) / ΔTg); positivity
   change ContinuousOn (fun T => (1 - smoothStep p.Tg ΔTg T) * p.glass T +
@@ -583,6 +603,9 @@ theorem smoothed_between_witness : ∃ (p : Moitra ℝ) (ΔTg T : ℝ), 0 < ΔTg
 theorem smoothed_continuousOn_witness : ∃ (_p : Moitra ℝ) (ΔTg : ℝ), 0 < ΔTg :=
   ⟨moitraDefault, 20, by norm_num⟩
 
+theorem smoothStep_formula_witness : ∃ _Tg ΔTg _T : ℝ, 0 < ΔTg :=
+  ⟨1000, 20, 900, by norm_num⟩
+
 theorem smoothStep_width_witness : ∃ _Tg ΔTg : ℝ, 0 < ΔTg := ⟨1000, 20, by norm_num⟩
 
 theorem smoothStep_rise_witness : ∃ _Tg ΔTg : ℝ, 0 < ΔTg := ⟨1000, 20, by norm_num⟩
@@ -621,6 +644,7 @@ def entries : List Registry.Entry := [
   { thm := ``moitra_default_strictAntiOn, id := "heatcapacity-moitra-melt-decreasing" },
   { thm := ``smoothed_between, id := "heatcapacity-smoothed-between-branches" },
   { thm := ``smoothed_continuousOn, id := "heatcapacity-smoothed-continuous" },
+  { thm := ``smoothStep_formula, id := "heatcapacity-smoothed-formula" },
   { thm := ``smoothStep_width, id := "heatcapacity-smoothed-width" },
   { thm := ``smoothStep_rise, id := "heatcapacity-smoothed-rise" },
   { thm := ``threePhase_volumetric, id := "heatcapacity-threephase-volumetric" },

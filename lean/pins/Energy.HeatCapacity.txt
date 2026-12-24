@@ -76,11 +76,17 @@ end
     end
 end
 
+### src/Energy/HeatCapacity.jl => logistic
+@inline function smooth_step(θ)
+    e = exp(θ > 0 ? -θ : θ)
+    return (θ > 0 ? one(e) : e) / (1 + e)
+end
+
 ### src/Energy/HeatCapacity.jl => Moitra.cpSmoothed, smoothStep
 @inline function compute_heatcapacity(a::T_HeatCapacity_Moitra_smoothed; T, kwargs...)
     Tc = precision_of(T)
     @unpack_like T Tc a0, b0, c0, d0, a1, b1, Tg, ΔTg = a
-    H = inv(1 + exp(-4 * (T - Tg) / ΔTg))
+    H = smooth_step(4 * (T - Tg) / ΔTg)
     return (1 - H) * (a0 + b0 * T + c0 / T^2 + d0 / sqrt(T)) + H * (a1 + b1 * T)
 end
 

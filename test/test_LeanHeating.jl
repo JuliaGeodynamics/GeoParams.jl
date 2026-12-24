@@ -24,6 +24,8 @@ include("lean_golden/common.jl")
             elastic = law == 3 ? (ε_el,) : ()
             H(args...) = compute_shearheating(heating, args...)
             @test close_to(H(τ, ε, elastic...), value, 1)
+            # the types of the entries of a tuple may differ
+            @test close_to(H((Base.front(τ)..., big(last(τ))), ε, elastic...), value, 1)
             # vectors hold all components
             @test close_to(H(map(collect ∘ full, (τ, ε, elastic...))...), value, 1)
             arrays = map(x -> map(v -> [v], x), (τ, ε, elastic...))

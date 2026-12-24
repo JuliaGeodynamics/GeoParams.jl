@@ -53,25 +53,51 @@ end
 end
 
 ### src/Energy/Shearheating.jl => shearSum, sumList, entriesOf
-@inline _compute_shearheating(τ, ε, ::Nothing) = sum(τi * εi for (τi, εi) in zip(τ, ε))
+@inline function _compute_shearheating(τ, ε, ε_el)
+    check_components(τ, ε, ε_el)
+    return _contract(τ, ε, ε_el)
+end
 
 ### src/Energy/Shearheating.jl => shearSum, sumList, entriesOf
-@inline _compute_shearheating(τ, ε, ε_el) = sum(τi * (εi - εi_el) for (τi, εi, εi_el) in zip(τ, ε, ε_el))
-
-### src/Energy/Shearheating.jl => shearSum, sumList
-@inline _compute_shearheating(τ::NTuple, ε::NTuple, ε_el::NTuple) = @.(τ * (ε - ε_el)) |> sum
-
-### src/Energy/Shearheating.jl => shearSum, sumList
-@inline _compute_shearheating(τ::NTuple, ε::NTuple, ::Nothing) = @.(τ * ε) |> sum
-
-### src/Energy/Shearheating.jl => shearVoigt2, expand2, voigt2
-@inline _compute_shearheating(τ::NTuple{3}, ε::NTuple{3}, ε_el::NTuple{3}) = _compute_shearheating((τ..., τ[end]), (ε..., ε[end]), (ε_el..., ε_el[end]))
+@inline function check_components(τ, ε, ε_el)
+    nτ, nε, nel = length(τ), length(ε), isnothing(ε_el) ? length(ε) : length(ε_el)
+    nτ == nε == nel || throw(
+        DimensionMismatch(lazy"shear heating requires the same number of components in τ, ε and ε_el; got $nτ, $nε and $nel")
+    )
+    return nothing
+end
 
 ### src/Energy/Shearheating.jl => shearVoigt2, expand2, voigt2
-@inline _compute_shearheating(τ::NTuple{3}, ε::NTuple{3}, ::Nothing) = _compute_shearheating((τ..., τ[end]), (ε..., ε[end]), nothing)
+const Voigt2D = Tuple{Any, Any, Any}
 
 ### src/Energy/Shearheating.jl => shearVoigt3, expand3, voigt3
-@inline _compute_shearheating(τ::NTuple{6}, ε::NTuple{6}, ε_el::NTuple{6}) = _compute_shearheating((τ..., τ[4:end]...), (ε..., ε[4:end]...), (ε_el..., ε_el[4:end]...))
+const Voigt3D = Tuple{Any, Any, Any, Any, Any, Any}
+
+### src/Energy/Shearheating.jl => shearVoigt2, expand2, voigt2
+@inline _full_tensor(x::Voigt2D) = (x..., x[3])
 
 ### src/Energy/Shearheating.jl => shearVoigt3, expand3, voigt3
-@inline _compute_shearheating(τ::NTuple{6}, ε::NTuple{6}, ::Nothing) = _compute_shearheating((τ..., τ[4:end]...), (ε..., ε[4:end]...), nothing)
+@inline _full_tensor(x::Voigt3D) = (x..., x[4], x[5], x[6])
+
+### src/Energy/Shearheating.jl => shearVoigt2, shearVoigt3
+@inline _full_tensor(::Nothing) = nothing
+
+### src/Energy/Shearheating.jl => shearVoigt2, expand2, voigt2
+@inline _compute_shearheating(τ::Voigt2D, ε::Voigt2D, ε_el::Union{Nothing, Voigt2D}) =
+    _contract(_full_tensor(τ), _full_tensor(ε), _full_tensor(ε_el))
+
+### src/Energy/Shearheating.jl => shearVoigt3, expand3, voigt3
+@inline _compute_shearheating(τ::Voigt3D, ε::Voigt3D, ε_el::Union{Nothing, Voigt3D}) =
+    _contract(_full_tensor(τ), _full_tensor(ε), _full_tensor(ε_el))
+
+### src/Energy/Shearheating.jl => shearSum, sumList, entriesOf
+@inline _contract(τ, ε, ::Nothing) = sum(τi * εi for (τi, εi) in zip(τ, ε))
+
+### src/Energy/Shearheating.jl => shearSum, sumList, entriesOf
+@inline _contract(τ, ε, ε_el) = sum(τi * (εi - εi_el) for (τi, εi, εi_el) in zip(τ, ε, ε_el))
+
+### src/Energy/Shearheating.jl => shearSum, sumList, entriesOf
+@inline _contract(τ::Tuple, ε::Tuple, ::Nothing) = +(map(*, τ, ε)...)
+
+### src/Energy/Shearheating.jl => shearSum, sumList, entriesOf
+@inline _contract(τ::Tuple, ε::Tuple, ε_el::Tuple) = +(map((τi, εi, εi_el) -> τi * (εi - εi_el), τ, ε, ε_el)...)
