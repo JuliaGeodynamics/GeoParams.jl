@@ -679,6 +679,19 @@ import GeoParams: ntuple_idx
         @test ViscosityPartialMelt_Costa_etal_2009(LinearMeltViscosity(), 1.0 / s) isa AbstractCreepLaw
     end
 
+    @testset "constructors of the partial melt viscosity" begin
+        Costa = ViscosityPartialMelt_Costa_etal_2009
+        for melt in (LinearMeltViscosity(), GiordanoMeltViscosity(), LinearViscous())
+            @test Costa(melt) === Costa(; η = melt)
+            @test Costa(melt, 2.0 / s) === Costa(; η = melt, ε0 = 2.0 / s)
+            @test Costa(melt, 2 / s) === Costa(melt, GeoUnit(2.0 / s))
+        end
+        melt = LinearMeltViscosity()
+        @test_throws MethodError Costa(melt, 1.0 / s, 2.0)
+        @test_throws MethodError Costa(1.0 / s)
+        @test_throws MethodError Costa(1.0 / s, melt)
+    end
+
     @testset "Creep-law apparatus correction factors" begin
         # (FT, FE) regression values per experimental apparatus
         expected = (

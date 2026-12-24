@@ -168,7 +168,8 @@ end
 
 #-------------------------------------------------------------------------
 """
-    ViscosityPartialMelt_Costa_etal_2009(LinearMeltViscosity())
+    ViscosityPartialMelt_Costa_etal_2009(η = LinearMeltViscosity(), ε0 = 1/s)
+    ViscosityPartialMelt_Costa_etal_2009(; η = LinearMeltViscosity(), ε0 = 1/s)
 
 The viscosity of a partially molten rock depends on the melt viscosity, melt fraction and strainrate.
 
@@ -184,14 +185,10 @@ Costa, A., Caricchi, L., Bagdassarov, N., 2009. A model for the rheology of part
     η::S1 = LinearMeltViscosity()     # Basalt melt viscosity
     ε0::GeoUnit{T, U} = 1.0 / s                           # characteristic strainrate
 end
-function ViscosityPartialMelt_Costa_etal_2009(args...)
-    return ViscosityPartialMelt_Costa_etal_2009(
-        args[1]..., convert.(GeoUnit, args[2:end])...
-    )
-end
-function ViscosityPartialMelt_Costa_etal_2009(melt_viscosity::AbstractCreepLaw, args...)
-    return ViscosityPartialMelt_Costa_etal_2009(melt_viscosity, convert.(GeoUnit, args)...)
-end
+ViscosityPartialMelt_Costa_etal_2009(melt_viscosity::AbstractCreepLaw) =
+    ViscosityPartialMelt_Costa_etal_2009(; η = melt_viscosity)
+ViscosityPartialMelt_Costa_etal_2009(melt_viscosity::AbstractCreepLaw, ε0::Number) =
+    ViscosityPartialMelt_Costa_etal_2009(melt_viscosity, convert(GeoUnit, ε0))
 function param_info(a::ViscosityPartialMelt_Costa_etal_2009) # info about the struct
     return MaterialParamsInfo(;
         Equation = L"Costa et al. (2009) effective viscosity parameterisation"
