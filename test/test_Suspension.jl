@@ -311,6 +311,18 @@ using GeoParams, ForwardDiff
         end
     end
 
+    @testset "no flow at maximum packing" begin
+        # as for relative viscosities that do not depend on the strain rate
+        V = Vona2011_Crystals()
+        for bubbles in (nothing, IZ, Mader2013_Bubbles()), t in (-1.0e5, 0.0, 1.0e5)
+            sus = Suspension(LinearViscous(η = 1.0e5Pa * s); crystals = V, bubbles)
+            bubbles isa Mader2013_Bubbles && iszero(t) && continue   # the capillary number is 0 * Inf
+            @test iszero(compute_εII(sus, t; ϕ_x = V.ϕ_max, ϕ_gas = 0.1))
+        end
+        sus = Suspension(LinearViscous(η = 1.0e5Pa * s); bubbles = Mader2013_Bubbles())
+        @test iszero(compute_εII(sus, 1.0e5; ϕ_x = 0.0, ϕ_gas = 1.0))
+    end
+
     @testset "rate-dependent inverse with units" begin
         sus = Suspension(LinearViscous(η = 1.0e5Pa * s); crystals = Vona2011_Crystals(), bubbles = Mader2013_Bubbles())
         a = (; ϕ_x = 0.2, ϕ_gas = 0.1)

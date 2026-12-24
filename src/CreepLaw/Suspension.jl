@@ -433,6 +433,7 @@ end
     x = lnε
     for _ in 1:50
         ηr, s = relative_viscosity_and_slope(a, exp(x) * u, ϕx, ϕg, true; ϕ_x, ϕ_gas, kwargs...)
+        isinf(_plain(ηr)) && return zero(ε_law)   # no flow at maximum packing
         dx = (log(ηr) + x - lnε) / (1 + s)
         x -= dx
         abs(dx) < sqrt(eps(Tc)) && return exp(x) * u
