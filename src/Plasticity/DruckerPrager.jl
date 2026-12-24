@@ -186,10 +186,11 @@ end
     compute_εII(p::DruckerPrager, λdot::_T, τII::_T, args::NamedTuple)
 
 Returns the invariant ``\\dot{\\lambda}/2`` of the plastic strain rate for a given ``λdot``, or zero unless the
-yield function at the state `args`, which holds `τII` and `P`, is positive.
+yield function is positive at the stress `τII` and the remaining state `args`, such as `P`. A `τII` in `args`
+is ignored.
 """
 function compute_εII(p::DruckerPrager, λdot::_T, τII::_T, args::NamedTuple = NamedTuple()) where {_T}
-    F = compute_yieldfunction(p, args)
+    F = compute_yieldfunction(p, merge(args, (; τII)))
     return F > 0 ? λdot * ∂Q∂τII(p, τII) : zero(_T)
 end
 

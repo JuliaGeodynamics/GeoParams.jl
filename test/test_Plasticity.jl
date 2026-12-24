@@ -531,6 +531,14 @@ using LaTeXStrings
         @test compute_εII(dp, (; λ = 2.0, τII = 1.0e8, P = 0.0)) == compute_εII(dp, 2.0, 1.0e8, (; τII = 1.0e8, P = 0.0))
         @test compute_εII(dp, (; λ = 2.0f0, τII = 1.0f8, P = 0.0f0)) === 1.0f0
         @test compute_εII(dp, (; λ = 2.0, τII = 1.0e5, P = 0.0)) == 0
+        # yielding is tested at the positional τII
+        for p in (dp, DruckerPrager_regularised(; C = 1.0e6Pa, η_vp = 1.0e6Pa * s))
+            @test compute_εII(p, 2.0, 1.0e8, (; P = 0.0)) == 1
+            @test compute_εII(p, 2.0, 1.0e8) == 1
+            @test compute_εII(p, 2.0, 1.0e8, (; P = 0.0, τII = 0.0)) == 1
+            @test compute_εII(p, 2.0, 1.0e5, (; P = 0.0, τII = 1.0e8)) == 0
+            @test compute_εII(p, 2.0f0, 1.0f8, (; P = 0.0f0)) === 1.0f0
+        end
         mod = GeoParams.MaterialParameters.ConstitutiveRelationships
         p = DruckerPrager(; ϕ = 30.0, Ψ = 10.0, C = 1.0e7Pa)
         εvp = mod.plastic_strain(p, (1.0, 1.0, 1.0), 1.0e-15)

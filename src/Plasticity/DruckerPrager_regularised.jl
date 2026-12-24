@@ -188,13 +188,14 @@ end
 @inline ∂Q∂τII(p::DruckerPrager_regularised, τII::_T; P = zero(_T), kwargs...) where {_T} = one(_T) / 2
 
 """
-    compute_εII(p::DruckerPrager_regularised{_T,U,U1}, λdot::_T, τII::_T,  P)
+    compute_εII(p::DruckerPrager_regularised, λdot::_T, τII::_T, args::NamedTuple)
 
-This computes plastic strain rate invariant for a given ``λdot``
+Returns the invariant ``\\dot{\\lambda}/2`` of the plastic strain rate for a given ``λdot``, or zero unless the
+yield function is positive at the stress `τII`, the multiplier `λdot` and the remaining state `args`, such as `P`.
+A `τII` or `λ` in `args` is ignored.
 """
-function compute_εII(p::DruckerPrager_regularised{_T, U, U1}, λdot::_T, τII::_T, args::NamedTuple = NamedTuple()) where {_T, U, U1}
-    args = merge(args, (λ = λdot,))
-    F = compute_yieldfunction(p, args)
+function compute_εII(p::DruckerPrager_regularised, λdot::_T, τII::_T, args::NamedTuple = NamedTuple()) where {_T}
+    F = compute_yieldfunction(p, merge(args, (; τII, λ = λdot)))
     return F > 0 ? λdot * ∂Q∂τII(p, τII) : zero(_T)
 end
 
