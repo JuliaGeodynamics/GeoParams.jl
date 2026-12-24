@@ -751,16 +751,19 @@ settled, add `(ruled: <decision>)` to its `Ruling` field. Do not delete items.
   `k0`, for `ϕ = 1.5`. For `ϕ = -0.1` and `n = 2.5` it throws a `DomainError`.
 ## Creep laws: must a unitful result have exactly the dimension of a strain rate or a stress?
 
-- Julia: unitful methods of `compute_εII` and `compute_τII` in `src/CreepLaw/GrainBoundarySliding.jl`
-  and `src/CreepLaw/DislocationCreep.jl`
+- Julia: unitful methods of `compute_εII`, `compute_τII`, `dεII_dτII` and `dτII_dεII` in
+  `src/CreepLaw/DislocationCreep.jl`, `src/CreepLaw/DiffusionCreep.jl` and
+  `src/CreepLaw/GrainBoundarySliding.jl`
 - Reading A: yes, so that the result converts to `1/s` or `Pa`.
 - Reading B: the dimension is that of the Unitful expression, up to the rounding of its exponents.
 - Modeled: neither. The theorems are about values in consistent units.
 - Why: Unitful turns a power with a `Float64` exponent into a rational exponent, which for 2.9 is not
-  `29//10`. For `p = first(GeoParams.GBS.dry_olivine_disGBS_Hansen_2011())` (`n = 2.9`) the unit of
-  `x = compute_εII(p, 1e8Pa; T = 1500.0K, P = 0.0Pa)` has a length exponent of about 1e-16, and
-  `uconvert(s^-1, x)` throws a `DimensionError`. Many laws of the database with a non-integer
-  exponent behave the same. The value is correct, and plain numbers and nondimensional laws are not
-  affected. Remedies: evaluate the values in SI units and attach the unit of the result; or round
-  the exponents of the result to those of `1/s` and `Pa`.
-- Ruling: open
+  `29//10`. For `p = first(GeoParams.GBS.dry_olivine_disGBS_Hansen_2011())` (`n = 2.9`) the product
+  `A τ^n d^p` at `1e8Pa` has a length exponent of about 1e-16, and Unitful does not convert it to
+  `1/s`. Integer exponents are affected too, because `1/n` is not exact, mostly in `dτII_dεII`. Of
+  the 104 dislocation, diffusion and grain-boundary sliding laws of the database, 66 have at least
+  one such result among the four functions. The values are correct, and plain numbers and
+  nondimensional laws are not affected.
+- Ruling: (ruled: A, by rounding the unit. The result is converted to `s^-1`, `Pa`, `Pa^-1 s^-1` or
+  `Pa s` if the exponents of its dimension are within 1e-4 of the expected ones; otherwise the
+  method throws an `ArgumentError` with the law and the dimension.)
