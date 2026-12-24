@@ -1,0 +1,77 @@
+### src/Density/Density.jl => radioactive
+function check_positive(p, names::Vararg{Symbol})
+    for name in names
+        v = getfield(p, name)
+        0 < NumValue(v) < Inf ||
+            throw(ArgumentError("$(nameof(typeof(p))) requires $name > 0; got $name = $(UnitValue(v))"))
+    end
+    return nothing
+end
+
+### src/Energy/RadioactiveHeat.jl => radioactive
+@with_kw_noshow struct ExpDepthDependentRadioactiveHeat{T, U, U1} <:
+    AbstractRadioactiveHeat{T}
+    H_0::GeoUnit{T, U} = 1.0e-6Watt / m^3
+    h_r::GeoUnit{T, U1} = 10.0e3m
+    z_0::GeoUnit{T, U1} = 0m
+
+    function ExpDepthDependentRadioactiveHeat{T, U, U1}(H_0, h_r, z_0) where {T, U, U1}
+        p = new{T, U, U1}(H_0, h_r, z_0)
+        check_positive(p, :h_r)
+        return p
+    end
+end
+
+### src/Energy/RadioactiveHeat.jl => radioactive
+function (s::ExpDepthDependentRadioactiveHeat)(; z = 0, kwargs...)
+    Tc = precision_of(z)
+    @unpack_like z Tc H_0, z_0, h_r = s
+
+    H_r = H_0 * exp(-(z - z_0) / h_r)
+
+    return H_r
+end
+
+### src/Energy/Shearheating.jl => shearHeating
+@with_kw_noshow struct ConstantShearheating{T, U} <: AbstractShearheating{T}
+    Χ::GeoUnit{T, U} = 0.0 * NoUnits
+
+    function ConstantShearheating{T, U}(Χ) where {T, U}
+        p = new{T, U}(Χ)
+        0 ≤ NumValue(p.Χ) ≤ 1 ||
+            throw(ArgumentError("ConstantShearheating requires 0 ≤ Χ ≤ 1; got Χ = $(UnitValue(p.Χ))"))
+        return p
+    end
+end
+
+### src/Energy/Shearheating.jl => shearHeating
+@inline function compute_shearheating(s::ConstantShearheating, τ, ε, ε_el)
+    Tc = precision_of(τ)
+    @unpack_val Tc Χ = s
+    H_s = Χ * _compute_shearheating(τ, ε, ε_el)
+    return H_s
+end
+
+### src/Energy/Shearheating.jl => shearSum, sumList, entriesOf
+@inline _compute_shearheating(τ, ε, ::Nothing) = sum(τi * εi for (τi, εi) in zip(τ, ε))
+
+### src/Energy/Shearheating.jl => shearSum, sumList, entriesOf
+@inline _compute_shearheating(τ, ε, ε_el) = sum(τi * (εi - εi_el) for (τi, εi, εi_el) in zip(τ, ε, ε_el))
+
+### src/Energy/Shearheating.jl => shearSum, sumList
+@inline _compute_shearheating(τ::NTuple, ε::NTuple, ε_el::NTuple) = @.(τ * (ε - ε_el)) |> sum
+
+### src/Energy/Shearheating.jl => shearSum, sumList
+@inline _compute_shearheating(τ::NTuple, ε::NTuple, ::Nothing) = @.(τ * ε) |> sum
+
+### src/Energy/Shearheating.jl => shearVoigt2, expand2, voigt2
+@inline _compute_shearheating(τ::NTuple{3}, ε::NTuple{3}, ε_el::NTuple{3}) = _compute_shearheating((τ..., τ[end]), (ε..., ε[end]), (ε_el..., ε_el[end]))
+
+### src/Energy/Shearheating.jl => shearVoigt2, expand2, voigt2
+@inline _compute_shearheating(τ::NTuple{3}, ε::NTuple{3}, ::Nothing) = _compute_shearheating((τ..., τ[end]), (ε..., ε[end]), nothing)
+
+### src/Energy/Shearheating.jl => shearVoigt3, expand3, voigt3
+@inline _compute_shearheating(τ::NTuple{6}, ε::NTuple{6}, ε_el::NTuple{6}) = _compute_shearheating((τ..., τ[4:end]...), (ε..., ε[4:end]...), (ε_el..., ε_el[4:end]...))
+
+### src/Energy/Shearheating.jl => shearVoigt3, expand3, voigt3
+@inline _compute_shearheating(τ::NTuple{6}, ε::NTuple{6}, ::Nothing) = _compute_shearheating((τ..., τ[4:end]...), (ε..., ε[4:end]...), nothing)
