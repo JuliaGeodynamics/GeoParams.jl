@@ -12,12 +12,12 @@ src/CreepLaw/CustomRheology.jl	excluded: no constitutive law	the user supplies t
 src/CreepLaw/DiffusionCreep.jl	modeled	CreepLaw.Diffusion, Scaling
 src/CreepLaw/DislocationCreep.jl	modeled	CreepLaw.Dislocation, Scaling
 src/CreepLaw/GrainBoundarySliding.jl	modeled	CreepLaw.GrainBoundarySliding
-src/CreepLaw/HerschelBulkley.jl	excluded: not yet modeled (WP3.2)	
+src/CreepLaw/HerschelBulkley.jl	modeled	CreepLaw.HerschelBulkley
 src/CreepLaw/MeltViscosity.jl	excluded: not yet modeled (WP3.3)	ViscosityPartialMelt_Costa_etal_2009 needs erf
 src/CreepLaw/MeltWeakening.jl	excluded: not yet modeled (WP3.1)	
 src/CreepLaw/NonLinearPeierlsCreep.jl	modeled	CreepLaw.Peierls; not modeled: derivative, iterative stress
 src/CreepLaw/PeierlsCreep.jl	modeled	CreepLaw.Peierls; not modeled: derivatives
-src/CreepLaw/Suspension.jl	excluded: not yet modeled (WP3.2)	
+src/CreepLaw/Suspension.jl	modeled	CreepLaw.Suspension
 src/CreepLaw/VolumeBoundaryDiffusionCreep.jl	modeled	CreepLaw.VolumeBoundaryDiffusion
 src/Density/Density.jl	modeled	Density.EquationOfState; not modeled: ConstantDensity, Vector_Density; not yet modeled: PT_Density, Compressible_Density, T_Density, MeltDependent_Density, BubbleFlow_Density, GasPyroclast_Density, ThreePhase_Density (WP3.4)
 src/Elasticity/Elasticity.jl	modeled	Elasticity; not modeled: compute_p, volumetric derivatives, effective strain rate
