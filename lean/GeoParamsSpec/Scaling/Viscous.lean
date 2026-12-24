@@ -505,7 +505,7 @@ concentrations in wt% and the molar weights are plain numbers. `BT` and `CT` are
 exponent of 10 contains the dimensionless ratio `BT / (T - CT)`, and its floor `-6` is a number. The
 water content is a "mass fraction between 0 and 1", which is not scaled. -/
 theorem giordanoMelt_scaling (hu : u.Valid) {p : MeltViscosity.Giordano ℝ} (hp : p.Valid)
-    {T mH2O : ℝ} (_hm : mH2O ∈ Set.Icc 0 1) (hT : p.CT (p.composition mH2O) < T) (τ ε : ℝ) :
+    {T mH2O : ℝ} (hm : mH2O ∈ Set.Icc 0 1) (hT : p.CT (p.composition mH2O) < T) (τ ε : ℝ) :
     (MeltViscosity.Law.giordano (giordanoMelt u p) (T / u.Θ) mH2O).εII (τ / u.σ) =
         (MeltViscosity.Law.giordano p T mH2O).εII τ * u.t ∧
       (MeltViscosity.Law.giordano (giordanoMelt u p) (T / u.Θ) mH2O).τII (ε * u.t) =
@@ -514,17 +514,20 @@ theorem giordanoMelt_scaling (hu : u.Valid) {p : MeltViscosity.Giordano ℝ} (hp
   set w := p.composition mH2O with hw
   have hw' : (giordanoMelt u p).composition mH2O = w := rfl
   have hd := sub_pos.2 hT
+  have h0 := not_lt.2 hm.1; have h1 := not_lt.2 hm.2
   refine melt_scaling hu ?_ ?_ τ ε
   · change 0 < p.η T mH2O
     simp only [MeltViscosity.Giordano.η, MeltViscosity.vft, MeltViscosity.abovePole, ← hw,
-      Scalar.lt_real, hd, decide_true, ite_true, Scalar.rpow_real]
+      Scalar.lt_real, h0, h1, hd, decide_true, decide_false, Bool.or_self, Bool.false_eq_true,
+      ite_true, ite_false, Scalar.rpow_real]
     positivity
   · change (giordanoMelt u p).η (T / u.Θ) mH2O = p.η T mH2O / _
     have hs : 0 < T / u.Θ - p.CT w / u.Θ := by rw [← sub_div]; positivity
     have hB : p.BT w / u.Θ / (T / u.Θ - p.CT w / u.Θ) = p.BT w / (T - p.CT w) := by
       rw [← sub_div]; field_simp
     simp only [MeltViscosity.Giordano.η, hw', ← hw, giordano_BT hu, giordano_CT hu,
-      MeltViscosity.vft, MeltViscosity.abovePole, Scalar.lt_real, hs, hd, decide_true, ite_true, hB]
+      MeltViscosity.vft, MeltViscosity.abovePole, Scalar.lt_real, h0, h1, hs, hd, decide_true,
+      decide_false, Bool.or_self, Bool.false_eq_true, ite_true, ite_false, hB]
     simp only [giordanoMelt, viscosity_div hu]
     ring
 
