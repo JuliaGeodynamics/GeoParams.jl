@@ -32,7 +32,8 @@ In SI units some creep laws pass through intermediates outside the `Float32` ran
 (prefactors near `1e-55`, stresses raised to `n` near `1e39`) even when the result is
 an ordinary `Float32`. Such laws recompute in `Float64` when their `Float32` result
 overflows or underflows, and return the answer as `Float32`. Nondimensionalized laws
-(see [Nondimensionalization](@ref)) stay within range and never take this path.
+(see [Nondimensionalization](@ref)) take this path only for extreme arguments, such as a low
+temperature or a very small grain size.
 The melting laws `MeltingParam_Caricchi`, `MeltingParam_Smooth3rdOrder`,
 `MeltingParam_4thOrder`, `MeltingParam_5thOrder`, `MeltingParam_Quadratic` and
 `MeltingParam_Assimilation` do the same for parameters stored in `Float64` when the

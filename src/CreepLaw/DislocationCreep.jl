@@ -17,7 +17,7 @@ export DislocationCreep,
 
 # Dislocation Creep ------------------------------------------------
 """
-    DislocationCreep(n = 1.0NoUnits, r = 0.0NoUnits, A = 1.5MPa/s, E = 476.0kJ/mol, V = 6e-6m^3/mol, apparatus = AxialCompression )
+    DislocationCreep(; n = 1NoUnits, r = 0NoUnits, A = 1.5e6Pa^(-n - r) / s, E = 476kJ/mol, V = 6e-6m^3/mol, R = 8.3145J/mol/K, Apparatus = AxialCompression)
 
 Defines the flow law parameter of a dislocation creep law.
 
@@ -34,6 +34,15 @@ where
 - ``\\dot{\\gamma}`` is the strain rate ``\\mathrm{[1/s]}``
 - ``\\sigma_\\mathrm{d}`` is the differential stress ``\\mathrm{[MPa]}`` which are converted into second invariants using the `Apparatus` variable that can be
 either `AxialCompression`, `SimpleShear` or `Invariant`. If the flow law parameters are already given as a function of second invariants, choose `Apparatus=Invariant`.
+
+The constructor throws an `ArgumentError` unless `n`, `A` and `R` are positive and all parameters are finite. It
+does not compare the unit of `A` with the exponents. `nondimensionalize` scales `A` by its unit, so a law
+is only scaled consistently if `A` carries `Pa^(-n - r) / s`, or `Pa^-n / s` for a
+law written with a dimensionless water content in place of the fugacity.
+
+`compute_εII` and `compute_τII` are inverses of each other for `T > 0` (in Kelvin), `f > 0` and a positive
+stress or strain rate. With `f = 0` and `r > 0` the strain rate is zero at any stress, and `compute_τII`
+returns `Inf`.
 
 # Example
 ```jldoctest
@@ -81,9 +90,12 @@ struct DislocationCreep{T, U1, U2, U3, U4, U5} <: AbstractCreepLaw{T}
         U5 = typeof(RU).types[2]
         name = pointer(ptr2string(Name))
         # Create struct
-        return new{T, U1, U2, U3, U4, U5}(
+        law = new{T, U1, U2, U3, U4, U5}(
             name, nU, rU, AU, EU, VU, RU, Int8(Apparatus), FT, FE
         )
+        check_positive_parameters(law, :n, :A, :R)
+        check_finite_parameters(law, :r, :E, :V)
+        return law
     end
 
     function DislocationCreep(Name, n, r, A, E, V, R, Apparatus, FT, FE)
@@ -94,7 +106,7 @@ struct DislocationCreep{T, U1, U2, U3, U4, U5} <: AbstractCreepLaw{T}
 end
 
 """
-    s = remove_tensor_correction(s::DiffusionCreep)
+    s = remove_tensor_correction(s::DislocationCreep)
 
 Removes the tensor correction of the creeplaw, which is useful to compare the implemented creeplaws
 with the curves of the original publications, as those publications usually do not transfer their data to tensor format
@@ -117,16 +129,18 @@ end
         f = one(precision(a)),
         args...,
     )
+    return evaluate_widening(_εII, a, TauII, T, P, f)
+end
+
+@inline function _εII(a::DislocationCreep, TauII, T, P, f)
     Tc = precision_of(TauII)
     T, P, f = convert_precision(Tc, T), convert_precision(Tc, P), convert_precision(Tc, f)
     @unpack_val Tc n, r, A, E, V, R = a
     FT, FE = convert_precision(Tc, a.FT), convert_precision(Tc, a.FE)
 
-    arrhenius = exp(-(E + P * V) / (R * T))
-    ε = @pow A * (TauII * FT)^n * f^r * arrhenius / FE
-    return retry_wider(ε, TauII, arrhenius) do τ
-        compute_εII(a, τ; T, P, f)
-    end
+    factors = @pow (A, (TauII * FT)^n, f^r, exp(-(E + P * V) / (R * T)))
+    ε = prod(factors) / FE
+    return ε, _intermediates(factors)
 end
 
 @inline function compute_εII(
@@ -172,22 +186,18 @@ end
         f = one(precision(a)),
         args...,
     )
+    return evaluate_widening(_dεII_dτII, a, TauII, T, P, f)
+end
+
+@inline function _dεII_dτII(a::DislocationCreep, TauII, T, P, f)
     Tc = precision_of(TauII)
     T, P, f = convert_precision(Tc, T), convert_precision(Tc, P), convert_precision(Tc, f)
     @unpack_val Tc n, r, A, E, V, R = a
     FT, FE = convert_precision(Tc, a.FT), convert_precision(Tc, a.FE)
 
-    arrhenius = exp(-(E + P * V) / (R * T))
-    dε = @pow (FT * TauII)^(n - 1) *
-        f^r *
-        A *
-        FT *
-        n *
-        arrhenius *
-        inv(FE)
-    return retry_wider(dε, TauII, arrhenius) do τ
-        dεII_dτII(a, τ; T, P, f)
-    end
+    factors = @pow ((FT * TauII)^(n - 1), f^r, A, FT, n, exp(-(E + P * V) / (R * T)), inv(FE))
+    dε = prod(factors)
+    return dε, _intermediates(factors)
 end
 
 @inline function dεII_dτII(
@@ -221,6 +231,10 @@ Computes the stress for a Dislocation creep law given a certain strain rate
         f = one(precision(a)),
         args...,
     )
+    return evaluate_widening(_τII, a, EpsII, T, P, f)
+end
+
+@inline function _τII(a::DislocationCreep, EpsII, T, P, f)
     Tc = precision_of(EpsII)
     T, P, f = convert_precision(Tc, T), convert_precision(Tc, P), convert_precision(Tc, f)
     @unpack_val Tc n, r, A, E, V, R = a
@@ -228,10 +242,9 @@ Computes the stress for a Dislocation creep law given a certain strain rate
     FT, FE = convert_precision(Tc, a.FT), convert_precision(Tc, a.FE)
     _n = inv(n)
 
-    τ = @pow A^-_n * (EpsII * FE)^_n * f^(-r * _n) * exp((E + P * V) / (n * R * T)) / FT
-    return retry_wider(τ, EpsII) do ε
-        compute_τII(a, ε; T, P, f)
-    end
+    factors = @pow (A^-_n, (EpsII * FE)^_n, f^(-r * _n), exp((E + P * V) / (n * R * T)))
+    τ = prod(factors) / FT
+    return τ, (A, _intermediates(factors)...)
 end
 
 @inline function compute_τII(
@@ -287,18 +300,19 @@ end
         f = one(precision(a)),
         args...,
     )
+    return evaluate_widening(_dτII_dεII, a, EpsII, T, P, f)
+end
+
+@inline function _dτII_dεII(a::DislocationCreep, EpsII, T, P, f)
     Tc = precision_of(EpsII)
     T, P, f = convert_precision(Tc, T), convert_precision(Tc, P), convert_precision(Tc, f)
     @unpack_val Tc n, r, A, E, V, R = a
     FT, FE = convert_precision(Tc, a.FT), convert_precision(Tc, a.FE)
     _n = inv(n)
 
-    dτ = @pow (
-        FE * A^-_n * f^(-r * _n) * (EpsII * FE)^(_n - 1) * exp((E + P * V) / (R * T * n))
-    ) / (FT * n)
-    return retry_wider(dτ, EpsII) do ε
-        dτII_dεII(a, ε; T, P, f)
-    end
+    factors = @pow (FE, A^-_n, f^(-r * _n), (EpsII * FE)^(_n - 1), exp((E + P * V) / (R * T * n)))
+    dτ = prod(factors) / (FT * n)
+    return dτ, (A, _intermediates(factors)...)
 end
 
 @inline function dτII_dεII(

@@ -121,6 +121,45 @@ end
 @inline _grain_size_units(::Type{T}, a, ::Nothing) where {T} = Units._val_precision(T, a.d.val) * a.d.unit
 @inline _grain_size_units(::Type{T}, a, d) where {T} = convert_precision(T, uconvert(m, d))
 
+# Parameter checks for the inner constructors, which every way of building or copying a law passes
+# through. `law` is the new law, so its fields are checked after conversion to their stored precision.
+function check_positive_parameters(law, names::Vararg{Symbol})
+    for name in names
+        v = getfield(law, name)
+        (NumValue(v) > 0 && isfinite(NumValue(v))) ||
+            throw(ArgumentError("$(nameof(typeof(law))) requires a finite $name > 0; got $name = $(UnitValue(v))"))
+    end
+    return nothing
+end
+
+function check_finite_parameters(law, names::Vararg{Symbol})
+    for name in names
+        v = getfield(law, name)
+        isfinite(NumValue(v)) ||
+            throw(ArgumentError("$(nameof(typeof(law))) requires a finite $name; got $name = $(UnitValue(v))"))
+    end
+    return nothing
+end
+
+# Factors of a product and its partial products: the intermediates of `prod(factors)`.
+@inline _intermediates(factors::Tuple) = (factors..., cumprod(factors)...)
+
+@inline _all_normal(::Tuple{}) = true
+@inline _all_normal(x::Tuple) = _isnormal(first(x)) && _all_normal(Base.tail(x))
+
+# Value of `kernel(a, x, args...)`, which returns its result and a tuple of intermediates and evaluates
+# in the precision of `x`. As with `retry_wider`, the result is recomputed from a wider `x` if it or an
+# intermediate leaves the normal range. The kernel must not call back into this function: Julia 1.10
+# allocates in such a recursion.
+@inline function evaluate_widening(kernel::F, a, x, args::Vararg{Any, N}) where {F, N}
+    y, intermediates = kernel(a, x, args...)
+    Tc = precision_of(x)
+    W = _wider(Tc)
+    (W === Tc || !(_needs_wider(y, x) || !_all_normal(intermediates))) && return y
+    y_wide, _ = kernel(a, Units.widen_precision(W, x), args...)
+    return _narrow_like(y, y_wide)
+end
+
 include("DislocationCreep.jl")
 include("DiffusionCreep.jl")
 include("GrainBoundarySliding.jl")

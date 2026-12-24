@@ -1,7 +1,22 @@
 using Test
 using GeoParams
 using LaTeXStrings
+using Unitful: DimensionError, uconvert
 import GeoParams.Dislocation
+
+# Bytes allocated by keyword calls in a loop. The fixed arity matters: on Julia 1.10, a `Vararg` wrapper
+# of a keyword call allocates by itself.
+function total(law_function::F, law, xs, T, P) where {F}
+    s = zero(eltype(xs))
+    for x in xs
+        s += law_function(law, x; T, P)
+    end
+    return s
+end
+function loop_allocs(law_function::F, law, xs, T, P) where {F}
+    total(law_function, law, xs, T, P)
+    return @allocated total(law_function, law, xs, T, P)
+end
 
 @testset "DislocationCreepLaws" begin
 
@@ -339,5 +354,67 @@ end
         args = (; T, P)
         @test compute_εII(SetDislocationCreep(refit), 1.0e7, args) ≈ ratio * compute_εII(SetDislocationCreep(printed), 1.0e7, args) rtol = 1.0e-6
         @test refit in dislocation_law_list()
+    end
+end
+
+@testset "DislocationCreep parameter checks" begin
+    for (name, kw) in (
+            ("n > 0", (; n = 0)),
+            ("n > 0", (; n = -3)),
+            ("n > 0", (; n = NaN, A = 1.0Pa^-1 / s)),
+            ("A > 0", (; A = 0.0Pa^-1 / s)),
+            ("A > 0", (; A = -1.0Pa^-1 / s)),
+            ("R > 0", (; R = 0.0J / mol / K)),
+            ("r", (; r = Inf, A = 1.0Pa^-1 / s)),
+            ("E", (; E = NaN * J / mol)),
+            ("V", (; V = Inf * m^3 / mol)),
+        )
+        @test_throws ArgumentError DislocationCreep(; kw...)
+        @test_throws "DislocationCreep requires a finite $name" DislocationCreep(; kw...)
+    end
+    # `A` is checked in the stored precision: 1e-55 is zero in Float32
+    @test_throws "requires a finite A > 0" DislocationCreep(; n = 3.5f0, A = 1.0e-55Pa^(-3.5) / s)
+    # a negative activation volume is a parameter of the ice laws
+    @test DislocationCreep(; V = -13.0e-6m^3 / mol).V.val == -13.0e-6
+end
+
+# A dimensionless water content in place of the fugacity leaves `Pa^-n` in the unit of `A`, although r > 0,
+# and an override of `n` keeps the unit of the tabulated `A`: the constructor accepts both.
+@testset "DislocationCreep does not compare the unit of A with the exponents" begin
+    law = SetDislocationCreep(Dislocation.wet_olivine1_Hirth_2003)
+    @test law.A.unit == Pa^-3.5 / s && law.r.val == 1.2
+    CharDim = GEO_units()
+    law_nd = nondimensionalize(law, CharDim)
+    ε = compute_εII(law, 1.0e8; T = 1600.0, P = 1.0e9, f = 1000.0)
+    ε_nd = compute_εII(
+        law_nd, nondimensionalize(1.0e8Pa, CharDim);
+        T = nondimensionalize(1600.0K, CharDim), P = nondimensionalize(1.0e9Pa, CharDim), f = 1000.0
+    )
+    @test ε_nd ≈ nondimensionalize(ε / s, CharDim) rtol = 1.0e-10
+    @test SetDislocationCreep(Dislocation.dry_olivine_Hirth_2003; n = 3.1).A.unit == Pa^-3.5 / s
+end
+
+@testset "DislocationCreep without fugacity" begin
+    wet = DislocationCreep(; n = 3.5, r = 1.2)
+    @test compute_εII(wet, 1.0e6; T = 1500.0, f = 0.0) == 0
+    @test compute_τII(wet, 1.0e-15; T = 1500.0, f = 0.0) == Inf
+    # r = 0: `f` has no influence
+    dry = DislocationCreep(; n = 3.5)
+    @test compute_εII(dry, 1.0e6; T = 1500.0, f = 0.0) == compute_εII(dry, 1.0e6; T = 1500.0)
+    # an omitted `f` is dimensionless in the unitful methods, which leaves Pa^-r in the strain rate
+    @test_throws DimensionError uconvert(s^-1, compute_εII(wet, 1.0e6Pa; T = 1500.0K))
+end
+
+@testset "DislocationCreep in Float32 with a prefactor outside its normal range" begin
+    # A = 3.8e-45 is subnormal in Float32
+    law = SetDislocationCreep(
+        Dislocation.wet_quartzite_Lu_2019, SI_units(; length = 1m, viscosity = 1.0e10Pa * s, stress = 1Pa)
+    )
+    args = (; T = 0.7540405f0, P = 1.7666287f9, f = 0.024824914f0)
+    args64 = map(Float64, args)
+    for (g, x) in ((compute_εII, 1.9368734f7), (dεII_dτII, 1.9368734f7), (compute_τII, 6.6193115f-33), (dτII_dεII, 4.887176f-30))
+        @test g(law, x; args...) isa Float32
+        @test g(law, x; args...) ≈ g(law, Float64(x); args64...) rtol = 1.0e-4
+        @test loop_allocs(g, law, [x, x], args.T, args.P) == 0
     end
 end
