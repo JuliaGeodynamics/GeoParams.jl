@@ -1,4 +1,4 @@
-using Test, GeoParams, StaticArrays, LaTeXStrings
+using Test, GeoParams, StaticArrays, LaTeXStrings, ForwardDiff
 
 @testset "Permeability.jl" begin
 
@@ -148,6 +148,16 @@ using Test, GeoParams, StaticArrays, LaTeXStrings
             x = PowerLawPermeability(; ϕ)
             @test compute_permeability(x, (; ϕ = 0.2)) ≈ 1.0e-12 * 0.2^3
             @test compute_permeability(x, (;)) ≈ 1.0e-12 * 0.01^3
+        end
+    end
+
+    @testset "PowerLawPermeability derivative at zero porosity" begin
+        # d/dϕ of c k0 ϕ^n is c k0 n ϕ^(n - 1), for integer n and others
+        for n in (2.5, 3)
+            k = PowerLawPermeability(; n)
+            for ϕ in (0.0, 0.2)
+                @test ForwardDiff.derivative(ϕ -> k(; ϕ), ϕ) ≈ 1.0e-12 * n * ϕ^(n - 1)
+            end
         end
     end
 end
