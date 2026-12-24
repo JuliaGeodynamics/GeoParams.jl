@@ -18,9 +18,9 @@ where ``\\alpha = 26`` gives 6×. The form
 describes partially molten rock below the disaggregation threshold; it does not describe
 crystal-bearing magma.
 
-`α` is dimensionless and must be non-negative. The melt fraction is passed at runtime,
-e.g. `compute_εII(law, τII; T, ϕ = 0.05)`; without it ``\\phi = 0`` and the result equals that of `law`.
-All other keyword arguments are passed on to `law`.
+`α` is dimensionless, finite and must be non-negative. The melt fraction is passed at runtime,
+e.g. `compute_εII(law, τII; T, ϕ = 0.05)`; without it ``\\phi = 0``. All keyword arguments, `ϕ` included, are passed on
+to `law`, and for ``\\phi = 0`` the result equals that of `law` at ``\\phi = 0``.
 
 # Example
 ```julia-repl
@@ -46,8 +46,10 @@ struct MeltWeakening{T, L <: AbstractCreepLaw{T}} <: AbstractCreepLaw{T}
     function MeltWeakening(law::AbstractCreepLaw{T}, α) where {T}
         g = convert(GeoUnit, α)
         g.unit == NoUnits || throw(ArgumentError("MeltWeakening: α must be dimensionless, got $(Value(g))"))
-        g.val >= 0 || throw(ArgumentError("MeltWeakening: α must be non-negative (ε̇ ∝ exp(αϕ)), got $(g.val)"))
-        return new{T, typeof(law)}(law, GeoUnit(convert(T, g.val), NoUnits, g.isdimensional))
+        v = convert(T, g.val)
+        (v >= 0 && isfinite(v)) ||
+            throw(ArgumentError("MeltWeakening: α must be non-negative and finite in $T (ε̇ ∝ exp(αϕ)), got $(g.val)"))
+        return new{T, typeof(law)}(law, GeoUnit(v, NoUnits, g.isdimensional))
     end
 end
 MeltWeakening(law::AbstractCreepLaw; α) = MeltWeakening(law, α)
