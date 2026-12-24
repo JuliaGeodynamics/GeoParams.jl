@@ -45,5 +45,6 @@ jobs:
         run: |
           lake env lean Audit.lean
           test -z "$(git status --porcelain registry.tsv)"
+          ! grep -w refuted registry.tsv
       - name: No test is marked broken
         run: "! git grep -n '@test_broken' -- test"
