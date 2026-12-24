@@ -1,0 +1,21 @@
+key	ae6b40e287519adf5ea9a51174676466f7da565b455ad1f6223af292bd03d749
+id	verdict	reason
+tensoralgebra-invariant-forms-2d	FAITHFUL	No hypotheses. "The tensor may be given as an NTuple [...] or by its independent components"; the tuple and component methods use different formulas. Excludes a tuple form that omits zz = -xx - yy, or counts xy once in doubledot.
+tensoralgebra-invariant-forms-3d	FAITHFUL	No hypotheses. Same docstring sentence for (xx, yy, zz, yz, xz, xy). Excludes a doubledot without the factor 2 on the shear products.
+tensoralgebra-invariant-definition	FAITHFUL	Hypothesis: M symmetric, as every tensor in Voigt order is. Proves the documented "√(½ Aᵢⱼ Aᵢⱼ)" for the full matrix. Excludes counting each shear component once.
+tensoralgebra-invariant-plane-strain	FAITHFUL	No hypotheses. The code comments state "Tzz = -Txx - Tyy for 2D plane strain". Excludes the 2D formula (xx² + yy²)/2 + xy² without the zz term.
+tensoralgebra-invariant-zero-2d	FAITHFUL	No hypotheses. Real arithmetic; the docstring gives the Float32 range below which the result vanishes. Excludes (xx + yy)²/2 + xy², which vanishes for xx = -yy.
+tensoralgebra-invariant-zero-3d	FAITHFUL	No hypotheses. Excludes any formula that drops one of the six components or subtracts the mean, which would vanish for a nonzero tensor.
+tensoralgebra-staggered-shear-2d	FAITHFUL	No hypotheses. "when its off-diagonal components need to be mapped". Excludes the square of the averaged xy in place of the average of the squares.
+tensoralgebra-staggered-shear-3d	FAITHFUL	No hypotheses. Same for the method with three shear 4-tuples. Excludes averaging before squaring, and halving the shear averages with the diagonal terms.
+tensoralgebra-staggered-diagonal-2d	FAITHFUL	No hypotheses. "when its diagonal components need to be mapped". Excludes zz from the averaged xx and yy instead of point by point.
+tensoralgebra-staggered-diagonal-3d	FAITHFUL	No hypotheses. Same for three diagonal 4-tuples and Aij. Excludes averaging the diagonal components before squaring.
+tensoralgebra-rotation-2d	FAITHFUL	No hypotheses. "ω = 1/2(duy/dx - dux/dy)"; R is given explicitly, so sense and angle ω dt are fixed. Excludes the transposed rotation (s to -s) and the angle ω dt / 2. The averaging of staggered τ in the public wrapper is not modeled.
+tensoralgebra-rotation-2d-trace	FAITHFUL	No hypotheses. Holds for every ω and dt. Excludes a sign error of sc2 in only one of xx and yy.
+tensoralgebra-rotation-2d-invariant	FAITHFUL	No hypotheses. Holds for every ω and dt. Excludes the first-order update τ + dt (Wτ - τW), which increases the invariant, and a missing factor 2 in sc2.
+tensoralgebra-rodrigues-orthogonal	FAITHFUL	Hypotheses s² + c² = 1 and |n| = 1 are established by the only caller, rotate_elastic_stress3D: "s, c = sincos(θ)" and "n = inv(ω) * ωi". Excludes 1 + cosθ in R2 or a sign error in the skew part.
+tensoralgebra-rotation-3d	FAITHFUL	No hypotheses. Covers the branch iszero(ω), where the code returns τ and R = 1. R is only stated to be orthogonal; its axis and speed are fixed by the jaumann and planar entries. Excludes R τ R and a swap of the yz, xz, xy slots.
+tensoralgebra-rotation-3d-trace	FAITHFUL	No hypotheses. Both branches of iszero(ω) are covered. Excludes a non-orthogonal R, such as an axis n that is not normalized.
+tensoralgebra-rotation-3d-invariant	FAITHFUL	No hypotheses. Both branches of iszero(ω) are covered. Excludes a non-orthogonal R and a first-order update of the stress.
+tensoralgebra-rotation-3d-jaumann	FAITHFUL	No hypotheses. "Applies the Jaumann co-rotation" with "ω = [duz/dy - duy/dz, dux/dz - duz/dx, duy/dx - dux/dy]"; covers zero vorticity. Excludes θ = dt ω without the half, the opposite sense, and permuted axes.
+tensoralgebra-rotation-planar	FAITHFUL	No hypotheses. The two docstrings define ω with and without the factor 1/2; holds for every angle, also ω = 0 and ω < 0. Excludes θ = dt ω in 3D and a 2D rotation of opposite sense.

@@ -1,0 +1,8 @@
+key	d8e9ce3f0ddae6145a7acad3321e3007dd9563335f9130e141e34b973cb222ad
+id	verdict	reason
+druckerprager-coulomb	FAITHFUL	"τII exceeds σ_y when, on some plane, the shear stress exceeds C + σn tan(ϕ)". cos ϕ > 0 is the physical range 0 ≤ ϕ < 90°, and 0 ≤ τII holds for a square root. Excludes C without cos ϕ, tan ϕ for sin ϕ, and P + Pf for P - Pf.
+druckerprager-flow-gradient	FAITHFUL	τII ≠ 0: "the gradient is NaN at zero stress, where Q has none". The keyword τII is documented as the invariant of τij, so modeling its default fixes nothing. Excludes a shear component halved like the diagonal ones.
+druckerprager-flow-plane-strain	HOLLOW	Question 5: the statement has no hypothesis τII ≠ 0. At zero stress both sides are 0 in Lean because 0⁻¹ = 0, while ∂Q∂τ returns (NaN, NaN, NaN), as its docstring says.
+druckerprager-plastic-strain-2d	FAITHFUL	τII ≠ 0: the docstring of ∂Q∂τ excludes zero stress, where the code returns NaN. Excludes engineering shear in "√(2/3 ε:ε)" (no tensor_shear) and a doubledot without the zz term.
+druckerprager-plastic-strain-3d	FAITHFUL	τII ≠ 0, as in 2D. Excludes √(ε:ε / 2) in place of √(2/3 ε:ε) and engineering shear without the factor 1/2.
+druckerprager-multiplier	FAITHFUL	Physical ranges only: ηve > 0 and ηvp, K, dt, h ≥ 0 are viscosities, a bulk modulus, a time step and a hardening, angles are in 0 to 90°, and ps ≥ 0 is a square root. Excludes a denominator without sin ϕ or sin Ψ, or h without cos ϕ.
