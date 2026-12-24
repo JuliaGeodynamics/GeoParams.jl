@@ -35,6 +35,9 @@ end
 
 @inline _melt_dτII_dεII(a, EpsII, args::Vararg{Any, N}) where {N} = 2 * _melt_η(a, EpsII, args...)
 
+# `η` above the pole, and `NaN` of the same type at and below it; `dT` is the temperature above the pole.
+@inline _above_pole(η, dT) = _plain(ustrip(dT)) > 0 ? η : η * precision_of(η)(NaN)
+
 # Linear melt viscosity ------------------------------------------------
 """
     LinearMeltViscosity(; A = -9.6012, B = 1.3374e4K, T0 = 307.8043K, η0 = 1Pas)
@@ -54,8 +57,8 @@ where
 and ``\\eta_0`` is the scaling viscosity, ``A`` and ``B`` are constants, ``T_0`` is a reference temperature, and ``T`` is the temperature [in K].
 
 The law describes melts at ``T > T_0``. There, with ``B > 0``, the viscosity decreases with temperature from infinity
-at ``T_0`` towards ``\\eta_0 10^A``. The formula is also evaluated at ``T < T_0``, where it gives viscosities below
-``\\eta_0 10^A`` that have no physical meaning.
+at ``T_0`` towards ``\\eta_0 10^A``. At ``T \\le T_0`` the viscosity is not defined: the viscosity, the strain rate, the
+stress and their derivatives are `NaN`. This includes calls without `T`, which defaults to 1.
 
 The constructor throws an `ArgumentError` unless `η0` is positive and all parameters are finite.
 
@@ -89,7 +92,7 @@ end
     Tc = precision_of(x)
     T = convert_precision(Tc, _melt_temperature(x, T, a.T0.unit))
     @unpack_like x Tc A, B, T0, η0 = a
-    return η0 * 10^(A + (B / (T - T0)))
+    return _above_pole(η0 * 10^(A + (B / (T - T0))), T - T0)
 end
 
 # Calculation routine
@@ -163,7 +166,8 @@ end
 
 The viscosity of a partially molten rock depends on the melt viscosity, melt fraction and strainrate.
 
-This implements a parameterisation of Costa et al. [2009].
+This implements a parameterisation of Costa et al. [2009]. The characteristic strain rate `ε0` must be finite and
+positive, otherwise the constructor throws an `ArgumentError`.
 
 Reference
 ===
@@ -174,6 +178,12 @@ Costa, A., Caricchi, L., Bagdassarov, N., 2009. A model for the rheology of part
     AbstractCreepLaw{T}
     η::S1 = LinearMeltViscosity()     # Basalt melt viscosity
     ε0::GeoUnit{T, U} = 1.0 / s                           # characteristic strainrate
+
+    function ViscosityPartialMelt_Costa_etal_2009{T, U, S1}(η, ε0) where {T, U, S1 <: AbstractCreepLaw}
+        law = new{T, U, S1}(η, ε0)
+        check_positive_parameters(law, :ε0)
+        return law
+    end
 end
 ViscosityPartialMelt_Costa_etal_2009(melt_viscosity::AbstractCreepLaw) =
     ViscosityPartialMelt_Costa_etal_2009(; η = melt_viscosity)
@@ -332,13 +342,14 @@ where
 ```math
     \\eta = \\eta_0 10^{\\max\\left(-6, AT + \\frac{BT}{T - CT}\\right)}
 ```
-with ``AT = -4.55``. ``BT`` and ``CT`` [K] are computed from the melt composition in mol%; values passed for them as
-keywords have no effect.
+with ``AT = -4.55``. ``BT`` and ``CT`` [K] are derived from the melt composition in mol%; passing either as a keyword
+throws an `ArgumentError`.
 
 The law describes melts at ``T > CT``. There, with ``BT > 0`` as in natural melts, the viscosity decreases with
 temperature from infinity at ``CT`` towards ``\\eta_0 10^{AT}``. The floor ``10^{-6}`` of ``\\eta/\\eta_0`` is below
-``10^{AT}``, so it is reached only at ``T < CT``, where the formula gives viscosities below ``\\eta_0 10^{AT}``
-that have no physical meaning.
+``10^{AT}`` for the default ``AT``, so it is reached only by laws with ``AT < -6``, at high temperature.
+At ``T \\le CT`` the viscosity is not defined and the floor does not apply: the viscosity, the strain rate, the
+stress and their derivatives are `NaN`. This includes calls without `T`, which defaults to 1.
 
 ## Parameters
 - `oxd_wt::NTuple{9,T}`: Melt composition as 9-element Tuple containing concentrations
@@ -378,22 +389,25 @@ struct GiordanoMeltViscosity{T, T1, T2, U, U1, U2} <: AbstractCreepLaw{T}
             bb = (159.56, -173.34, 72.13, 75.69, -38.98, -84.08, 141.54, -2.43, -0.91, 17.62) .* K,
             cc = (2.75, 15.72, 8.32, 10.2, -12.29, -99.54, 0.3) .* K,
             AT = -4.55NoUnits,
-            BT = 5515.26K,
-            CT = 489.21K,
+            BT = nothing,
+            CT = nothing,
             η0 = 1Pas
         )
+        isnothing(BT) && isnothing(CT) ||
+            throw(ArgumentError("GiordanoMeltViscosity: BT and CT are derived from the composition oxd_wt and cannot be set; got BT = $BT, CT = $CT"))
         check_melt_composition(oxd_wt, MW)
 
-        T = float(promote_type(map(typeof, oxd_wt)...))
-        BT, CT = calculate_BT_CT(convert(NTuple{9, T}, oxd_wt), MW, bb, cc)
-
         ATU = convert(GeoUnit, AT)
-        BTU = convert(GeoUnit, BT)
-        CTU = convert(GeoUnit, CT)
         η0U = convert(GeoUnit, η0)
 
         bbU = ntuple(i -> convert(GeoUnit, bb[i]), 10)
         ccU = ntuple(i -> convert(GeoUnit, cc[i]), 7)
+
+        # BT and CT carry the unit of the coefficients, also where these are nondimensional
+        T = float(promote_type(map(typeof, oxd_wt)...))
+        BT, CT = calculate_BT_CT(convert(NTuple{9, T}, oxd_wt), MW, unpack_vals(bbU), unpack_vals(ccU))
+        BTU = GeoUnit(BT, first(bbU).unit, first(bbU).isdimensional)
+        CTU = GeoUnit(CT, first(ccU).unit, first(ccU).isdimensional)
 
         T1 = eltype(bbU)
         T2 = eltype(ccU)
@@ -407,10 +421,9 @@ struct GiordanoMeltViscosity{T, T1, T2, U, U1, U2} <: AbstractCreepLaw{T}
         return law
     end
 
+    # Rebuilds a law from its fields; BT and CT are derived again.
     function GiordanoMeltViscosity(oxd_wt, MW, bb, cc, AT, BT, CT, η0)
-        return GiordanoMeltViscosity(;
-            oxd_wt = oxd_wt, MW = MW, bb = bb, cc = cc, AT = AT, BT = BT, CT = CT, η0 = η0
-        )
+        return GiordanoMeltViscosity(; oxd_wt, MW, bb, cc, AT, η0)
     end
 
 end
@@ -482,7 +495,7 @@ end
             (unpack_vals(Tc, a.bb), unpack_vals(Tc, a.cc))
         BT, CT = calculate_BT_CT(oxd_wt, convert_precision(Tc, a.MW), bb, cc)
     end
-    return η0 * exp10(max(-6, AT + BT / (T - CT)))
+    return _above_pole(η0 * exp10(max(-6, AT + BT / (T - CT))), T - CT)
 end
 
 #calculation routine

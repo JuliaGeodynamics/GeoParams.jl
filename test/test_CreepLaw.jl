@@ -695,6 +695,19 @@ import GeoParams: ntuple_idx
         @test_throws "requires a finite η0 > 0" LinearMeltViscosity(-9.6, 1.3e4K, 300.0K, 0.0Pas)
         @test_throws "requires a finite AT" GiordanoMeltViscosity(; AT = NaN)
 
+        # BT and CT follow from the composition
+        @test_throws ArgumentError GiordanoMeltViscosity(; BT = 6000.0K)
+        @test_throws "BT and CT are derived from the composition oxd_wt" GiordanoMeltViscosity(; CT = 500.0K)
+        # laws rebuilt from their fields keep them
+        g0 = GiordanoMeltViscosity(; η0 = 10Pas)
+        @test GiordanoMeltViscosity(map(name -> getfield(g0, name), fieldnames(typeof(g0)))...) === g0
+        CD = GEO_units()
+        for g in (convert_precision(Float32, g0), dimensionalize(nondimensionalize(g0, CD), CD))
+            @test Value(g.BT) ≈ Value(g0.BT) rtol = 1.0e-6
+            @test Value(g.CT) ≈ Value(g0.CT) rtol = 1.0e-6
+            @test compute_εII(g, 1.0e6Pa; T = 1273.0K) ≈ compute_εII(g0, 1.0e6Pa; T = 1273.0K) rtol = 1.0e-5
+        end
+
         dry = (50.42, 1.53, 15.13, 9.81, 7.76, 11.35, 2.83, 0.14)
         for oxd_wt in (
                 (-5.0, dry[2:8]..., 1.0), (NaN, dry[2:8]..., 1.0), (dry..., -1.0), (dry..., 100.5),
@@ -729,6 +742,52 @@ import GeoParams: ntuple_idx
         @test_throws MethodError Costa(melt, 1.0 / s, 2.0)
         @test_throws MethodError Costa(1.0 / s)
         @test_throws MethodError Costa(1.0 / s, melt)
+        for ε0 in (0.0 / s, -1.0 / s, NaN / s, Inf / s)
+            @test_throws ArgumentError Costa(; ε0)
+            @test_throws "requires a finite ε0 > 0" Costa(melt, ε0)
+        end
+    end
+
+    @testset "melt viscosities at and below the pole" begin
+        funs = (compute_εII, compute_τII, dεII_dτII, dτII_dεII)
+        laws = (LinearMeltViscosity(), GiordanoMeltViscosity(), GiordanoMeltViscosity(; AT = -12.0))
+        CD = GEO_units()
+        for a in laws, F in (Float64, Float32)
+            pole = NumValue(a isa LinearMeltViscosity ? a.T0 : a.CT)
+            Tp = F(pole) <= pole ? F(pole) : prevfloat(F(pole))
+            for f in funs
+                for T in (F(1), Tp / 2, Tp)
+                    @test f(a, F(1.0e6); T) isa F
+                    @test isnan(f(a, F(1.0e6); T))
+                end
+                @test isnan(f(a, F(1.0e6)))   # T = 1 if not given
+                @test !isnan(f(a, F(1.0e6); T = Tp + F(50)))
+                # a dual temperature takes the branch of its value
+                d = ForwardDiff.Dual(F(pole / 2), one(F))
+                @test isnan(ForwardDiff.value(f(a, F(1.0e6); T = d)))
+                @test typeof(f(a, F(1.0e6); T = d)) === typeof(f(a, F(1.0e6); T = d + F(pole)))
+            end
+        end
+        for a in laws
+            pole = a isa LinearMeltViscosity ? a.T0 : a.CT
+            @test isnan(ForwardDiff.derivative(T -> compute_εII(a, 1.0; T), pole.val))
+            for T in (300.0K, 20.0C, pole.val * K)
+                @test isnan(compute_εII(a, 1.0e6Pa; T))
+                @test unit(compute_εII(a, 1.0e6Pa; T)) == s^-1
+                @test isnan(compute_viscosity_τII(a, 1.0e6Pa, (; T)))
+            end
+            a_nd = nondimensionalize(a, CD)
+            @test isnan(compute_τII(a_nd, 1.0; T = nondimensionalize(300.0K, CD)))
+            @test isfinite(compute_τII(a_nd, 1.0; T = nondimensionalize(900.0K, CD)))
+            @test isnan(compute_εII(ViscosityPartialMelt_Costa_etal_2009(a), 1.0e6; T = 300.0, ϕ = 0.7))
+        end
+        # the water content moves the pole
+        g = GiordanoMeltViscosity()
+        @test isfinite(compute_τII(g, 1.0; T = 550.0))
+        @test isnan(compute_τII(g, 1.0; T = 550.0, mH2O = 0.0))
+        # with AT < -6 the floor is reached above the pole
+        @test dτII_dεII(laws[3], 1.0; T = 1600.0) ≈ 2.0e-6
+        @test dτII_dεII(laws[3], 1.0; T = 1300.0) > 2.0e-6
     end
 
     @testset "units of melt viscosities" begin
