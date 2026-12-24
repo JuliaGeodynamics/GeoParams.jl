@@ -176,6 +176,16 @@ function to compute the viscosity if TauII is given
     return compute_hb_viscosity_εII(v, compute_hb_εII(v, τII; T); T)
 end
 
+# Newton steps on the derivatives of the root x only, for nested Duals up to second order; its value stays
+@inline hb_correct_partials(f::F, x) where {F} = x
+@inline function hb_correct_partials(f::F, x::ForwardDiff.Dual) where {F}
+    for _ in 1:2
+        y, dydx = value_and_partial(f, x)
+        x -= (y - _plain(y)) / dydx
+    end
+    return x
+end
+
 """
     compute_hb_εII(a::HerschelBulkley, TauII; T = one(precision(a)), kwargs...)
 
@@ -209,19 +219,28 @@ Strain rate for a given stress, by Newton iteration.
     # below the normal range the residual loses its digits, and the guess, exact as x → 0, is the root
     _plain(x) < floatmin(Tc) && return x * εr
 
-    # the residual cancels to the last bits of τ̃ near the root, so the step stalls a few
-    # eps above zero; √eps is the step whose quadratic convergence puts the answer at that level
+    # √eps is the step whose quadratic convergence puts the answer at the last bits. On the plateau next to
+    # the yield stress dfdx is so small that the rounding of f alone gives larger steps; there a residual of
+    # a few eps is all that x can attain, and the iteration stops when it no longer decreases.
     tol = sqrt(eps(Tc))
+    noise = 4 * eps(Tc) * _plain(τ̃)
+    xbest, best = x, oftype(noise, Inf)
     it_max = 100
     for _ in 1:it_max
         f, dfdx = value_and_partial(fres, x)
         Δx = f / dfdx
+        if abs(_plain(f)) <= noise && !(abs(_plain(Δx)) < tol * _plain(x))
+            abs(_plain(f)) < best || return hb_correct_partials(fres, xbest) * εr
+            xbest, best = x, abs(_plain(f))
+        end
         x -= Δx
         if abs(Δx) < tol * abs(x)
             # one more step: the derivatives carried by a Dual x converge one iteration
             # behind its value
             f, dfdx = value_and_partial(fres, x)
-            return (x - f / dfdx) * εr
+            Δx = f / dfdx
+            abs(_plain(Δx)) < tol * _plain(x) || return hb_correct_partials(fres, x) * εr
+            return (x - Δx) * εr
         end
     end
     return error("compute_hb_εII: iterations did not converge")

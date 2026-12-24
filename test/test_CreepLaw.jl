@@ -562,6 +562,33 @@ import GeoParams: ntuple_idx
         end
     end
 
+    @testset "Herschel-Bulkley inverse next to the yield stress" begin
+        # The plateau at τ0 leaves only the last bits of the stress to determine the strain rate.
+        # Residual of consecutive stresses, in ulps of the stress and evaluated in extended precision
+        function largest_residual(hb, τ, N)
+            worst = 0.0
+            for _ in 1:N
+                x = 2 * big(compute_εII(hb, τ; T = oftype(τ, 1273))) * hb.η0.val / hb.τ0.val
+                t = -expm1(-x) * (1 + big(hb.ηr.val) / hb.η0.val * x^(1 / big(hb.n)))
+                worst = max(worst, Float64(abs(t * hb.τ0.val / τ - 1) / Base.eps(typeof(τ))))
+                τ = nextfloat(τ)
+            end
+            return worst
+        end
+        for ηr in (1.0e13, 1.0e16, 1.0e20, 1.0e24), n in (1.0, 3.0)
+            hb = HerschelBulkley(; n, ηr = ηr * Pa * s)
+            @test largest_residual(hb, prevfloat(1.0f8, 1000), 2000) < 8
+            @test largest_residual(hb, prevfloat(1.0e8, 1000), 2000) < 8
+        end
+        @test largest_residual(HerschelBulkley(), 1.0002f8, 2000) < 8
+        @test largest_residual(HerschelBulkley(ηr = 1.0e13Pa * s), 1.0e8 * (1 + 3.0e-11), 2000) < 8
+        # the derivative belongs to the strain rate that is returned
+        for (hb, τ) in ((HerschelBulkley(), 1.0002587f8), (HerschelBulkley(ηr = 1.0e13Pa * s), 1.0e8 * (1 + 3.0e-11)))
+            T = oftype(τ, 1273)
+            @test dεII_dτII(hb, τ; T) * dτII_dεII(hb, compute_εII(hb, τ; T); T) ≈ 1 rtol = 1.0e-2
+        end
+    end
+
     @testset "Herschel-Bulkley in Float32" begin
         for ε in (1.0e-30, 1.0e-20, 1.0e-16, 1.0e-14, 1.0e-10), T in (900.0, 1273.0)
             for f in (compute_τII, dτII_dεII, GeoParams.compute_hb_viscosity_εII)
