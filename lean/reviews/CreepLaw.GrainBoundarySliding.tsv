@@ -1,4 +1,4 @@
-key	5f376f1e35639d3522d1019da8a67d77380bcd8534848722ae81c529d128d9c5
+key	ca53f8f593ebfcf36f7e842d9161740adef9d0b2b5274b127e992b8a1577ab10
 id	verdict	reason
 gbs-rate-decreases-with-grain-size	FAITHFUL	n > 0 and R > 0 from "throws an `ArgumentError` unless `d`, `n` and `R` are positive, `A` is not negative"; FT, FE > 0 from CorrectionFactor (all three apparatus values); 0 < A is stated on top of the constructor's A ≥ 0 and is documented ("for `A > 0`"); p < 0 is the documented condition ("negative if a smaller grain size weakens the material"); T > 0 documented; d over the non-empty (0, ∞), τ > 0. Excludes d^(-p), the sign convention of most publications
 gbs-rate-derivative	FAITHFUL	n > 0 and R > 0 from "throws an `ArgumentError` unless `d`, `n` and `R` are positive, `A` is not negative"; FT, FE > 0 from CorrectionFactor (all three apparatus values); "`T > 0` (in Kelvin), `d > 0`" is the documented range; τ > 0; A = 0 is included and right (both sides are zero). Excludes a missing factor FT or n, and exponent n in place of n - 1. Agrees with ForwardDiff to 2e-14 on all shipped laws
