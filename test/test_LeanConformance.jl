@@ -161,8 +161,12 @@ end
             SetConstantElasticity(; Kb = x, ν = y)
         elseif row.branch == 3
             SetConstantElasticity(; E = x, ν = y)
-        else
+        elseif row.branch == 4
             SetConstantElasticity(; Kb = x, G = y)
+        elseif row.branch == 5
+            SetConstantElasticity(; G = x, E = y)
+        else
+            SetConstantElasticity(; Kb = x, E = y)
         end
         @test a.G.val ≈ row.G rtol = RTOL
         @test a.ν.val ≈ row.nu rtol = RTOL

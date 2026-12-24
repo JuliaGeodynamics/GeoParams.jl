@@ -9,7 +9,7 @@
         s = new{typeof(hi_GU), typeof(max_value_GU), typeof(slope_GU)}(
             min_value_GU, max_value_GU, lo_GU, hi_GU, slope_GU
         )
-        require_finite(s, :lo, :hi)
+        require_finite(s, :min_value, :max_value, :lo, :hi)
         NumValue(s.lo) <= NumValue(s.hi) || throw_parameter(s, :lo, "lo ≤ hi = $(UnitValue(s.hi))")
         return s
     end
@@ -76,4 +76,31 @@ end
     @unpack_val Tc εref, n = softening
 
     return @pow max_value * inv((softening_var / εref + 1)^n)
+end
+
+### src/Utils.jl => linear, decay
+@noinline function throw_parameter(p, name::Symbol, requirement)
+    throw(ArgumentError("$(nameof(typeof(p))) requires $requirement; got $name = $(UnitValue(getfield(p, name)))"))
+end
+
+### src/Utils.jl => decay
+@inline fastpow(x::Number, n::Integer) = x^n
+
+### src/Utils.jl => decay
+@inline function fastpow(x::Number, n::AbstractFloat)
+    isinteger(n) && return x^Int(n)
+    # `_plain`: a dual number of value zero compares by its partials, and `log(x)` would give `NaN` partials.
+    _plain(x) > 0 && return exp(log(x) * n)
+    return x^n
+end
+
+### src/Utils.jl => decay
+@inline function pow_check(x::T, n) where {T}
+    return if isone(x) || isone(n)
+        x
+    elseif iszero(n)
+        one(T)
+    else
+        fastpow(x, n)
+    end
 end

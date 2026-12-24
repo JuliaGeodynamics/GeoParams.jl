@@ -209,15 +209,18 @@ def elasticityCSV : String :=
       "eps_of_tau", "tau_of_eps", "deps_dtau", "dtau_deps", "epsvol", "p_of_epsvol", "depsvol_dp",
       "dp_depsvol"] <| Id.run do
     let mut rows := []
-    -- branch: 1 (G, ν), 2 (Kb, ν), 3 (E, ν), 4 (Kb, G)
+    -- branch: 1 (G, ν), 2 (Kb, ν), 3 (E, ν), 4 (Kb, G), 5 (G, E), 6 (Kb, E)
     for (branch, x, y) in [(1.0, 3e10, 0.25), (2.0, 5e10, 0.3), (3.0, 7e10, 0.2),
         (4.0, 4e10, 2.5e10), (1.0, 1e10, -0.5), (2.0, 2e11, 0.0), (3.0, 1e9, 0.49), (4.0, 1e10, 4e10),
-        (4.0, 1e14, 1e10)] do
+        (4.0, 1e14, 1e10), (5.0, 3e10, 7e10), (5.0, 1e10, 5e9), (6.0, 5e10, 7e10),
+        (6.0, 2e10, 1.5e11)] do
       let m := match branch with
         | 1.0 => Elasticity.fromGν x y
         | 2.0 => Elasticity.fromKbν x y
         | 3.0 => Elasticity.fromEν x y
-        | _ => Elasticity.fromKbG x y
+        | 4.0 => Elasticity.fromKbG x y
+        | 5.0 => Elasticity.fromGE x y
+        | _ => Elasticity.fromKbE x y
       let (G, ν, Kb, E) := m
       for (τ, τ_old, ε, dt, P, P_old) in [(1e7, 0.0, 1e-15, 1e11, 1e8, 9e7),
           (3e6, 5e6, -2e-14, 3e9, 0.0, 1e6)] do
@@ -311,7 +314,7 @@ def gbsCSV : String :=
     return rows
 
 /-- Peierls rows cover stresses up to `τ_P / F_T` and beyond it, and strain rates `eps` below the one at
-zero stress. -/
+zero stress, zero included, and above the one at `τ_P / F_T`. -/
 def peierlsCSV : String :=
   csv ["law", "apparatus", "n", "q", "o", "TauP", "A", "E", "R", "FT", "FE", "tau", "eps", "T",
       "eps_of_tau", "tau_of_eps"] <| Id.run do
@@ -325,18 +328,18 @@ def peierlsCSV : String :=
       for T in [800.0, 1200.0, 1600.0] do
         let row := fun τ ε => [1.0, app, n, q, o, TauP, A, E, R, FT, FE, τ, ε, T,
           Peierls.εII p τ T, Peierls.τII p ε T]
-        -- above the Peierls stress a non-integer `q` throws in Julia
-        for s in [0.0, 0.1, 0.5, 0.9, 1.0] ++ (if q == 2.0 then [1.1, 1.5, 3.0] else []) do
+        for s in [0.0, 0.1, 0.5, 0.9, 1.0, 1.1, 1.5, 3.0] do
           let τ := s * TauP / FT
           rows := rows ++ [row τ (Peierls.εII p τ T)]
-        -- below the strain rate at zero stress the inner base is negative: `o⁻¹` must be an integer
-        if q == 2.0 then
-          for s in [0.5, 1e-3, 1e-9] do
-            rows := rows ++ [row (0.3 * TauP / FT) (s * Peierls.εII p 0.0 T)]
+        for s in [0.5, 1e-3, 1e-9, 0.0] do
+          rows := rows ++ [row (0.3 * TauP / FT) (s * Peierls.εII p 0.0 T)]
+        for s in [1.5, 1e3] do
+          rows := rows ++ [row (0.3 * TauP / FT) (s * A / FE)]
     -- `NonLinearPeierlsCreep`: (n, q, o, TauP, A, E, apparatus)
     for (n, q, o, TauP, A, E, app) in [(2.0, 1.0, 0.5, 8.5e9, 0.57, 476e3, 1.0),
         (2.0, 1.0, 0.5, 8.5e9, 0.57, 476e3, 3.0), (2.0, 1.18, 1.0, 2.42e9, 4.4e-22, 86.3e3, 1.0),
-        (3.1, 2.0, 0.8, 22e9, 1e-24, 0.0, 2.0), (0.0, 1.3, 1.0, 5.9e9, 1e6, 320e3, 2.0)] do
+        (3.1, 2.0, 0.8, 22e9, 1e-24, 0.0, 2.0), (0.0, 1.3, 1.0, 5.9e9, 1e6, 320e3, 2.0),
+        (2.0, 1.0, 0.5, 8.5e9, 0.0, 476e3, 1.0)] do
       let (FT, FE) := correction app
       let p : Peierls.Params Float := { n, q, o, TauP, A, E, R, FT, FE }
       for T in [800.0, 1200.0, 1600.0] do

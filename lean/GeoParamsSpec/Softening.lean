@@ -13,8 +13,8 @@ Specification of `LinearSoftening` and `DecaySoftening` in
 `src/Softening/Softening.jl`, called as `(s)(x, max_value)` for softening
 variable `x`. `max_value` is the call argument; the stored one is not used.
 
-The constructors throw an `ArgumentError` unless `lo` and `hi` are finite and `lo ≤ hi`, and unless
-`εref` is finite and positive and `n` is finite. -/
+The constructors throw an `ArgumentError` unless the four values of `LinearSoftening` are finite and
+`lo ≤ hi`, and unless `εref` is finite and positive and `n` is finite. -/
 
 @[expose] public section
 
@@ -91,6 +91,15 @@ theorem linear_hasDerivAt {x : ℝ} (hlo : lo < x) (hhi : x < hi) :
   filter_upwards [Ioo_mem_nhds hlo hhi] with y hy
   rw [linear_def, ite_eq_right (not_le.2 hy.2), ite_eq_right (not_le.2 hy.1)]
 
+/-- With `lo = hi` the law is a step: the parameter below, `min_value` from there on, from the
+docstring of `LinearSoftening`: "With `lo == hi` it steps from `max_value` to `min_value` there". -/
+theorem linear_step (hlh : lo = hi) (x : ℝ) :
+    (x < lo → linear minv lo hi x maxv = maxv) ∧ (lo ≤ x → linear minv lo hi x maxv = minv) := by
+  subst hlh
+  refine ⟨fun h => ?_, fun h => ?_⟩
+  · rw [linear_def, ite_eq_right (not_le.2 h), ite_eq_left h.le]
+  · rw [linear_def, ite_eq_left h]
+
 /-- With `min_value` at most the parameter, the value never increases with the softening variable,
 from the docstring of `AbstractSoftening`: "laws that reduce a material parameter [...] as a
 function of accumulated strain". The step `lo = hi` is included; `linear_monotone` covers the other
@@ -142,6 +151,7 @@ theorem linear_mem_witness : ∃ (_minv _maxv lo hi : ℝ), lo ≤ hi := ⟨0, 1
 theorem linear_continuous_witness : ∃ (_minv _maxv lo hi : ℝ), lo < hi := ⟨0, 1, 0, 1, one_pos⟩
 theorem linear_hasDerivAt_witness : ∃ (_minv _maxv lo hi x : ℝ), lo < x ∧ x < hi :=
   ⟨0, 1, 0, 2, 1, by norm_num⟩
+theorem linear_step_witness : ∃ (_minv _maxv lo hi : ℝ), lo = hi := ⟨0, 1, 0, 0, rfl⟩
 theorem linear_antitone_witness : ∃ (minv maxv lo hi : ℝ), minv ≤ maxv ∧ lo ≤ hi :=
   ⟨0, 1, 0, 1, zero_le_one, zero_le_one⟩
 theorem linear_monotone_witness : ∃ (minv maxv lo hi : ℝ), maxv ≤ minv ∧ lo ≤ hi :=
@@ -154,6 +164,7 @@ def entries : List Registry.Entry := [
   { thm := ``linear_mem, id := "softening-linear-range" },
   { thm := ``linear_continuous, id := "softening-linear-continuous" },
   { thm := ``linear_hasDerivAt, id := "softening-linear-slope" },
+  { thm := ``linear_step, id := "softening-linear-step" },
   { thm := ``linear_antitone, id := "softening-linear-decreasing" },
   { thm := ``linear_monotone, id := "softening-linear-hardening" },
   { thm := ``decay_zero, id := "softening-decay-initial-value" },

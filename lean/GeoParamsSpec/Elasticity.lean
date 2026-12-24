@@ -11,7 +11,9 @@ Specification of `ConstantElasticity` and `SetConstantElasticity` in
 `src/Elasticity/Elasticity.jl`.
 
 The constructor of `ConstantElasticity` throws an `ArgumentError` unless `G`, `Kb` and `E` are
-positive and `-1 < ν ≤ 1/2`. At `ν = 1/2`, incompressible elasticity, `Kb` is `Inf`; real numbers
+positive, `G` is finite, `-1 < ν ≤ 1/2`, and the four parameters are consistent. Both constructors
+derive the parameters that are not given from two that are, so the definitions `from...` model both.
+At `ν = 1/2`, incompressible elasticity, `Kb` is `Inf`; real numbers
 have no such value, so the theorems about `Kb` are for `ν < 1/2`. The time step `dt` is a call
 argument. A theorem about a function that divides by it takes it positive: at `dt = 0` Julia returns
 `Inf` or `NaN`. -/
@@ -19,6 +21,8 @@ argument. A theorem about a function that divides by it takes it positive: at `d
 @[expose] public section
 
 namespace GeoParamsSpec.Elasticity
+
+open Scalar
 
 section Generic
 
@@ -48,23 +52,41 @@ def dεvol_dp (Kb dt : α) : α := -(Kb * dt)⁻¹
 /-- `dp_dεvol(::ConstantElasticity, εvol; dt)` -/
 def dp_dεvol (Kb dt : α) : α := -Kb * dt
 
-/-- `SetConstantElasticity(; G, ν)` as `(G, ν, Kb, E)`. -/
+/-- `moduli_from_Gν`, for `SetConstantElasticity(; G, ν)`, as `(G, ν, Kb, E)`. -/
 def fromGν (G ν : α) : α × α × α × α :=
   (G, ν, 2 * G * (1 + ν) / (3 * (1 - 2 * ν)), 2 * G * (1 + ν))
 
-/-- `SetConstantElasticity(; Kb, ν)` as `(G, ν, Kb, E)`. -/
+/-- `moduli_from_Kbν`, for `SetConstantElasticity(; Kb, ν)`, as `(G, ν, Kb, E)`. -/
 def fromKbν (Kb ν : α) : α × α × α × α :=
   let G := 3 * Kb * (1 - 2 * ν) / (2 * (1 + ν))
   (G, ν, Kb, 9 * Kb * G / (3 * Kb + G))
 
-/-- `SetConstantElasticity(; E, ν)` as `(G, ν, Kb, E)`. -/
+/-- `moduli_from_Eν`, for `SetConstantElasticity(; E, ν)`, as `(G, ν, Kb, E)`. -/
 def fromEν (E ν : α) : α × α × α × α :=
   (E / (2 * (1 + ν)), ν, E / (3 * (1 - 2 * ν)), E)
 
-/-- `SetConstantElasticity(; Kb, G)` as `(G, ν, Kb, E)`. -/
+/-- `moduli_from_KbG`, for `SetConstantElasticity(; Kb, G)`, as `(G, ν, Kb, E)`. -/
 def fromKbG (Kb G : α) : α × α × α × α :=
   let GK := G / Kb
   (G, (3 - 2 * GK) / (2 * (3 + GK)), Kb, 9 * G / (3 + GK))
+
+/-- `moduli_from_GE`, for `SetConstantElasticity(; G, E)`, as `(G, ν, Kb, E)`. -/
+def fromGE (G E : α) : α × α × α × α :=
+  let ν := E / (2 * G) - 1
+  (G, ν, E / (3 * (1 - 2 * ν)), E)
+
+/-- `moduli_from_KbE`, for `SetConstantElasticity(; Kb, E)`, as `(G, ν, Kb, E)`. -/
+def fromKbE (Kb E : α) : α × α × α × α :=
+  let ν := (3 - E / Kb) / 6
+  (E / (2 * (1 + ν)), ν, Kb, E)
+
+/-- The comparison of `ν` and `E` with the values that `G` and a finite `Kb` determine, in the
+constructor of `ConstantElasticity`; `tol` is the square root of the machine precision. -/
+def consistent (tol G ν Kb E : α) : Bool :=
+  let m := fromKbG Kb G
+  let dν := ν - m.2.1
+  let dE := E - m.2.2.2
+  le (if lt dν 0 then -dν else dν) tol && le (if lt dE 0 then -dE else dE) (tol * m.2.2.2)
 
 end Generic
 
@@ -194,6 +216,99 @@ theorem moduli_pos {x : ℝ} (hx : 0 < x) (hν : -1 < ν) (hν' : ν < 1 / 2) :
   simp only [fromGν, fromKbν, fromEν]
   refine ⟨⟨?_, ?_, ?_⟩, ⟨?_, ?_, ?_⟩, ?_, ?_, ?_⟩ <;> positivity
 
+/-- Any two of the parameters of a compressible material give all four: each of the other five pairs
+returns the parameters that `(G, ν)` gives, from the docstring of `ConstantElasticity`: "Any two of
+the parameters determine the others". -/
+theorem pairs_eq (hG : 0 < G) (hν : -1 < ν) (hν' : ν < 1 / 2) :
+    fromKbν (fromGν G ν).2.2.1 ν = fromGν G ν ∧
+    fromEν (fromGν G ν).2.2.2 ν = fromGν G ν ∧
+    fromKbG (fromGν G ν).2.2.1 G = fromGν G ν ∧
+    fromGE G (fromGν G ν).2.2.2 = fromGν G ν ∧
+    fromKbE (fromGν G ν).2.2.1 (fromGν G ν).2.2.2 = fromGν G ν := by
+  have h1 : 0 < 1 + ν := by linarith
+  have h2 : 0 < 1 - 2 * ν := by linarith
+  have hKG : 3 * (1 - 2 * ν) / (2 * (1 + ν)) = G / (2 * G * (1 + ν) / (3 * (1 - 2 * ν))) := by
+    field_simp
+  have h3 : 3 + 3 * (1 - 2 * ν) / (2 * (1 + ν)) = 9 / (2 * (1 + ν)) := by field_simp; ring
+  have h4 : 2 * G * (1 + ν) / (2 * G) - 1 = ν := by field_simp; ring
+  have h5 : (3 - 2 * G * (1 + ν) / (2 * G * (1 + ν) / (3 * (1 - 2 * ν)))) / 6 = ν := by
+    field_simp; ring
+  have h6 : 3 * (2 * G * (1 + ν) / (3 * (1 - 2 * ν))) * (1 - 2 * ν) / (2 * (1 + ν)) = G := by
+    field_simp
+  have h7 : 3 * (2 * G * (1 + ν) / (3 * (1 - 2 * ν))) + G = 3 * G / (1 - 2 * ν) := by
+    field_simp; ring
+  simp only [fromKbν, fromEν, fromKbG, fromGE, fromKbE, fromGν, Prod.mk.injEq, true_and, and_true]
+  rw [← hKG, h3, h4, h5, h6, h7]
+  constructorm* _ ∧ _ <;> first | rfl | (field_simp; done) | (field_simp; ring)
+
+/-- With positive moduli, Young's modulus gives a Poisson ratio that the constructor accepts, for a
+compressible material, exactly for `E < 3 G` and for `E < 9 Kb`; from the docstring of
+`SetConstantElasticity`: "the pair `(G, E)` needs `E ≤ 3G`, and `(Kb, E)` needs `E < 9Kb`".
+`E = 3 G` is the incompressible case. -/
+theorem young_ν_mem (hG : 0 < G) (hK : 0 < Kb) (hE : 0 < E) :
+    ((-1 < (fromGE G E).2.1 ∧ (fromGE G E).2.1 < 1 / 2) ↔ E < 3 * G) ∧
+    ((-1 < (fromKbE Kb E).2.1 ∧ (fromKbE Kb E).2.1 < 1 / 2) ↔ E < 9 * Kb) := by
+  have h1 : 0 < E / (2 * G) := by positivity
+  have h2 : 0 < E / Kb := by positivity
+  have h3 : E / (2 * G) < 3 / 2 ↔ E < 3 * G := by
+    rw [div_lt_iff₀ (by positivity)]; constructor <;> intro h <;> linarith
+  have h4 : E / Kb < 9 ↔ E < 9 * Kb := div_lt_iff₀ hK
+  simp only [fromGE, fromKbE]
+  rw [← h3, ← h4]
+  constructor <;> constructor
+  · rintro ⟨-, h⟩; linarith
+  · intro h; constructor <;> linarith
+  · rintro ⟨h, -⟩; linarith
+  · intro h; constructor <;> linarith
+
+/-- The constructor accepts four positive moduli for every tolerance, however small, exactly if `ν`
+and `G` give the other two, from the docstring of `ConstantElasticity`: "and all given parameters
+are consistent". So it accepts what the pairs give, and rejects any other set in the limit of exact
+arithmetic. `Kb` is finite. -/
+theorem consistent_iff (hG : 0 < G) (hK : 0 < Kb) :
+    (∀ tol : ℝ, 0 < tol → consistent tol G ν Kb E = true) ↔ (G, ν, Kb, E) = fromGν G ν := by
+  have habs : ∀ x : ℝ, (if x < 0 then -x else x) = |x| := fun x => by
+    split_ifs with h
+    · rw [abs_of_neg h]
+    · rw [abs_of_nonneg (not_lt.1 h)]
+  have hE' : 0 < (fromKbG Kb G).2.2.2 := by simp only [fromKbG]; positivity
+  have hc : ∀ tol : ℝ, consistent tol G ν Kb E = true ↔ |ν - (fromKbG Kb G).2.1| ≤ tol ∧
+      |E - (fromKbG Kb G).2.2.2| ≤ tol * (fromKbG Kb G).2.2.2 := fun tol => by
+    simp only [consistent, lt_real, le_real, decide_eq_true_eq, Bool.and_eq_true, habs]
+  constructor
+  · intro h
+    have hν : ν = (fromKbG Kb G).2.1 := by
+      refine sub_eq_zero.1 (abs_nonpos_iff.1 (le_of_forall_pos_le_add fun ε hε => ?_))
+      simpa using ((hc ε).1 (h ε hε)).1
+    have hE : E = (fromKbG Kb G).2.2.2 := by
+      refine sub_eq_zero.1 (abs_nonpos_iff.1 (le_of_forall_pos_le_add fun ε hε => ?_))
+      have := ((hc _).1 (h _ (div_pos hε hE'))).2
+      rwa [div_mul_cancel₀ _ hE'.ne', ← zero_add ε] at this
+    have h' : (G, ν, Kb, E) = fromKbG Kb G := by rw [hν, hE]; rfl
+    rw [h', hν]
+    exact fromKbG_eq hK hG
+  · intro h tol htol
+    simp only [fromGν, Prod.mk.injEq, true_and] at h
+    obtain ⟨h1, h2⟩ := h
+    have hr : 0 < (1 + ν) / (1 - 2 * ν) := by
+      have : Kb = 2 * G / 3 * ((1 + ν) / (1 - 2 * ν)) := by rw [h1, mul_div_mul_comm]
+      by_contra hn
+      have : Kb ≤ 0 := by
+        rw [this]; exact mul_nonpos_of_nonneg_of_nonpos (by positivity) (not_lt.1 hn)
+      linarith
+    have hν : -1 < ν ∧ ν < 1 / 2 := by
+      rcases div_pos_iff.1 hr with ⟨a, b⟩ | ⟨a, b⟩
+      · constructor <;> linarith
+      · exfalso; linarith
+    have := (pairs_eq hG hν.1 hν.2).2.2.1
+    have e : fromKbG Kb G = (G, ν, Kb, E) := by
+      rw [show Kb = (fromGν G ν).2.2.1 from h1, this, h2]; rfl
+    rw [hc, e]
+    simp only [sub_self, abs_zero]
+    refine ⟨htol.le, ?_⟩
+    have : 0 < E := by rw [e] at hE'; exact hE'
+    positivity
+
 /-! ## Registered properties -/
 
 theorem τII_εII_witness : ∃ (G dt : ℝ), 0 < G ∧ 0 < dt :=
@@ -208,6 +323,11 @@ theorem fromEν_eq_witness : ∃ (ν E : ℝ), 0 < E ∧ -1 < ν ∧ ν < 1 / 2 
 theorem fromKbG_eq_witness : ∃ (G Kb : ℝ), 0 < Kb ∧ 0 < G := ⟨1, 1, one_pos, one_pos⟩
 theorem fromKbG_ν_mem_witness : ∃ (G Kb : ℝ), 0 < Kb ∧ 0 < G := fromKbG_eq_witness
 theorem moduli_pos_witness : ∃ (ν x : ℝ), 0 < x ∧ -1 < ν ∧ ν < 1 / 2 := fromEν_eq_witness
+theorem pairs_eq_witness : ∃ (G ν : ℝ), 0 < G ∧ -1 < ν ∧ ν < 1 / 2 := fromKbν_eq_witness
+theorem young_ν_mem_witness : ∃ (G Kb E : ℝ), 0 < G ∧ 0 < Kb ∧ 0 < E :=
+  ⟨1, 1, 1, one_pos, one_pos, one_pos⟩
+theorem consistent_iff_witness : ∃ (G Kb _ν _E : ℝ), 0 < G ∧ 0 < Kb :=
+  ⟨1, 1, 0, 1, one_pos, one_pos⟩
 
 def entries : List Registry.Entry := [
   { thm := ``τII_εII, id := "elasticity-inverse-stress" },
@@ -222,7 +342,10 @@ def entries : List Registry.Entry := [
   { thm := ``fromEν_eq, id := "elasticity-moduli-from-e-nu" },
   { thm := ``fromKbG_eq, id := "elasticity-moduli-from-kb-g" },
   { thm := ``fromKbG_ν_mem, id := "elasticity-poisson-ratio-range" },
-  { thm := ``moduli_pos, id := "elasticity-moduli-positive" }]
+  { thm := ``moduli_pos, id := "elasticity-moduli-positive" },
+  { thm := ``pairs_eq, id := "elasticity-moduli-from-any-pair" },
+  { thm := ``young_ν_mem, id := "elasticity-young-modulus-range" },
+  { thm := ``consistent_iff, id := "elasticity-moduli-consistency-check" }]
 
 end Real
 

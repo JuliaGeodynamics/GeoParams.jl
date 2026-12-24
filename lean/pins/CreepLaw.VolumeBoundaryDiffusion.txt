@@ -122,3 +122,8 @@ end
         dτII_dεII(a, ε; T, d)
     end
 end
+
+### src/Utils.jl => Params.Valid
+@noinline function throw_parameter(p, name::Symbol, requirement)
+    throw(ArgumentError("$(nameof(typeof(p))) requires $requirement; got $name = $(UnitValue(getfield(p, name)))"))
+end
