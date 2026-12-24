@@ -234,6 +234,8 @@ function compute_shearheating!(
         τ::TensorFields, ε::TensorFields, ε_el::Union{Nothing, TensorFields} = nothing
     ) where {N, M, K}
     M == N + 1 || throw(DimensionMismatch("the phase ratios must have one dimension more than H_s"))
+    size(PhaseRatios, M) >= K ||
+        throw(DimensionMismatch(lazy"phase ratios of $(size(PhaseRatios, M)) materials; got $K materials"))
     points = CartesianIndices(H_s)
     return _compute_shearheating!(i -> (MatParam, ntuple(k -> PhaseRatios[points[i], k], Val(K))), H_s, τ, ε, ε_el)
 end

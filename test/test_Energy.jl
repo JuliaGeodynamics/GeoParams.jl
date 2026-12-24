@@ -1161,3 +1161,10 @@ end
         @test !occursin("\\\\", equation(law)) && !occursin(raw"\H", equation(law))
     end
 end
+
+@testset "shear heating: phase ratios for every material" begin
+    materials = ntuple(i -> SetMaterialParams(; Phase = i, ShearHeat = ConstantShearheating(1.0)), 3)
+    H, τ, ε = zeros(2, 2), ntuple(_ -> ones(2, 2), 3), ntuple(_ -> ones(2, 2), 3)
+    @test_throws DimensionMismatch compute_shearheating!(H, materials, ones(2, 2, 2), τ, ε)
+    @test_throws "phase ratios of 2 materials; got 3 materials" compute_shearheating!(H, materials, ones(2, 2, 2), τ, ε)
+end
