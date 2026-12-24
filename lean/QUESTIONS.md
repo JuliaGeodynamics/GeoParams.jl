@@ -190,3 +190,23 @@ settled, add `(ruled: <decision>)` to its `Ruling` field. Do not delete items.
   `Pa^-1.2 / s`. Its number is that of A. Remedy: choose the unit of the default from that of `A`, or
   require `f` when `r ≠ 0`.
 - Ruling: open
+
+## PowerLawPermeability: is the porosity normalized by the stored `ϕ`?
+
+- Julia: `src/Permeability/Permeability.jl`, `PowerLawPermeability`, field `ϕ` ("reference porosity")
+  and its call method
+- Reading A: `k = c k0 ϕ^n`, as the formula of the docstring, `param_info`, `show` and the tests say.
+  The field is superfluous.
+- Reading B: `k = c k0 (ϕ / ϕ_ref)^n`, where `k0` is the "reference permeability" at the stored
+  "reference porosity".
+- Reading C: `k = c k0 ϕ^n`, and the stored `ϕ` is the porosity where the caller gives none.
+- Modeled: A, in `powerLaw` and `permeability-powerlaw-stored-porosity`
+- Why: the call method never reads the field, and the docstring cites no reference.
+  `PowerLawPermeability(; ϕ = 0.1)(; ϕ = 0.2)` and `PowerLawPermeability(; ϕ = 0.5)(; ϕ = 0.2)` both
+  return `8.0e-15`; under B they return `8.0e-12` and `6.4e-14`. `PowerLawPermeability(; ϕ = 0.1)((;))`
+  returns `1.0e-18`, the value at the hard-coded default `0.01`; under C it returns `1.0e-15`. B is
+  `CarmanKozenyPermeability(; c = c * k0, ϕ0 = ϕ_ref, n)`.
+  Remedies: keep A and the docstring, which says that the field is not used; keep A and remove the
+  field, which changes the positional constructor; or B, which multiplies every value by
+  `ϕ_ref^(-n)`, a factor of `1e6` for the defaults; or C, which changes calls without a porosity.
+- Ruling: open
