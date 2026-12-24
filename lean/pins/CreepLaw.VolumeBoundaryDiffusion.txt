@@ -1,0 +1,100 @@
+### src/CreepLaw/VolumeBoundaryDiffusionCreep.jl => Params
+    function VolumeBoundaryDiffusionCreep(;
+            Name = "",
+            d = 1.0e-3m,
+            D0v = 9.1e-4m^2 / s,
+            Qv = 59.4e3J / mol,
+            D0b = 6.0e-4m^2 / s,
+            Qb = 49.0e3J / mol,
+            δ = 9.04e-10m,
+            Vm = 1.97e-5m^3 / mol,
+            R = 8.3145J / mol / K,
+            Apparatus = AxialCompression,
+        )
+        FT, FE = CorrectionFactor(Apparatus)
+        vals = map(x -> convert(GeoUnit, x), (d, D0v, Qv, D0b, Qb, δ, Vm, R))
+        T = typeof(first(vals)).types[1]
+        U = map(x -> typeof(x).types[2], vals)
+        return new{T, U...}(pointer(ptr2string(Name)), vals..., Int8(Apparatus), FT, FE)
+    end
+
+### src/CreepLaw/CreepLaw.jl => Params
+function CorrectionFactor(a)
+    if a == AxialCompression
+        FT = sqrt(3)           # relation between differential stress recorded by apparatus and TauII
+        FE = 2 / FT            # relation between gamma recorded by apparatus and EpsII
+        return FT, FE
+
+    elseif a == SimpleShear
+        FT = 2.0      # it is assumed that the flow law parameters were derived as a function of differential stress, not the shear stress. Must be modidified if it is not the case
+        FE = FT
+        return FT, FE
+
+    elseif a == Invariant
+        FT = FE = 1.0
+        return FT, FE
+
+    else
+        throw(ArgumentError("Unknown apparatus"))
+
+    end
+end
+
+### src/CreepLaw/VolumeBoundaryDiffusionCreep.jl => coeff
+@inline function _volume_boundary_diffusion_coefficient(D0v, Qv, D0b, Qb, δ, Vm, R, T, d, FT, FE)
+    RT = R * T
+    D = D0v * exp(-Qv / RT) + π * δ / d * D0b * exp(-Qb / RT)
+    return 42 * Vm * D * FT / (RT * d^2 * FE)
+end
+
+### src/CreepLaw/VolumeBoundaryDiffusionCreep.jl => coeff
+@inline function _volume_boundary_diffusion_coefficient(a::VolumeBoundaryDiffusionCreep, ::Type{Tc}, T, d) where {Tc}
+    @unpack_val Tc D0v, Qv, D0b, Qb, δ, Vm, R = a
+    T = convert_precision(Tc, T)
+    d = _grain_size(Tc, a, d)
+    FT, FE = convert_precision(Tc, a.FT), convert_precision(Tc, a.FE)
+    return _volume_boundary_diffusion_coefficient(D0v, Qv, D0b, Qb, δ, Vm, R, T, d, FT, FE)
+end
+
+### src/CreepLaw/CreepLaw.jl => coeff
+@inline _grain_size(::Type{T}, a, ::Nothing) where {T} = Units._val_precision(T, a.d.val)
+
+### src/CreepLaw/CreepLaw.jl => coeff
+@inline _grain_size(::Type{T}, a, d) where {T} = convert_precision(T, d)
+
+### src/CreepLaw/VolumeBoundaryDiffusionCreep.jl => εII
+@inline function compute_εII(a::VolumeBoundaryDiffusionCreep, TauII; T = one(precision(a)), d = nothing, kwargs...)
+    ε = _volume_boundary_diffusion_coefficient(a, precision_of(TauII), T, d) * TauII
+    # Construct the recursive retry closure only on the cold path, avoiding boxed calls.
+    _needs_wider(ε, TauII) || return ε
+    return retry_wider(ε, TauII) do τ
+        compute_εII(a, τ; T, d)
+    end
+end
+
+### src/CreepLaw/VolumeBoundaryDiffusionCreep.jl => τII
+@inline function compute_τII(a::VolumeBoundaryDiffusionCreep, EpsII; T = one(precision(a)), d = nothing, kwargs...)
+    τ = EpsII / _volume_boundary_diffusion_coefficient(a, precision_of(EpsII), T, d)
+    _needs_wider(τ, EpsII) || return τ
+    return retry_wider(τ, EpsII) do ε
+        compute_τII(a, ε; T, d)
+    end
+end
+
+### src/CreepLaw/VolumeBoundaryDiffusionCreep.jl => dεII_dτII
+@inline function dεII_dτII(a::VolumeBoundaryDiffusionCreep, TauII; T = one(precision(a)), d = nothing, kwargs...)
+    C = _volume_boundary_diffusion_coefficient(a, precision_of(TauII), T, d)
+    _needs_wider(C, one(TauII)) || return C
+    return retry_wider(C, one(TauII)) do τ
+        dεII_dτII(a, τ; T, d)
+    end
+end
+
+### src/CreepLaw/VolumeBoundaryDiffusionCreep.jl => dτII_dεII
+@inline function dτII_dεII(a::VolumeBoundaryDiffusionCreep, EpsII; T = one(precision(a)), d = nothing, kwargs...)
+    dτ = inv(_volume_boundary_diffusion_coefficient(a, precision_of(EpsII), T, d))
+    _needs_wider(dτ, one(EpsII)) || return dτ
+    return retry_wider(dτ, one(EpsII)) do ε
+        dτII_dεII(a, ε; T, d)
+    end
+end

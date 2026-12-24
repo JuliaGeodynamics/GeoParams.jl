@@ -1,0 +1,142 @@
+### src/CreepLaw/PeierlsCreep.jl => Params
+    function PeierlsCreep(;
+            Name = "",
+            n = 1.0NoUnits,
+            q = 2.0NoUnits,
+            o = 1.0NoUnits,
+            TauP = 8.5e9Pa,
+            A = 5.7e11s^(-1),
+            E = 476.0e3J / mol,
+            R = 8.3145J / mol / K,
+            Apparatus = AxialCompression,
+        )
+        # Corrections from lab experiments
+        FT, FE = CorrectionFactor(Apparatus)
+        # Convert to GeoUnits
+        nU = convert(GeoUnit, n)
+        qU = convert(GeoUnit, q)
+        oU = convert(GeoUnit, o)
+        TauPU = convert(GeoUnit, TauP)
+        AU = convert(GeoUnit, A)
+        EU = convert(GeoUnit, E)
+        RU = convert(GeoUnit, R)
+        # Extract struct types
+        T = typeof(nU).types[1]
+        U1 = typeof(nU).types[2]
+        U2 = typeof(TauPU).types[2]
+        U3 = typeof(AU).types[2]
+        U4 = typeof(EU).types[2]
+        U5 = typeof(RU).types[2]
+        name = pointer(ptr2string(Name))
+        # Create struct
+        return new{T, U1, U2, U3, U4, U5}(
+            name, nU, qU, oU, TauPU, AU, EU, RU, Int8(Apparatus), FT, FE
+        )
+    end
+
+### src/CreepLaw/NonLinearPeierlsCreep.jl => Params
+    function NonLinearPeierlsCreep(;
+            Name = "",
+            n = 2NoUnits,
+            q = 1.0NoUnits,
+            o = 0.5NoUnits,
+            TauP = 8.5e9Pa,
+            A = 0.57Pa^(-n) * s^(-1),
+            E = 476.0e3J / mol,
+            R = 8.3145J / mol / K,
+            Apparatus = AxialCompression,
+        )
+        # Corrections from lab experiments
+        FT, FE = CorrectionFactor(Apparatus)
+        # Convert to GeoUnits
+        nU = convert(GeoUnit, n)
+        qU = convert(GeoUnit, q)
+        oU = convert(GeoUnit, o)
+        TauPU = convert(GeoUnit, TauP)
+        AU = convert(GeoUnit, A)
+        EU = convert(GeoUnit, E)
+        RU = convert(GeoUnit, R)
+        # Extract struct types
+        T = typeof(nU).types[1]
+        U1 = typeof(nU).types[2]
+        U2 = typeof(TauPU).types[2]
+        U3 = typeof(AU).types[2]
+        U4 = typeof(EU).types[2]
+        U5 = typeof(RU).types[2]
+        name = pointer(ptr2string(Name))
+        # Create struct
+        return new{T, U1, U2, U3, U4, U5}(
+            name, nU, qU, oU, TauPU, AU, EU, RU, Int8(Apparatus), FT, FE
+        )
+    end
+
+### src/CreepLaw/CreepLaw.jl => Params
+function CorrectionFactor(a)
+    if a == AxialCompression
+        FT = sqrt(3)           # relation between differential stress recorded by apparatus and TauII
+        FE = 2 / FT            # relation between gamma recorded by apparatus and EpsII
+        return FT, FE
+
+    elseif a == SimpleShear
+        FT = 2.0      # it is assumed that the flow law parameters were derived as a function of differential stress, not the shear stress. Must be modidified if it is not the case
+        FE = FT
+        return FT, FE
+
+    elseif a == Invariant
+        FT = FE = 1.0
+        return FT, FE
+
+    else
+        throw(ArgumentError("Unknown apparatus"))
+
+    end
+end
+
+### src/CreepLaw/PeierlsCreep.jl => εII
+@inline function compute_εII(
+        a::PeierlsCreep, TauII; T = one(precision(a)), args...
+    )
+    Tc = precision_of(TauII)
+    T = convert_precision(Tc, T)
+    @unpack_val Tc n, q, o, TauP, A, E, R = a
+    FT, FE = convert_precision(Tc, a.FT), convert_precision(Tc, a.FE)
+
+    ε = @pow (A * exp(-(E / (R * T)) * ((1 - ((FT * TauII) / TauP)^o)^q))) / FE
+
+    return ε
+end
+
+### src/CreepLaw/PeierlsCreep.jl => τII
+@inline function compute_τII(
+        a::PeierlsCreep, EpsII; T = one(precision(a)), args...
+    )
+    Tc = precision_of(EpsII)
+    T = convert_precision(Tc, T)
+    @unpack_val Tc n, q, o, TauP, A, E, R = a
+
+    FT, FE = convert_precision(Tc, a.FT), convert_precision(Tc, a.FE)
+
+    q_inv = inv(q)
+    o_inv = inv(o)
+
+    τ = @pow (TauP * (1 - (-((R * T * log((FE * EpsII) / A)) / E))^q_inv)^o_inv) / FT
+
+    return τ
+end
+
+### src/CreepLaw/NonLinearPeierlsCreep.jl => nonlinearεII
+@inline function compute_εII(
+        a::NonLinearPeierlsCreep, TauII; T = one(precision(a)), args...
+    )
+    Tc = precision_of(TauII)
+    T = convert_precision(Tc, T)
+    @unpack_val Tc n, q, o, TauP, A, E, R = a
+    FT, FE = convert_precision(Tc, a.FT), convert_precision(Tc, a.FE)
+
+    # The barrier vanishes above the Peierls stress; clamping also keeps ^q real for non-integer q.
+    barrier = max(1 - ((TauII * FT) / TauP)^o, 0)
+    ε = @pow A * (TauII * FT)^n * exp(-(E / (R * T)) * barrier^q) / FE
+    return retry_wider(ε, TauII) do τ
+        compute_εII(a, τ; T, args...)
+    end
+end

@@ -1,0 +1,85 @@
+### src/Plasticity/DruckerPrager.jl => yieldFunction, lambda
+@with_kw_noshow struct DruckerPrager{T, U, U1, S1 <: AbstractSoftening, S2 <: AbstractSoftening} <: AbstractPlasticity{T}
+    softening_ϕ::S1 = NoSoftening()
+    softening_C::S2 = NoSoftening()
+    ϕ::GeoUnit{T, U} = 30NoUnits # Friction angle
+    Ψ::GeoUnit{T, U} = 0NoUnits # Dilation angle
+    sinϕ::GeoUnit{T, U} = sind(ϕ)NoUnits # Friction angle
+    cosϕ::GeoUnit{T, U} = cosd(ϕ)NoUnits # Friction angle
+    sinΨ::GeoUnit{T, U} = sind(Ψ)NoUnits # Dilation angle
+    cosΨ::GeoUnit{T, U} = cosd(Ψ)NoUnits # Dilation angle
+    C::GeoUnit{T, U1} = 10.0e6Pa # Cohesion
+end
+
+### src/Plasticity/DruckerPrager.jl => yieldFunction
+function (s::DruckerPrager{_T, U, U1, NoSoftening, NoSoftening})(;
+        P = 0.0, τII = 0.0, Pf = 0.0, perturbation_C = 1.0, kwargs...
+    ) where {_T, U, U1}
+    Tc = precision_of(P)
+    τII, Pf, perturbation_C = convert_precision(Tc, (τII, Pf, perturbation_C))
+    @unpack_val Tc sinϕ, cosϕ, ϕ, C = s
+    C *= perturbation_C
+
+    F = τII - cosϕ * C - sinϕ * (P - Pf)   # with fluid pressure (set to zero by default)
+    return F
+end
+
+### src/Plasticity/DruckerPrager.jl => yieldFunction
+function compute_yieldfunction(
+        s::DruckerPrager; P = 0.0, τII = 0.0, Pf = 0.0, EII = 0.0, perturbation_C = 1.0
+    )
+    return s(; P = P, τII = τII, Pf = Pf, EII = EII, perturbation_C = perturbation_C)
+end
+
+### src/Plasticity/Plasticity.jl => dQdτ2, dQdτ3
+for t in (:NTuple, :SVector)
+    @eval begin
+        @inline function ∂Q∂τ(
+                p::Union{DruckerPrager, DruckerPrager_regularised}, τij::$(t){6};
+                τII = second_invariant(τij), kwargs...
+            )
+            invτII = inv(τII)
+            half_invτII = invτII / 2
+            result = (
+                τij[1] * half_invτII, τij[2] * half_invτII, τij[3] * half_invτII,
+                τij[4] * invτII, τij[5] * invτII, τij[6] * invτII,
+            )
+            return $(t === :NTuple ? :Tuple : :SVector)(result)
+        end
+
+        @inline function ∂Q∂τ(
+                p::Union{DruckerPrager, DruckerPrager_regularised}, τij::$(t){3};
+                τII = second_invariant(τij), kwargs...
+            )
+            invτII = inv(τII)
+            half_invτII = invτII / 2
+            result = (τij[1] * half_invτII, τij[2] * half_invτII, τij[3] * invτII)
+            return $(t === :NTuple ? :Tuple : :SVector)(result)
+        end
+    end
+end
+
+### src/Plasticity/Plasticity.jl => plasticStrain2, plasticStrain3, equivalentStrain2, equivalentStrain3
+@inline function plastic_strain(p::AbstractPlasticity, τij, λ̇::Number; kwargs...)
+    εvp_ij = tensor_shear(plastic_strain_rate(p, τij, λ̇; kwargs...))
+    # √(2/3 ε:ε); `doubledot` adds the plane-strain `zz` term for 2D tensors
+    εvp = √(2 * doubledot(εvp_ij, εvp_ij) / 3)
+    return εvp
+end
+
+### src/Plasticity/Plasticity.jl => equivalentStrain2
+@inline tensor_shear(ε::Union{NTuple{3}, SVector{3}}) = (ε[1], ε[2], ε[3] / 2)
+
+### src/Plasticity/Plasticity.jl => equivalentStrain3
+@inline tensor_shear(ε::Union{NTuple{6}, SVector{6}}) = (ε[1], ε[2], ε[3], ε[4] / 2, ε[5] / 2, ε[6] / 2)
+
+### src/Plasticity/Plasticity.jl => plasticStrain2, plasticStrain3
+@inline plastic_strain_rate(p::AbstractPlasticity, τij, λ̇::Number; kwargs...) = ∂Q∂τ(p, τij; kwargs...) .* λ̇
+
+### src/Plasticity/DruckerPrager.jl => lambda
+@inline function lambda(F::T, p::DruckerPrager, ηve::T, ηvp::T; K = zero(T), dt = zero(T), h = zero(T), τij = (one(T), one(T), one(T))) where {T}
+    Tc = precision_of(F)
+    K, dt, h, τij = convert_precision(Tc, (K, dt, h, τij))
+    @unpack_val Tc sinϕ, cosϕ, sinΨ = p
+    return F * inv(ηve + ηvp + K * dt * sinΨ * sinϕ + h * cosϕ * dt * plastic_strain(p, τij, one(T)))
+end

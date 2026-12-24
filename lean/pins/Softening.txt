@@ -1,0 +1,33 @@
+### src/Softening/Softening.jl => linear
+function LinearSoftening(min_value::T1, max_value::T1, lo::T2, hi::T2) where {T1, T2}
+    # keep units here, so that the stored slope is consistently rescaled by nondimensionalize
+    slope = (max_value - min_value) / (hi - lo)
+    return LinearSoftening(min_value, max_value, lo, hi, slope)
+end
+
+### src/Softening/Softening.jl => linear
+@inline function (softening::LinearSoftening)(softening_var, max_value)
+    Tc = precision_of(softening_var)
+    # every branch must return the same type, so the softened parameter joins
+    # the evaluation precision before any of them is taken
+    max_value = convert_precision(Tc, max_value)
+
+    @unpack_val Tc lo, hi, min_value = softening
+
+    softening_var ≥ hi && return min_value
+    softening_var ≤ lo && return max_value
+
+    # compute the slope on the fly from the current (consistently scaled) values,
+    # so that the result remains correct after nondimensionalization and for lo/hi ≠ (0, 1)
+    slope = (max_value - min_value) / (hi - lo)
+    return @muladd (hi - softening_var) * slope + min_value
+end
+
+### src/Softening/Softening.jl => decay
+@inline function (softening::DecaySoftening)(softening_var::T, max_value::T) where {T}
+    Tc = precision_of(softening_var)
+    max_value = convert_precision(Tc, max_value)
+    @unpack_val Tc εref, n = softening
+
+    return @pow max_value * inv((softening_var / εref + 1)^n)
+end

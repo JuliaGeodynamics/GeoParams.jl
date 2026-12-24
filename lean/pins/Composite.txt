@@ -1,0 +1,31 @@
+### src/CreepLaw/CreepLaw.jl => linearεII
+@inline function compute_εII(a::LinearViscous, TauII; kwargs...)
+    Tc = precision_of(TauII)
+    @unpack_like TauII Tc η = a
+
+    return TauII / η / 2
+end
+
+### src/CreepLaw/CreepLaw.jl => linearτII
+@inline function compute_τII(a::LinearViscous, EpsII; kwargs...)
+    Tc = precision_of(EpsII)
+    @unpack_like EpsII Tc η = a
+
+    return 2 * (η * EpsII)
+end
+
+### src/CompositeRheologies/CompositeRheology.jl => seriesεII
+@inline compute_εII(v::CompositeRheology, τII, args; tol = 1.0e-6, verbose = false) = nreduce(vi -> first(compute_εII(vi, τII, args)), v.elements)
+
+### src/Utils.jl => seriesεII
+@generated function nreduce(f::F, v::NTuple{N, Any}) where {N, F}
+    Base.@_inline_meta
+    N == 0 && return :(0.0)
+    # Seed the accumulator with `f(v[1])` (not `0.0`) so the result type follows the
+    # computation — otherwise a unitless `0.0` can't be added to dimensional (Quantity) results.
+    return quote
+        val = @inbounds f(v[1])
+        Base.Cartesian.@nexprs $(N - 1) i -> val += @inbounds f(v[i + 1])
+        return val
+    end
+end
