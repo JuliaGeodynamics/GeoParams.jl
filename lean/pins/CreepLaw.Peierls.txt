@@ -1,4 +1,4 @@
-### src/CreepLaw/PeierlsCreep.jl => Params
+### src/CreepLaw/PeierlsCreep.jl => Params, Params.Valid
     function PeierlsCreep(;
             Name = "",
             n = 1.0NoUnits,
@@ -29,12 +29,14 @@
         U5 = typeof(RU).types[2]
         name = pointer(ptr2string(Name))
         # Create struct
-        return new{T, U1, U2, U3, U4, U5}(
+        p = new{T, U1, U2, U3, U4, U5}(
             name, nU, qU, oU, TauPU, AU, EU, RU, Int8(Apparatus), FT, FE
         )
+        require_positive(p, :q, :o, :TauP, :A, :E, :R)
+        return p
     end
 
-### src/CreepLaw/NonLinearPeierlsCreep.jl => Params
+### src/CreepLaw/NonLinearPeierlsCreep.jl => Params, Params.ValidNonlinear
     function NonLinearPeierlsCreep(;
             Name = "",
             n = 2NoUnits,
@@ -65,10 +67,31 @@
         U5 = typeof(RU).types[2]
         name = pointer(ptr2string(Name))
         # Create struct
-        return new{T, U1, U2, U3, U4, U5}(
+        p = new{T, U1, U2, U3, U4, U5}(
             name, nU, qU, oU, TauPU, AU, EU, RU, Int8(Apparatus), FT, FE
         )
+        require_positive(p, :q, :o, :TauP, :A, :R)
+        require_nonnegative(p, :n, :E)
+        return p
     end
+
+### src/Utils.jl => Params.Valid, Params.ValidNonlinear
+function require_positive(p, names::Vararg{Symbol})
+    for name in names
+        v = NumValue(getfield(p, name))
+        (isfinite(v) && v > 0) || throw_parameter(p, name, "a finite $name > 0")
+    end
+    return nothing
+end
+
+### src/Utils.jl => Params.ValidNonlinear
+function require_nonnegative(p, names::Vararg{Symbol})
+    for name in names
+        v = NumValue(getfield(p, name))
+        (isfinite(v) && v >= 0) || throw_parameter(p, name, "a finite $name ≥ 0")
+    end
+    return nothing
+end
 
 ### src/CreepLaw/CreepLaw.jl => Params
 function CorrectionFactor(a)
@@ -97,13 +120,18 @@ end
         a::PeierlsCreep, TauII; T = one(precision(a)), args...
     )
     Tc = precision_of(TauII)
-    T = convert_precision(Tc, T)
+    Tk = convert_precision(Tc, T)
     @unpack_val Tc n, q, o, TauP, A, E, R = a
     FT, FE = convert_precision(Tc, a.FT), convert_precision(Tc, a.FE)
 
-    ε = @pow (A * exp(-(E / (R * T)) * ((1 - ((FT * TauII) / TauP)^o)^q))) / FE
-
-    return ε
+    arrhenius = @pow exp(-(E / (R * Tk)) * ((1 - ((FT * TauII) / TauP)^o)^q))
+    ε = A * arrhenius / FE
+    # The strain rate is positive at any stress, zero included, so a zero result is an underflow.
+    # `one(TauII)` says so to `retry_wider`, which takes a zero result at a zero argument as exact.
+    _needs_wider(ε, one(TauII), arrhenius) || return ε
+    return retry_wider(ε, one(TauII), arrhenius) do u
+        compute_εII(a, u * TauII; T, args...)
+    end
 end
 
 ### src/CreepLaw/PeierlsCreep.jl => τII
@@ -134,9 +162,11 @@ end
     FT, FE = convert_precision(Tc, a.FT), convert_precision(Tc, a.FE)
 
     # The barrier vanishes above the Peierls stress; clamping also keeps ^q real for non-integer q.
-    barrier = max(1 - ((TauII * FT) / TauP)^o, 0)
-    ε = @pow A * (TauII * FT)^n * exp(-(E / (R * T)) * barrier^q) / FE
-    return retry_wider(ε, TauII) do τ
+    # At zero stress it is constant: for o < 1 its infinite derivative times σ^n = 0 would be `NaN`.
+    barrier = iszero(_plain(TauII)) ? one(TauII) : max(1 - ((TauII * FT) / TauP)^o, 0)
+    arrhenius = @pow exp(-(E / (R * T)) * barrier^q)
+    ε = @pow A * (TauII * FT)^n * arrhenius / FE
+    return retry_wider(ε, TauII, arrhenius) do τ
         compute_εII(a, τ; T, args...)
     end
 end

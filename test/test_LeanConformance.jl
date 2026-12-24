@@ -174,6 +174,9 @@ end
         @test dεII_dτII(a, row.tau; τII_old = tau_old, dt) ≈ row.deps_dtau rtol = RTOL
         @test dτII_dεII(a, row.eps; τII_old = tau_old, dt) ≈ row.dtau_deps rtol = RTOL
         @test compute_εvol(a, row.P; P_old, dt) ≈ row.epsvol rtol = RTOL
+        @test compute_p(a, row.eps; P_old, dt) ≈ row.p_of_epsvol rtol = RTOL
+        @test dεvol_dp(a, row.P; P_old, dt) ≈ row.depsvol_dp rtol = RTOL
+        @test dp_dεvol(a, row.eps; P_old, dt) ≈ row.dp_depsvol rtol = RTOL
     end
 end
 
@@ -241,8 +244,7 @@ end
         if row.law == 1
             a = PeierlsCreep(; n, q, o, TauP, A, E, R, Apparatus)
             @test compute_εII(a, row.tau; T) ≈ row.eps_of_tau rtol = RTOL
-            # `τII_εII`: compute_τII inverts compute_εII on 0 ≤ F_T τ ≤ τ_P
-            @test close_to(compute_τII(a, row.eps_of_tau; T), row.tau_of_eps, TauP)
+            @test close_to(compute_τII(a, row.eps; T), row.tau_of_eps, TauP)
         else
             a = NonLinearPeierlsCreep(; n, q, o, TauP, A, E, R, Apparatus)
             @test compute_εII(a, row.tau; T) ≈ row.eps_of_tau rtol = RTOL

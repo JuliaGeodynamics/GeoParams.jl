@@ -80,3 +80,51 @@ settled, add `(ruled: <decision>)` to its `Ruling` field. Do not delete items.
   or a divisor that the constructor checked can become zero and give `NaN`.
 - Ruling: (ruled: A. A result that is not finite is evaluated again in the stored
   precision, and only the result is narrowed.)
+
+## Peierls creep: what strain rate above the Peierls stress?
+
+- Julia: `src/CreepLaw/PeierlsCreep.jl`, `compute_εII(::PeierlsCreep, τ; T)`
+- Reading A: the formula is used as it stands at any stress.
+- Reading B: the barrier vanishes above the Peierls stress, as in
+  `NonLinearPeierlsCreep`, whose term `1 - (σ_d/σ_p)^o` is clamped at zero.
+- Modeled: A, in `peierls-decreasing-above-peierls-stress`
+- Why: it is what the code does. With `q = 2`, as in all database laws, the
+  strain rate falls with stress above `σ_p`: for `dry_olivine_Goetze_1979` at
+  1600 K it is `4.9e11` at `σ_p` and `1.6e-6` at `2 σ_p`. With `q = 1.5`,
+  `compute_εII(PeierlsCreep(; q = 1.5), 1e10; T = 1000.0)` throws a
+  `DomainError`. Remedies: clamp the term at zero (constant rate `A / F_E` above
+  `σ_p`), or keep the formula, as documented now.
+- Ruling: open
+
+## Peierls creep: what stress below the strain rate at zero stress?
+
+- Julia: `src/CreepLaw/PeierlsCreep.jl`, `compute_τII(::PeierlsCreep, ε; T)`
+- Reading A: the inverse formula is used as it stands at any strain rate.
+- Reading B: no stress gives a strain rate below `A exp(-E/RT) / F_E`, and
+  `compute_τII` should say so, or return zero.
+- Modeled: A, in `peierls-negative-stress-at-low-rate` and
+  `peierls-wrong-stress-at-low-rate`
+- Why: it is what the code does, at ordinary conditions. For
+  `ε = 1e-15` and `T = 1600.0`, `compute_τII` returns `-1.15e9` Pa for
+  `dry_olivine_Goetze_1979` (`o = 1`) and `3.25e8` Pa for
+  `dry_olivine_Demouchy_2013` (`o = 1/2`), at which the strain rate is
+  `2.5e-4`; at `ε = 0` they return `-Inf` and `Inf`. The value is also a starting
+  guess of the Newton iterations of `CompositeRheology`:
+  `compute_τII(CompositeRheology(SetPeierlsCreep(GeoParams.Peierls.dry_olivine_Demouchy_2013),
+  LinearViscous(; η = 1e21Pa * s)), 1e-15, (; T = 1600.0))` throws a
+  `DomainError`. Remedies: return zero stress, return `NaN`, or subtract the rate
+  at zero stress from the law.
+- Ruling: open
+
+## Elasticity: should `ConstantElasticity` accept inconsistent moduli?
+
+- Julia: `src/Elasticity/Elasticity.jl`, constructor of `ConstantElasticity`
+- Reading A: the four fields are independent, and the user keeps them consistent.
+- Reading B: two moduli determine the others, as in `SetConstantElasticity`.
+- Modeled: A for the evaluation routines, which take `G` or `Kb` alone; the
+  relations between the moduli are stated for `SetConstantElasticity` only.
+- Why: `ConstantElasticity(; G = 10e9Pa, Kb = 20e9Pa)` keeps the default
+  `ν = 1/2`, so `isvolumetric` returns `false` for a compressible material and
+  `E` is that of an incompressible one. Remedies: compute `ν` and `E` from `G`
+  and `Kb` when `ν` is not given, or reject inconsistent moduli.
+- Ruling: open

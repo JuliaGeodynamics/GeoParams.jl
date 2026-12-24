@@ -52,12 +52,53 @@ end
     return εvol_el
 end
 
+### src/Elasticity/Elasticity.jl => pressure
+@inline function compute_p(
+        a::ConstantElasticity, εvol; P_old = zero(precision(a)), dt = one(precision(a)), kwargs...
+    )
+    Tc = precision_of(εvol)
+    P_old, dt = convert_precision(Tc, P_old), convert_precision(Tc, dt)
+    @unpack_val Tc Kb = a
+    P = - Kb * dt * εvol + P_old
+
+    return P
+end
+
+### src/Elasticity/Elasticity.jl => dεvol_dp
+@inline function dεvol_dp(
+        a::ConstantElasticity, P; P_old = zero(precision(a)), dt = one(precision(a)), kwargs...
+    )
+    Tc = precision_of(P)
+    P_old, dt = convert_precision(Tc, P_old), convert_precision(Tc, dt)
+    @unpack_val Tc Kb = a
+    return - inv(Kb * dt)
+end
+
+### src/Elasticity/Elasticity.jl => dp_dεvol
+@inline function dp_dεvol(
+        a::ConstantElasticity, εvol; P_old = zero(precision(a)), dt = one(precision(a)), kwargs...
+    )
+    Tc = precision_of(εvol)
+    dt = convert_precision(Tc, dt)
+    @unpack_val Tc Kb = a
+    return -Kb * dt
+end
+
 ### src/Elasticity/Elasticity.jl => fromGν
 @with_kw_noshow struct ConstantElasticity{T, U, U1} <: AbstractElasticity{T}
     G::GeoUnit{T, U} = 5.0e10Pa                                             # Elastic shear modulus
     ν::GeoUnit{T, U1} = 0.5NoUnits                                         # Poisson ratio
     Kb::GeoUnit{T, U} = 2 * G * (1 + ν) / (3 * (1 - 2 * ν))                          # Elastic bulk modulus
     E::GeoUnit{T, U} = 2 * G * (1 + ν)                                  # Elastic Young's modulus
+
+    function ConstantElasticity{T, U, U1}(G, ν, Kb, E) where {T, U, U1}
+        p = new{T, U, U1}(G, ν, Kb, E)
+        -1 < NumValue(p.ν) <= 0.5 || throw_parameter(p, :ν, "-1 < ν ≤ 1/2")
+        for name in (:G, :Kb, :E)
+            NumValue(getfield(p, name)) > 0 || throw_parameter(p, name, "$name > 0")
+        end
+        return p
+    end
 end
 
 ### src/Elasticity/Elasticity.jl => fromGν, fromKbν, fromEν, fromKbG
@@ -78,8 +119,9 @@ function SetConstantElasticity(; G = nothing, ν = nothing, E = nothing, Kb = no
         Kb = E / (3 * (1 - 2 * ν))              # Bulk modulus
         G = E / (2 * (1 + ν))                # Shear modulus
     elseif (!isnothing(Kb) && !isnothing(G))
-        E = 9 * Kb * G / (3 * Kb + G)
-        ν = (3 * Kb - 2 * G) / (2 * (3 * Kb + G))  # Poisson's ratio
+        GK = G / Kb                              # zero for Kb = Inf
+        E = 9 * G / (3 + GK)
+        ν = (3 - 2 * GK) / (2 * (3 + GK))        # Poisson's ratio
     else
         throw(ArgumentError("SetConstantElasticity does not support the pair (G, E) or (E, Kb); give ν, or both G and Kb"))
     end
@@ -96,6 +138,7 @@ function SetConstantElasticity(; G = nothing, ν = nothing, E = nothing, Kb = no
     if !isa(Kb, Quantity)
         Kb = Kb * Pa
     end
+    Kb, E = uconvert(unit(G), Kb), uconvert(unit(G), E)
 
     return ConstantElasticity(GeoUnit(G), GeoUnit(ν), GeoUnit(Kb), GeoUnit(E))
 end

@@ -206,11 +206,13 @@ def meltCSV : String :=
 
 def elasticityCSV : String :=
   csv ["branch", "in1", "in2", "G", "nu", "Kb", "E", "tau", "tau_old", "eps", "dt", "P", "P_old",
-      "eps_of_tau", "tau_of_eps", "deps_dtau", "dtau_deps", "epsvol"] <| Id.run do
+      "eps_of_tau", "tau_of_eps", "deps_dtau", "dtau_deps", "epsvol", "p_of_epsvol", "depsvol_dp",
+      "dp_depsvol"] <| Id.run do
     let mut rows := []
     -- branch: 1 (G, ν), 2 (Kb, ν), 3 (E, ν), 4 (Kb, G)
     for (branch, x, y) in [(1.0, 3e10, 0.25), (2.0, 5e10, 0.3), (3.0, 7e10, 0.2),
-        (4.0, 4e10, 2.5e10)] do
+        (4.0, 4e10, 2.5e10), (1.0, 1e10, -0.5), (2.0, 2e11, 0.0), (3.0, 1e9, 0.49), (4.0, 1e10, 4e10),
+        (4.0, 1e14, 1e10)] do
       let m := match branch with
         | 1.0 => Elasticity.fromGν x y
         | 2.0 => Elasticity.fromKbν x y
@@ -221,7 +223,8 @@ def elasticityCSV : String :=
           (3e6, 5e6, -2e-14, 3e9, 0.0, 1e6)] do
         rows := rows ++ [[branch, x, y, G, ν, Kb, E, τ, τ_old, ε, dt, P, P_old,
           Elasticity.εII G τ τ_old dt, Elasticity.τII G ε τ_old dt,
-          Elasticity.dεII_dτII G dt, Elasticity.dτII_dεII G dt, Elasticity.εvol Kb P P_old dt]]
+          Elasticity.dεII_dτII G dt, Elasticity.dτII_dεII G dt, Elasticity.εvol Kb P P_old dt,
+          Elasticity.pressure Kb ε P_old dt, Elasticity.dεvol_dp Kb dt, Elasticity.dp_dεvol Kb dt]]
     return rows
 
 def compositeCSV : String :=
@@ -307,27 +310,40 @@ def gbsCSV : String :=
               GBS.dτII_dεII q ε T P d]]
     return rows
 
-/-- Peierls rows cover stresses up to `τ_P / F_T`; nonlinear Peierls also beyond it. -/
+/-- Peierls rows cover stresses up to `τ_P / F_T` and beyond it, and strain rates `eps` below the one at
+zero stress. -/
 def peierlsCSV : String :=
-  csv ["law", "apparatus", "n", "q", "o", "TauP", "A", "E", "R", "FT", "FE", "tau", "T",
+  csv ["law", "apparatus", "n", "q", "o", "TauP", "A", "E", "R", "FT", "FE", "tau", "eps", "T",
       "eps_of_tau", "tau_of_eps"] <| Id.run do
     let mut rows := []
-    for app in [1.0, 3.0] do
+    -- `PeierlsCreep`: (n, q, o, TauP, A, E, apparatus)
+    for (n, q, o, TauP, A, E, app) in [(1.0, 2.0, 1.0, 8.5e9, 5.7e11, 476e3, 1.0),
+        (1.0, 2.0, 1.0, 8.5e9, 5.7e11, 476e3, 3.0), (1.0, 2.0, 0.5, 15e9, 1e6, 450e3, 1.0),
+        (3.0, 1.4, 0.7, 3.8e9, 2e8, 566e3, 2.0)] do
       let (FT, FE) := correction app
-      let lin : Peierls.Params Float :=
-        { n := 1.0, q := 2.0, o := 1.0, TauP := 8.5e9, A := 5.7e11, E := 476e3, R, FT, FE }
-      let nl : Peierls.Params Float :=
-        { n := 2.0, q := 1.0, o := 0.5, TauP := 8.5e9, A := 0.57, E := 476e3, R, FT, FE }
+      let p : Peierls.Params Float := { n, q, o, TauP, A, E, R, FT, FE }
       for T in [800.0, 1200.0, 1600.0] do
-        for s in [0.0, 0.1, 0.5, 0.9, 1.0] do
-          let τ := s * lin.TauP / FT
-          let ε := Peierls.εII lin τ T
-          rows := rows ++ [[1.0, app, lin.n, lin.q, lin.o, lin.TauP, lin.A, lin.E, R, FT, FE,
-            τ, T, ε, Peierls.τII lin ε T]]
-        for s in [0.01, 0.1, 0.5, 0.9, 1.0, 1.5] do
-          let τ := s * nl.TauP / FT
-          rows := rows ++ [[2.0, app, nl.n, nl.q, nl.o, nl.TauP, nl.A, nl.E, R, FT, FE,
-            τ, T, Peierls.nonlinearεII nl τ T, 0.0]]
+        let row := fun τ ε => [1.0, app, n, q, o, TauP, A, E, R, FT, FE, τ, ε, T,
+          Peierls.εII p τ T, Peierls.τII p ε T]
+        -- above the Peierls stress a non-integer `q` throws in Julia
+        for s in [0.0, 0.1, 0.5, 0.9, 1.0] ++ (if q == 2.0 then [1.1, 1.5, 3.0] else []) do
+          let τ := s * TauP / FT
+          rows := rows ++ [row τ (Peierls.εII p τ T)]
+        -- below the strain rate at zero stress the inner base is negative: `o⁻¹` must be an integer
+        if q == 2.0 then
+          for s in [0.5, 1e-3, 1e-9] do
+            rows := rows ++ [row (0.3 * TauP / FT) (s * Peierls.εII p 0.0 T)]
+    -- `NonLinearPeierlsCreep`: (n, q, o, TauP, A, E, apparatus)
+    for (n, q, o, TauP, A, E, app) in [(2.0, 1.0, 0.5, 8.5e9, 0.57, 476e3, 1.0),
+        (2.0, 1.0, 0.5, 8.5e9, 0.57, 476e3, 3.0), (2.0, 1.18, 1.0, 2.42e9, 4.4e-22, 86.3e3, 1.0),
+        (3.1, 2.0, 0.8, 22e9, 1e-24, 0.0, 2.0), (0.0, 1.3, 1.0, 5.9e9, 1e6, 320e3, 2.0)] do
+      let (FT, FE) := correction app
+      let p : Peierls.Params Float := { n, q, o, TauP, A, E, R, FT, FE }
+      for T in [800.0, 1200.0, 1600.0] do
+        for s in [0.0, 0.01, 0.1, 0.5, 0.9, 1.0, 1.5] do
+          let τ := s * TauP / FT
+          rows := rows ++ [[2.0, app, n, q, o, TauP, A, E, R, FT, FE,
+            τ, 0.0, T, Peierls.nonlinearεII p τ T, 0.0]]
     return rows
 
 def vbdCSV : String :=
@@ -335,11 +351,16 @@ def vbdCSV : String :=
       "T", "eps_of_tau", "tau_of_eps", "deps_dtau", "dtau_deps"] <| Id.run do
     let mut rows := []
     let π := 3.141592653589793
-    for app in [1.0, 2.0, 3.0] do
+    -- (D0v, Qv, D0b, Qb, δ, Vm, apparatus); the last two sets have a single diffusion term
+    for (D0v, Qv, D0b, Qb, δ, Vm, app) in [
+        (9.1e-4, 59.4e3, 6.0e-4, 49.0e3, 9.04e-10, 1.97e-5, 1.0),
+        (9.1e-4, 59.4e3, 6.0e-4, 49.0e3, 9.04e-10, 1.97e-5, 2.0),
+        (9.1e-4, 59.4e3, 6.0e-4, 49.0e3, 9.04e-10, 1.97e-5, 3.0),
+        (0.0, 59.4e3, 2.0e-3, 80.0e3, 5.0e-10, 4.0e-5, 1.0),
+        (3.0e-3, 200.0e3, 0.0, 49.0e3, 0.0, 4.0e-5, 3.0)] do
       let (FT, FE) := correction app
       let a : VolumeBoundaryDiffusion.Params Float :=
-        { D0v := 9.1e-4, Qv := 59.4e3, D0b := 6.0e-4, Qb := 49.0e3, δ := 9.04e-10,
-          Vm := 1.97e-5, R, FT, FE }
+        { D0v, Qv, D0b, Qb, δ, Vm, R, FT, FE }
       for d in [1e-5, 1e-3] do
         for (τ, ε, T, _, f) in creepInputs do
           if f == 1.0 then
@@ -349,14 +370,19 @@ def vbdCSV : String :=
               VolumeBoundaryDiffusion.dτII_dεII π a T d]]
     return rows
 
-/-- `law = 1`: `LinearSoftening(minv, maxv, lo, hi)`; `law = 2`: `DecaySoftening(εref, n)`. -/
+/-- `law = 1`: `LinearSoftening(minv, maxv, lo, hi)`; `law = 2`: `DecaySoftening(εref, n)`. `maxv` is the
+call argument, which the last linear set takes different from the stored value `p2`. -/
 def softeningCSV : String :=
   csv ["law", "p1", "p2", "p3", "p4", "x", "maxv", "value"] <| Id.run do
     let mut rows := []
-    for (minv, maxv, lo, hi) in [(10.0, 30.0, 0.0, 1.0), (0.5e6, 2.0e7, 0.2, 1.7)] do
+    -- a ramp, a scaled ramp, a hardening ramp, a step at `lo = hi`, and a softened call argument
+    for (minv, stored, lo, hi, maxv) in [(10.0, 30.0, 0.0, 1.0, 30.0),
+        (0.5e6, 2.0e7, 0.2, 1.7, 2.0e7), (30.0, 10.0, 0.0, 1.0, 10.0), (10.0, 30.0, 0.5, 0.5, 30.0),
+        (10.0, 30.0, 0.0, 1.0, 45.0)] do
       for x in [-1.0, 0.0, 0.1, 0.5, 0.9, 1.0, 1.5, 3.0] do
-        rows := rows ++ [[1.0, minv, maxv, lo, hi, x, maxv, Softening.linear minv lo hi x maxv]]
-    for (εref, n) in [(1e-13, 0.1), (1e-15, 0.5)] do
+        rows := rows ++ [[1.0, minv, stored, lo, hi, x, maxv, Softening.linear minv lo hi x maxv]]
+    for (εref, n) in [(1e-13, 0.1), (1e-15, 0.5), (1e-14, 1.0), (1e-14, 2.0), (1e-14, 0.0),
+        (1e-14, -0.3)] do
       for x in [0.0, 1e-16, 1e-14, 1e-12, 1e-10] do
         rows := rows ++ [[2.0, εref, n, 0.0, 0.0, x, 3.0e7, Softening.decay εref n x 3.0e7]]
     return rows
