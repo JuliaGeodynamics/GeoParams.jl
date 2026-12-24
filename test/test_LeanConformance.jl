@@ -101,10 +101,38 @@ end
 end
 
 @testset "Lean conformance: melt fraction" begin
+    # Law `model` with its parameter set `set`; set 1 holds the defaults.
     models = (
-        MeltingParam_Caricchi(), MeltingParam_Smooth3rdOrder(), MeltingParam_Quadratic(),
-        MeltingParam_4thOrder(), MeltingParam_5thOrder(), MeltingParam_Assimilation(),
+        (
+            MeltingParam_Caricchi(), MeltingParam_Caricchi(; a = 900.0K, b = 40.0K, c = 273.0K),
+            MeltingParam_Caricchi(; b = -23.0K),
+        ),
+        (
+            MeltingParam_Smooth3rdOrder(),
+            MeltingParam_Smooth3rdOrder(; a = 3043.0, b = -10552.0, c = 12204.9, d = -4709.0),
+            MeltingParam_Smooth3rdOrder(; T0 = 300.0K, Tchar = 1100.0K),
+        ),
+        (MeltingParam_Quadratic(), MeltingParam_Quadratic(; T_s = 1000.0K, T_l = 1500.0K)),
+        (
+            MeltingParam_4thOrder(),
+            MeltingParam_4thOrder(;
+                b = 1.0e-12 / K^4, c = -2.0e-9 / K^3, d = 1.0e-6 / K^2, e = 2.0e-3 / K, f = -2.0NoUnits,
+                T_s = 900.0K, T_l = 1400.0K,
+            ),
+        ),
+        (
+            MeltingParam_5thOrder(),
+            MeltingParam_5thOrder(;
+                a = 1.0e-16 / K^5, b = 1.0e-12 / K^4, c = -2.0e-9 / K^3, d = 1.0e-6 / K^2, e = 2.0e-3 / K,
+                f = -2.0NoUnits, T_s = 900.0K, T_l = 1400.0K,
+            ),
+        ),
+        (
+            MeltingParam_Assimilation(), MeltingParam_Assimilation(; T_s = 900.0K, T_l = 1300.0K, a = 0.1),
+            MeltingParam_Assimilation(; a = 1.0e15), MeltingParam_Assimilation(; a = 1.0e-12),
+        ),
     )
+    unbounded(p) = typeof(p)((f == :apply_bounds ? false : getfield(p, f) for f in fieldnames(typeof(p)))...)
     # The polynomial fits sum terms far larger than ϕ ≤ 1; rounding scales with Σ|cₖ|Tᵏ.
     coeffs(p::MeltingParam_4thOrder) = (p.f, p.e, p.d, p.c, p.b)
     coeffs(p::MeltingParam_5thOrder) = (p.f, p.e, p.d, p.c, p.b, p.a)
@@ -115,7 +143,9 @@ end
     dscale(p::Union{MeltingParam_4thOrder, MeltingParam_5thOrder}, T) =
         evalpoly(T, map(((k, c),) -> k * abs(c.val), Tuple(enumerate(coeffs(p)))[2:end]))
     for row in read_golden("MeltFraction.csv")
-        p = models[Int(row.model)]
+        p = models[Int(row.model)][Int(row.set)]
+        row.bounds == 1 || (p = unbounded(p))
+        @test p.apply_bounds == (row.bounds == 1)
         args = (; T = row.T)
         @test close_to(compute_meltfraction(p, args), row.phi, scale(p, row.T))
         @test close_to(compute_dϕdT(p, args), row.dphidT, dscale(p, row.T))

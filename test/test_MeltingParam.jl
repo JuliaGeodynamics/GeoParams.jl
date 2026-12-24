@@ -500,8 +500,7 @@ using LaTeXStrings
             df(T) = compute_dϕdT(p, (; T))
             for T in F(0):F(20):F(5000)
                 @test isfinite(df(T))
-                # Where θ is capped at 200, f is constant and df is of order exp(-200) = 1e-87.
-                @test derivative(f, T) ≈ df(T) rtol = 1.0e4 * eps(F) atol = max(floatmin(F), 1.0e-80)
+                @test derivative(f, T) ≈ df(T) rtol = 1.0e4 * eps(F) atol = floatmin(F)
                 @test isfinite(derivative(df, T))
             end
             @test isfinite(df(floatmax(F)))
@@ -510,10 +509,141 @@ using LaTeXStrings
     end
 
     # The docstring of MeltingParam_5thOrder documents the decrease.
-    @testset "refuted: meltfraction-poly5-monotone" begin
+    @testset "the default 5th order fit decreases between 1298 K and 1337 K" begin
         p = MeltingParam_5thOrder()
         @test compute_meltfraction(p, (; T = 1330.0)) < compute_meltfraction(p, (; T = 1300.0))
         @test compute_dϕdT(p, (; T = 1315.0)) < 0
+    end
+
+    @testset "melt laws reject non-finite parameters" begin
+        poly4 = (; b = 1.0 / K^4, c = 1.0 / K^3, d = 1.0 / K^2, e = 1.0 / K, f = 1.0NoUnits, T_s = 1.0K, T_l = 2.0K)
+        poly5 = (; a = 1.0 / K^5, poly4...)
+        cubic = (; a = 1.0NoUnits, b = 1.0NoUnits, c = 1.0NoUnits, d = 1.0NoUnits, T0 = 1.0K, Tchar = 1.0K)
+        for (law, params) in (
+                (MeltingParam_Caricchi, (; a = 1.0K, b = 1.0K, c = 1.0K)), (MeltingParam_Smooth3rdOrder, cubic),
+                (MeltingParam_Quadratic, (; T_s = 1.0K, T_l = 2.0K)), (MeltingParam_4thOrder, poly4), (MeltingParam_5thOrder, poly5),
+                (MeltingParam_Assimilation, (; T_s = 1.0K, T_l = 2.0K, a = 1.0NoUnits)),
+            )
+            @test law(; params...) isa law
+            for (name, value) in pairs(params), bad in (NaN, Inf, -Inf)
+                kw = merge(params, NamedTuple{(name,)}((bad * value,)))
+                @test_throws "$(nameof(law)) requires a finite $name; got $name = $bad" law(; kw...)
+            end
+        end
+        for (law, name, bad) in (
+                (MeltingParam_Volatile, :Tref, NaN * K), (MeltingParam_MaficVolatile, :Pref, Inf * Pa),
+                (SmoothMelting, :k_sol, Inf / K),
+            )
+            @test_throws "$(nameof(law)) requires a finite $name" law(; NamedTuple{(name,)}((bad,))...)
+        end
+    end
+
+    @testset "assimilation law for every normal a" begin
+        derivative = GeoParams.ForwardDiff.derivative
+        for F in (Float64, Float32)
+            exponents = (exponent(floatmin(F)):(F === Float64 ? 73 : 9):(exponent(floatmax(F)) - 1))
+            for a in (floatmin(F), exp2.(F.(exponents))..., F(0.005), floatmax(F))
+                # 1128 K is the midpoint, and T -> 2256 K - T is exact on this grid
+                p = MeltingParam_Assimilation(; T_s = F(1000)K, T_l = F(1256)K, a = a * NoUnits)
+                @test NumValue(p.a) === a
+                f(T) = compute_meltfraction(p, (; T))
+                df(T) = compute_dϕdT(p, (; T))
+                # rounding of the exponent k X ≤ k / 2 sets the relative error
+                tol = 2 * eps(F) * (1 + 2 * log1p(inv(a) / 2))
+                T = F(1000):F(0.5):F(1256)
+                ϕ = f.(T)
+                @test f(F(1128)) ≈ 0.5 rtol = 0 atol = tol
+                @test ϕ[1] == 0 && ϕ[end] == 1
+                @test all(x -> 0 <= x <= 1, ϕ)
+                @test maximum(abs.(ϕ .+ reverse(ϕ) .- 1)) <= tol
+                @test all(>=(-tol), diff(ϕ))
+                @test all(T -> isfinite(df(T)) && df(T) > 0 || a < 1.0e-30, T)
+                @test all(T -> isapprox(derivative(f, T), df(T); rtol = max(4tol, 1.0e-3 * (F === Float32)), atol = floatmin(F)), T[2:(end - 1)])
+            end
+            # the limit of a large a is the straight line ϕ = X
+            p = MeltingParam_Assimilation(; T_s = F(1000)K, T_l = F(1256)K, a = F(1.0e15)NoUnits)
+            @test compute_meltfraction(p, (; T = F(1064))) ≈ 0.25 rtol = 2 * eps(F)
+            @test compute_dϕdT(p, (; T = F(1064))) ≈ 1 / 256 rtol = 2 * eps(F)
+        end
+        @test_throws "MeltingParam_Assimilation requires a ≥ 2.2250738585072014e-308, below which 1 / a overflows; got a = 1.0e-310" MeltingParam_Assimilation(; a = 1.0e-310)
+        @test_throws "MeltingParam_Assimilation requires a ≥ 1.1754944e-38" MeltingParam_Assimilation(; T_s = 1000.0f0K, T_l = 1256.0f0K, a = 1.0f-40NoUnits)
+    end
+
+    @testset "compute_dϕdT of the capped smooth law" begin
+        for F in (Float64, Float32), p in (
+                    MeltingParam_Smooth3rdOrder(),
+                    MeltingParam_Smooth3rdOrder(; a = 3043.0, b = -10552.0, c = 12204.9, d = -4709.0),
+                )
+            f(T) = compute_meltfraction(p, (; T))
+            # θ exceeds 200 up to about 536 K for basalt and 790 K for rhyolite
+            for T in F(200):F(10):F(530)
+                @test f(T) === f(F(200))
+                @test compute_dϕdT(p, (; T)) === zero(F)
+                @test GeoParams.ForwardDiff.derivative(f, T) === zero(F)
+            end
+        end
+        @test compute_dϕdT(MeltingParam_Smooth3rdOrder(), (; T = 600.0)) > 0
+    end
+
+    @testset "apply_bounds = false extrapolates the formula" begin
+        q = MeltingParam_Quadratic(; apply_bounds = false)
+        @test compute_meltfraction(q, (; T = 900.0)) < 0
+        @test compute_meltfraction(q, (; T = 1300.0)) > compute_meltfraction(q, (; T = 1400.0))
+        @test compute_meltfraction(q, (; T = 2000.0)) ≈ 1 - ((1273.15 - 2000) / 310)^2
+        m = MeltingParam_Assimilation(; apply_bounds = false)
+        @test compute_meltfraction(m, (; T = 300.0)) ≈ -0.005
+        @test compute_meltfraction(m, (; T = 2000.0)) ≈ 1.005
+    end
+
+    # Parameters that are valid in Float64 but degenerate in Float32, at a Float32 temperature.
+    @testset "Float64 laws at Float32 temperatures" begin
+        derivative = GeoParams.ForwardDiff.derivative
+        interval = (; T_s = 1000.0K, T_l = 1000.00001K)
+        # law, temperature, ϕ
+        cases = (
+            (MeltingParam_Quadratic(; interval...), (999.0f0 => 0, 1000.0f0 => 0, 1001.0f0 => 1)),
+            (MeltingParam_Assimilation(; interval...), (999.0f0 => 0, 1000.0f0 => 0, 1001.0f0 => 1)),
+            (MeltingParam_Quadratic(; interval..., apply_bounds = false), (1000.0f0 => 0,)),
+            (MeltingParam_Assimilation(; interval..., apply_bounds = false), (999.0f0 => -0.005, 1000.0f0 => 0, 1001.0f0 => 1.005)),
+            (MeltingParam_Caricchi(; b = 1.0e-50K), (200.0f0 => 0, 1073.0f0 => 0, 1074.0f0 => 1, 2500.0f0 => 1)),
+            (MeltingParam_Caricchi(; b = -1.0e-50K), (200.0f0 => 1, 1073.0f0 => 1, 1074.0f0 => 0, 2500.0f0 => 0)),
+            (MeltingParam_Assimilation(; T_s = 1000.0K, T_l = 1256.0K, a = 1.0e-46), (900.0f0 => 0, 1000.0f0 => 0, 1128.0f0 => 0.5, 1256.0f0 => 1, 1300.0f0 => 1)),
+            (MeltingParam_Assimilation(; T_s = 1000.0K, T_l = 1256.0K, a = 1.0e-40), (900.0f0 => 0, 1000.0f0 => 0, 1128.0f0 => 0.5, 1256.0f0 => 1, 1300.0f0 => 1)),
+            (MeltingParam_Assimilation(; T_s = 1000.0K, T_l = 1256.0K, a = 1.0e39), (1000.0f0 => 0, 1064.0f0 => 0.25, 1128.0f0 => 0.5, 1256.0f0 => 1)),
+            (MeltingParam_Smooth3rdOrder(; Tchar = 1.0e-50K), (200.0f0 => 0, 1000.0f0 => 1)),
+        )
+        allocs(f::F, p, T) where {F} = (f(p, (; T)); @allocated f(p, (; T)))
+        for (p, values) in cases, (T, ϕ) in values
+            f(T) = compute_meltfraction(p, (; T))
+            df(T) = compute_dϕdT(p, (; T))
+            @test (@inferred f(T)) isa Float32
+            @test f(T) ≈ ϕ atol = 1.0e-6
+            @test (@inferred df(T)) isa Float32
+            @test isfinite(df(T))
+            @test df(T) ≈ df(Float64(T)) rtol = 1.0e-6 atol = floatmin(Float32)
+            @test isfinite(@inferred derivative(f, T))
+            @test allocs(compute_meltfraction, p, T) == 0
+            @test allocs(compute_dϕdT, p, T) == 0
+        end
+        # At θ = 0 the slope is 1/(4b), which exceeds floatmax(Float32) here.
+        p = MeltingParam_Caricchi(; a = 800.0K, b = 1.0e-50K, c = 200.0K)
+        @test compute_meltfraction(p, (; T = 1000.0f0)) === 0.5f0
+        @test compute_dϕdT(p, (; T = 1000.0f0)) === Inf32
+
+        laws = (
+            MeltingParam_Caricchi, MeltingParam_Smooth3rdOrder, MeltingParam_Quadratic,
+            MeltingParam_4thOrder, MeltingParam_5thOrder, MeltingParam_Assimilation,
+        )
+        for law in laws
+            p = law()
+            p32 = convert_precision(Float32, p)
+            for T in 200.0f0:0.5f0:2500.0f0
+                args = (; T)
+                ϕ, dϕ = compute_meltfraction(p, args), compute_dϕdT(p, args)
+                @test isfinite(ϕ) && isfinite(dϕ)
+                @test ϕ === compute_meltfraction(p32, args) && dϕ === compute_dϕdT(p32, args)
+            end
+        end
     end
 
     @testset "Vector_MeltingParam" begin

@@ -15,13 +15,18 @@ Specification of the melting parameterizations in
 `src/MeltFraction/MeltingParameterization.jl`:
 `MeltingParam_Caricchi`, `MeltingParam_Smooth3rdOrder`,
 `MeltingParam_Quadratic`, `MeltingParam_4thOrder`, `MeltingParam_5thOrder`
-and `MeltingParam_Assimilation`, each with its `compute_dϕdT`. The flag `apply_bounds`
-is an argument of the first two laws and `true` in the others.
+and `MeltingParam_Assimilation`, each with its `compute_dϕdT` and its flag `apply_bounds`.
 
 The constructors reject the parameters outside `ValidCaricchi`, `ValidSmooth3`,
-`ValidInterval` and `ValidAssimilation` with an `ArgumentError`. The laws with a solidus
-and a liquidus do not test their bounds in the same order; that would only matter for
-`T_l < T < T_s`, which `ValidInterval` excludes.
+`ValidInterval` and `ValidAssimilation` with an `ArgumentError`. They also reject parameters
+that are not finite, and an `a` of `MeltingParam_Assimilation` too small for `1 / a` to be
+finite; real numbers have neither. The laws with a solidus and a liquidus do not test their
+bounds in the same order; that would only matter for `T_l < T < T_s`, which `ValidInterval`
+excludes.
+
+`quadratic`, `poly4` and `poly5` evaluate the documented formula as it stands, so that they
+follow it is not a theorem; the golden vectors compare them with Julia for both values of
+`apply_bounds`.
 -/
 
 @[expose] public section
@@ -88,67 +93,69 @@ def smooth3Law (applyBounds : Bool) (a b c d T0 Tchar T : α) : α :=
 def smooth3_dϕdT (a b c d T0 Tchar T : α) : α :=
   let x := (T - T0) / Tchar
   let slope := sigmoidSlope (smooth3θ a b c d T0 Tchar T)
-  if le slope 0 then 0 else -slope * ((b + x * (2 * c + x * (3 * d))) / Tchar)
+  if lt 200 (poly3 a b c d x) || le slope 0 then 0
+  else -slope * ((b + x * (2 * c + x * (3 * d))) / Tchar)
 
 /-- `compute_dϕdT(::MeltingParam_Smooth3rdOrder; T)` -/
 def smooth3Law_dϕdT (applyBounds : Bool) (a b c d T0 Tchar T : α) : α :=
   confinedD applyBounds (smooth3 a b c d T0 Tchar T) (smooth3_dϕdT a b c d T0 Tchar T)
 
-/-- Bounds of `MeltingParam_Quadratic` and `MeltingParam_Assimilation`: `1` above `T_l`,
-tested first, then `0` below `T_s`. -/
-def bounded (Ts Tl T ϕ : α) : α :=
-  if lt Tl T then 1 else if lt T Ts then 0 else ϕ
+/-- Bounds of `MeltingParam_Quadratic` and `MeltingParam_Assimilation`: with `apply_bounds`,
+`1` above `T_l`, tested first, then `0` below `T_s`. -/
+def bounded (applyBounds : Bool) (Ts Tl T ϕ : α) : α :=
+  if applyBounds then if lt Tl T then 1 else if lt T Ts then 0 else ϕ else ϕ
 
-/-- Bounds of `MeltingParam_4thOrder` and `MeltingParam_5thOrder`: `0` below `T_s`, tested
-first, then `1` above `T_l`. -/
-def boundedSolidusFirst (Ts Tl T ϕ : α) : α :=
-  if lt T Ts then 0 else if lt Tl T then 1 else ϕ
+/-- Bounds of `MeltingParam_4thOrder` and `MeltingParam_5thOrder`: with `apply_bounds`, `0`
+below `T_s`, tested first, then `1` above `T_l`. -/
+def boundedSolidusFirst (applyBounds : Bool) (Ts Tl T ϕ : α) : α :=
+  if applyBounds then if lt T Ts then 0 else if lt Tl T then 1 else ϕ else ϕ
 
-/-- Derivative bounds of all four laws: `0` outside `[T_s, T_l]`. The order of the two tests
-in the Julia `||` does not affect the value. -/
-def boundedD (Ts Tl T dϕ : α) : α :=
-  if lt Tl T || lt T Ts then 0 else dϕ
+/-- Derivative bounds of all four laws: with `apply_bounds`, `0` outside `[T_s, T_l]`.
+The order of the two tests in the Julia `||` does not affect the value. -/
+def boundedD (applyBounds : Bool) (Ts Tl T dϕ : α) : α :=
+  if applyBounds && (lt Tl T || lt T Ts) then 0 else dϕ
 
-/-- `MeltingParam_Quadratic(; T_s, T_l)` -/
-def quadratic (Ts Tl T : α) : α :=
+/-- `MeltingParam_Quadratic(; T_s, T_l, apply_bounds)` -/
+def quadratic (applyBounds : Bool) (Ts Tl T : α) : α :=
   let r := (Tl - T) / (Tl - Ts)
-  bounded Ts Tl T (1 - r * r)
+  bounded applyBounds Ts Tl T (1 - r * r)
 
 /-- `compute_dϕdT(::MeltingParam_Quadratic; T)` -/
-def quadratic_dϕdT (Ts Tl T : α) : α :=
-  boundedD Ts Tl T ((2 * Tl - 2 * T) / ((Tl - Ts) * (Tl - Ts)))
+def quadratic_dϕdT (applyBounds : Bool) (Ts Tl T : α) : α :=
+  boundedD applyBounds Ts Tl T ((2 * Tl - 2 * T) / ((Tl - Ts) * (Tl - Ts)))
 
-/-- `MeltingParam_4thOrder(; b, c, d, e, f, T_s, T_l)` -/
-def poly4 (b c d e f Ts Tl T : α) : α :=
-  boundedSolidusFirst Ts Tl T (f + T * (e + T * (d + T * (c + T * b))))
+/-- `MeltingParam_4thOrder(; b, c, d, e, f, T_s, T_l, apply_bounds)` -/
+def poly4 (applyBounds : Bool) (b c d e f Ts Tl T : α) : α :=
+  boundedSolidusFirst applyBounds Ts Tl T (f + T * (e + T * (d + T * (c + T * b))))
 
 /-- `compute_dϕdT(::MeltingParam_4thOrder; T)` -/
-def poly4_dϕdT (b c d e Ts Tl T : α) : α :=
-  boundedD Ts Tl T (e + T * (2 * d + T * (3 * c + T * (4 * b))))
+def poly4_dϕdT (applyBounds : Bool) (b c d e Ts Tl T : α) : α :=
+  boundedD applyBounds Ts Tl T (e + T * (2 * d + T * (3 * c + T * (4 * b))))
 
-/-- `MeltingParam_5thOrder(; a, b, c, d, e, f, T_s, T_l)` -/
-def poly5 (a b c d e f Ts Tl T : α) : α :=
-  boundedSolidusFirst Ts Tl T (f + T * (e + T * (d + T * (c + T * (b + T * a)))))
+/-- `MeltingParam_5thOrder(; a, b, c, d, e, f, T_s, T_l, apply_bounds)` -/
+def poly5 (applyBounds : Bool) (a b c d e f Ts Tl T : α) : α :=
+  boundedSolidusFirst applyBounds Ts Tl T (f + T * (e + T * (d + T * (c + T * (b + T * a)))))
 
 /-- `compute_dϕdT(::MeltingParam_5thOrder; T)` -/
-def poly5_dϕdT (a b c d e Ts Tl T : α) : α :=
-  boundedD Ts Tl T (e + T * (2 * d + T * (3 * c + T * (4 * b + T * (5 * a)))))
+def poly5_dϕdT (applyBounds : Bool) (a b c d e Ts Tl T : α) : α :=
+  boundedD applyBounds Ts Tl T (e + T * (2 * d + T * (3 * c + T * (4 * b + T * (5 * a)))))
 
-/-- The exponent rate `k = 2 log(1 + 1/(2a))` of `MeltingParam_Assimilation`. -/
-def assimK (a : α) : α := 2 * log (1 + 1 / (2 * a))
+/-- `assimilation_rate(a)`: the exponent rate `k = 2 log(1 + 1/(2a))` of
+`MeltingParam_Assimilation`, evaluated with `log1p`. -/
+def assimK (a : α) : α := 2 * log1p (a⁻¹ / 2)
 
-/-- `MeltingParam_Assimilation(; T_s, T_l, a)` -/
-def assimilation (Ts Tl a T : α) : α :=
+/-- `MeltingParam_Assimilation(; T_s, T_l, a, apply_bounds)` -/
+def assimilation (applyBounds : Bool) (Ts Tl a T : α) : α :=
   let X := (T - Ts) / (Tl - Ts)
   let k := assimK a
-  bounded Ts Tl T <|
-    if le X (1 / 2) then a * (exp (k * X) - 1) else 1 - a * (exp (k * (1 - X)) - 1)
+  bounded applyBounds Ts Tl T <|
+    if le X (1 / 2) then a * expm1 (k * X) else 1 - a * expm1 (k * (1 - X))
 
 /-- `compute_dϕdT(::MeltingParam_Assimilation; T)` -/
-def assimilation_dϕdT (Ts Tl a T : α) : α :=
+def assimilation_dϕdT (applyBounds : Bool) (Ts Tl a T : α) : α :=
   let X := (T - Ts) / (Tl - Ts)
   let k := assimK a
-  boundedD Ts Tl T (k * a * exp (k * (if lt (1 - X) X then 1 - X else X)) / (Tl - Ts))
+  boundedD applyBounds Ts Tl T (k * a * exp (k * (if lt (1 - X) X then 1 - X else X)) / (Tl - Ts))
 
 end Generic
 
@@ -190,11 +197,12 @@ theorem sigmoidSlope_eq (θ : ℝ) : sigmoidSlope θ = Real.exp θ / (1 + Real.e
 theorem sigmoidSlope_pos (θ : ℝ) : 0 < sigmoidSlope θ := by
   rw [sigmoidSlope_eq]; positivity
 
-/-- Over `ℝ` the slope never vanishes, so the underflow branch is not taken. -/
-theorem smooth3_dϕdT_eq (a b c d T0 Tchar T : ℝ) : smooth3_dϕdT a b c d T0 Tchar T =
-    -sigmoidSlope (smooth3θ a b c d T0 Tchar T) *
+/-- Over `ℝ` the slope never vanishes, so where the cap is inactive the underflow branch is not
+taken. -/
+theorem smooth3_dϕdT_eq {a b c d T0 Tchar T : ℝ} (h : poly3 a b c d ((T - T0) / Tchar) ≤ 200) :
+    smooth3_dϕdT a b c d T0 Tchar T = -sigmoidSlope (smooth3θ a b c d T0 Tchar T) *
       ((b + (T - T0) / Tchar * (2 * c + (T - T0) / Tchar * (3 * d))) / Tchar) := by
-  simp [smooth3_dϕdT, not_le.2 (sigmoidSlope_pos _)]
+  simp [smooth3_dϕdT, not_lt.2 h, not_le.2 (sigmoidSlope_pos _)]
 
 theorem confined_of_mem {ϕ : ℝ} (h : 0 < ϕ ∧ ϕ < 1) (ab : Bool) : confined ab ϕ = ϕ := by
   simp [confined, h.1.not_gt, h.2.not_gt]
@@ -203,52 +211,56 @@ theorem confinedD_of_mem {ϕ : ℝ} (h : 0 < ϕ ∧ ϕ < 1) (ab : Bool) (d : ℝ
     confinedD ab ϕ d = d := by
   simp [confinedD, h.1.not_gt, h.2.not_gt]
 
-theorem bounded_of_mem (hT : T ∈ Icc Ts Tl) (ϕ : ℝ) : bounded Ts Tl T ϕ = ϕ := by
+theorem bounded_of_mem (hT : T ∈ Icc Ts Tl) (ab : Bool) (ϕ : ℝ) : bounded ab Ts Tl T ϕ = ϕ := by
   simp [bounded, not_lt.2 hT.1, not_lt.2 hT.2]
 
-theorem boundedSolidusFirst_of_mem (hT : T ∈ Icc Ts Tl) (ϕ : ℝ) :
-    boundedSolidusFirst Ts Tl T ϕ = ϕ := by
+theorem boundedSolidusFirst_of_mem (hT : T ∈ Icc Ts Tl) (ab : Bool) (ϕ : ℝ) :
+    boundedSolidusFirst ab Ts Tl T ϕ = ϕ := by
   simp [boundedSolidusFirst, not_lt.2 hT.1, not_lt.2 hT.2]
 
-theorem boundedD_of_mem (hT : T ∈ Icc Ts Tl) (d : ℝ) : boundedD Ts Tl T d = d := by
+theorem boundedD_of_mem (hT : T ∈ Icc Ts Tl) (ab : Bool) (d : ℝ) : boundedD ab Ts Tl T d = d := by
   simp [boundedD, not_lt.2 hT.1, not_lt.2 hT.2]
 
 /-- Inside `(T_s, T_l)` the bounds do not change a function near `T`. -/
-theorem bounded_eventuallyEq (hT : T ∈ Ioo Ts Tl) (f : ℝ → ℝ) :
-    (fun T => bounded Ts Tl T (f T)) =ᶠ[𝓝 T] f := by
+theorem bounded_eventuallyEq (hT : T ∈ Ioo Ts Tl) (ab : Bool) (f : ℝ → ℝ) :
+    (fun T => bounded ab Ts Tl T (f T)) =ᶠ[𝓝 T] f := by
   filter_upwards [Ioo_mem_nhds hT.1 hT.2] with x hx
-  exact bounded_of_mem (Ioo_subset_Icc_self hx) _
+  exact bounded_of_mem (Ioo_subset_Icc_self hx) _ _
 
-theorem boundedSolidusFirst_eventuallyEq (hT : T ∈ Ioo Ts Tl) (f : ℝ → ℝ) :
-    (fun T => boundedSolidusFirst Ts Tl T (f T)) =ᶠ[𝓝 T] f := by
+theorem boundedSolidusFirst_eventuallyEq (hT : T ∈ Ioo Ts Tl) (ab : Bool) (f : ℝ → ℝ) :
+    (fun T => boundedSolidusFirst ab Ts Tl T (f T)) =ᶠ[𝓝 T] f := by
   filter_upwards [Ioo_mem_nhds hT.1 hT.2] with x hx
-  exact boundedSolidusFirst_of_mem (Ioo_subset_Icc_self hx) _
+  exact boundedSolidusFirst_of_mem (Ioo_subset_Icc_self hx) _ _
 
 /-- A law that reaches `0` at `T_s` and `1` at `T_l` is its own value at the clamped
 temperature. -/
 private theorem bounded_eq_clamp {f : ℝ → ℝ} (hs : Ts ≤ Tl) (h0 : f Ts = 0) (h1 : f Tl = 1) :
-    (fun T => bounded Ts Tl T (f T)) = fun T => f (max Ts (min T Tl)) := by
+    (fun T => bounded true Ts Tl T (f T)) = fun T => f (max Ts (min T Tl)) := by
   funext T
-  simp only [bounded, Scalar.lt_real, decide_eq_true_eq]
+  simp only [bounded, Scalar.lt_real, decide_eq_true_eq, ↓reduceIte]
   split_ifs with h h'
   · rw [min_eq_right h.le, max_eq_right hs, h1]
   · rw [min_eq_left (h'.le.trans hs), max_eq_left h'.le, h0]
   · rw [min_eq_left (not_lt.1 h), max_eq_right (not_lt.1 h')]
 
 /-- The docstrings of `MeltingParam_Quadratic`, `MeltingParam_4thOrder`,
-`MeltingParam_5thOrder` and `MeltingParam_Assimilation` all promise "ϕ = 1 if T > T_l" and
-"ϕ = 0 if T < T_s". For all parameters the constructors accept, the four laws keep it. -/
+`MeltingParam_5thOrder` and `MeltingParam_Assimilation` all promise, "With `apply_bounds = true`
+(the default)", "ϕ = 1 if T > T_l" and "ϕ = 0 if T < T_s", and that "`compute_dϕdT` is 0 outside
+[T_s, T_l]". With `apply_bounds = false` the formulas are used there instead. -/
 theorem bounded_laws_outside (a b c d e f : ℝ) {A : ℝ} (hv : ValidAssimilation Ts Tl A) :
-    (Tl < T → quadratic Ts Tl T = 1 ∧ poly4 b c d e f Ts Tl T = 1 ∧
-      poly5 a b c d e f Ts Tl T = 1 ∧ assimilation Ts Tl A T = 1) ∧
-    (T < Ts → quadratic Ts Tl T = 0 ∧ poly4 b c d e f Ts Tl T = 0 ∧
-      poly5 a b c d e f Ts Tl T = 0 ∧ assimilation Ts Tl A T = 0) := by
+    (Tl < T → quadratic true Ts Tl T = 1 ∧ poly4 true b c d e f Ts Tl T = 1 ∧
+      poly5 true a b c d e f Ts Tl T = 1 ∧ assimilation true Ts Tl A T = 1) ∧
+    (T < Ts → quadratic true Ts Tl T = 0 ∧ poly4 true b c d e f Ts Tl T = 0 ∧
+      poly5 true a b c d e f Ts Tl T = 0 ∧ assimilation true Ts Tl A T = 0) ∧
+    (Tl < T ∨ T < Ts → quadratic_dϕdT true Ts Tl T = 0 ∧ poly4_dϕdT true b c d e Ts Tl T = 0 ∧
+      poly5_dϕdT true a b c d e Ts Tl T = 0 ∧ assimilation_dϕdT true Ts Tl A T = 0) := by
   have hs := hv.1
-  constructor <;> intro h
+  refine ⟨fun h => ?_, fun h => ?_, fun h => ?_⟩
   · have h' : ¬ T < Ts := (hs.trans h).not_gt
     simp [quadratic, poly4, poly5, assimilation, bounded, boundedSolidusFirst, h, h']
   · have h' : ¬ Tl < T := (h.trans hs).not_gt
     simp [quadratic, poly4, poly5, assimilation, bounded, boundedSolidusFirst, h, h']
+  · simp [quadratic_dϕdT, poly4_dϕdT, poly5_dϕdT, assimilation_dϕdT, boundedD, h]
 
 theorem bounded_laws_outside_witness :
     ∃ Ts Tl _T _a _b _c _d _e _f A : ℝ, ValidAssimilation Ts Tl A :=
@@ -298,7 +310,8 @@ theorem caricchi_bounds_inactive_witness : ∃ _a b _c : ℝ, ValidCaricchi b :=
   ⟨800, 23, 273.15, by norm_num⟩
 
 /-- Invariant: melt fraction increases with temperature for a positive width `b`
-(default 23 K). -/
+(default 23 K). The constructor also accepts `b < 0`, which "reverses the curve", so `0 < b` is
+the physical range and not the accepted one. -/
 theorem caricchi_strictMono {a b c : ℝ} (hb : 0 < b) (ab : Bool) :
     StrictMono (caricchiLaw ab a b c) := by
   rw [caricchiLaw_eq]
@@ -360,8 +373,8 @@ theorem smooth3_bounds_inactive {a b c d T0 Tchar : ℝ} (_hc : ValidSmooth3 Tch
 theorem smooth3_bounds_inactive_witness : ∃ _a _b _c _d _T0 Tchar : ℝ, ValidSmooth3 Tchar :=
   ⟨517.9, -1619, 1699, -597.4, 273.15, 1000, by norm_num⟩
 
-/-- The docstring gives "ϕ = 1 / (1 + e^θ)" with "θ = a + b x + c x² + d x³" and no cap on
-`θ`. The cap at 200 changes `ϕ` by at most `e⁻²⁰⁰`. -/
+/-- The docstring gives "ϕ = 1 / (1 + e^θ)" with "θ = a + b x + c x² + d x³", and "θ is capped at
+200, which changes ϕ by at most e^{-200}". -/
 theorem smooth3_cap_error {a b c d T0 Tchar : ℝ} (_hc : ValidSmooth3 Tchar) (ab : Bool) (T : ℝ) :
     |smooth3Law ab a b c d T0 Tchar T -
       1 / (1 + Real.exp (a + b * ((T - T0) / Tchar) + c * ((T - T0) / Tchar) ^ 2 +
@@ -383,10 +396,11 @@ theorem smooth3_cap_error {a b c d T0 Tchar : ℝ} (_hc : ValidSmooth3 Tchar) (a
 theorem smooth3_cap_error_witness : ∃ _a _b _c _d _T0 Tchar : ℝ, ValidSmooth3 Tchar :=
   ⟨517.9, -1619, 1699, -597.4, 273.15, 1000, by norm_num⟩
 
-/-- Invariant: `compute_dϕdT` is the derivative of the law wherever the cap on `θ` is
-inactive. -/
+/-- Invariant: `compute_dϕdT` is the derivative of the law on both sides of the cap on `θ`:
+"Where the cap is active ϕ is constant and `compute_dϕdT` returns 0." At `θ = 200` the law has a
+kink, so no value is its derivative there in general. -/
 theorem smooth3_hasDerivAt {a b c d T0 Tchar : ℝ} (hc : ValidSmooth3 Tchar)
-    (hθ : poly3 a b c d ((T - T0) / Tchar) < 200) (ab : Bool) :
+    (hθ : poly3 a b c d ((T - T0) / Tchar) ≠ 200) (ab : Bool) :
     HasDerivAt (smooth3Law ab a b c d T0 Tchar) (smooth3Law_dϕdT ab a b c d T0 Tchar T) T := by
   rw [smooth3Law_eq, smooth3Law_dϕdT_eq]
   set g : ℝ → ℝ := fun T => poly3 a b c d ((T - T0) / Tchar) with hg
@@ -398,13 +412,22 @@ theorem smooth3_hasDerivAt {a b c d T0 Tchar : ℝ} (hc : ValidSmooth3 Tchar)
     · funext x; simp only [hg, poly3, Pi.mul_apply]
     · simp only [Pi.mul_apply]; ring
   have hcont : ContinuousAt g T := hgd.continuousAt
+  rcases hθ.lt_or_gt with hθ | hθ
+  swap
+  · have hev : smooth3 a b c d T0 Tchar =ᶠ[𝓝 T] fun _ => sigmoidFraction 200 := by
+      filter_upwards [hcont.preimage_mem_nhds (Ioi_mem_nhds hθ)] with x hx
+      have hx' : 200 < poly3 a b c d ((x - T0) / Tchar) := hx
+      simp [smooth3, smooth3θ, hx']
+    have h0 : smooth3_dϕdT a b c d T0 Tchar T = 0 := by simp [smooth3_dϕdT, hθ]
+    rw [h0]
+    exact (hasDerivAt_const T _).congr_of_eventuallyEq hev
   have hev : smooth3 a b c d T0 Tchar =ᶠ[𝓝 T] fun x => (1 + Real.exp (g x))⁻¹ := by
     filter_upwards [hcont.preimage_mem_nhds (Iio_mem_nhds hθ)] with x hx
     have hx' : poly3 a b c d ((x - T0) / Tchar) < 200 := hx
     simp [smooth3, sigmoidFraction_eq, smooth3θ, not_lt.2 hx'.le, hg]
   have h := (hgd.exp.const_add 1).inv (by positivity)
   refine HasDerivAt.congr_of_eventuallyEq ?_ hev
-  simp only [smooth3_dϕdT_eq, sigmoidSlope_eq, smooth3θ, Scalar.lt_real]
+  simp only [smooth3_dϕdT_eq hθ.le, sigmoidSlope_eq, smooth3θ, Scalar.lt_real]
   simp only [show ¬ (200 : ℝ) < poly3 a b c d ((T - T0) / Tchar) from not_lt.2 hθ.le,
     decide_false, Bool.false_eq_true, ↓reduceIte]
   convert h using 1
@@ -412,7 +435,7 @@ theorem smooth3_hasDerivAt {a b c d T0 Tchar : ℝ} (hc : ValidSmooth3 Tchar)
   ring
 
 theorem smooth3_hasDerivAt_witness : ∃ T a b c d T0 Tchar : ℝ,
-    ValidSmooth3 Tchar ∧ poly3 a b c d ((T - T0) / Tchar) < 200 :=
+    ValidSmooth3 Tchar ∧ poly3 a b c d ((T - T0) / Tchar) ≠ 200 :=
   ⟨1273.15, 517.9, -1619, 1699, -597.4, 273.15, 1000, by norm_num, by norm_num [poly3]⟩
 
 /-- A cubic exponent with `d < 0` and `c² < 3 b d` decreases strictly. -/
@@ -474,11 +497,11 @@ theorem smooth3Rhyolite_monotone : Monotone smooth3Rhyolite ∧ StrictMonoOn smo
 
 /-! ### `MeltingParam_Quadratic` -/
 
-/-- Invariant: the melt fraction is a fraction. -/
+/-- Invariant: with `apply_bounds = true`, the default, the melt fraction is a fraction. -/
 theorem quadratic_mem (hs : ValidInterval Ts Tl) (T : ℝ) :
-    0 ≤ quadratic Ts Tl T ∧ quadratic Ts Tl T ≤ 1 := by
+    0 ≤ quadratic true Ts Tl T ∧ quadratic true Ts Tl T ≤ 1 := by
   have hd : 0 < Tl - Ts := sub_pos.2 hs
-  simp only [quadratic, bounded, Scalar.lt_real]
+  simp only [quadratic, bounded, Scalar.lt_real, ↓reduceIte]
   split_ifs with h1 h2
   · norm_num
   · norm_num
@@ -490,16 +513,17 @@ theorem quadratic_mem (hs : ValidInterval Ts Tl) (T : ℝ) :
 theorem quadratic_mem_witness : ∃ Ts Tl : ℝ, ValidInterval Ts Tl :=
   ⟨963.15, 1273.15, by norm_num⟩
 
-/-- Invariant: the melt fraction never decreases with temperature. -/
-theorem quadratic_monotone (hs : ValidInterval Ts Tl) : Monotone (quadratic Ts Tl) := by
+/-- Invariant: with `apply_bounds = true`, the default, the melt fraction never decreases with
+temperature. -/
+theorem quadratic_monotone (hs : ValidInterval Ts Tl) : Monotone (quadratic true Ts Tl) := by
   have hd : 0 < Tl - Ts := sub_pos.2 hs
   intro x y hxy
-  have key : ∀ z, Ts ≤ z → z ≤ Tl → quadratic Ts Tl z = 1 - ((Tl - z) / (Tl - Ts)) ^ 2 := by
+  have key : ∀ z, Ts ≤ z → z ≤ Tl → quadratic true Ts Tl z = 1 - ((Tl - z) / (Tl - Ts)) ^ 2 := by
     intro z h1 h2
     simp only [quadratic, bounded_of_mem ⟨h1, h2⟩]; ring
-  have hlo : ∀ z, z < Ts → quadratic Ts Tl z = 0 := by
+  have hlo : ∀ z, z < Ts → quadratic true Ts Tl z = 0 := by
     intro z hz; simp [quadratic, bounded, not_lt.2 (hz.trans hs).le, hz]
-  have hhi : ∀ z, Tl < z → quadratic Ts Tl z = 1 := by
+  have hhi : ∀ z, Tl < z → quadratic true Ts Tl z = 1 := by
     intro z hz; simp [quadratic, bounded, hz]
   have hm := quadratic_mem hs
   rcases lt_or_ge y Ts with hy | hy
@@ -518,10 +542,29 @@ theorem quadratic_monotone (hs : ValidInterval Ts Tl) : Monotone (quadratic Ts T
 theorem quadratic_monotone_witness : ∃ Ts Tl : ℝ, ValidInterval Ts Tl :=
   ⟨963.15, 1273.15, by norm_num⟩
 
+/-- "With `apply_bounds = false` the parabola is used at every temperature: ϕ is negative below T_s
+and decreases again above T_l." -/
+theorem quadratic_unbounded (hs : ValidInterval Ts Tl) :
+    (∀ T < Ts, quadratic false Ts Tl T < 0) ∧ StrictAntiOn (quadratic false Ts Tl) (Ici Tl) := by
+  have hd : 0 < Tl - Ts := sub_pos.2 hs
+  have key : ∀ z, quadratic false Ts Tl z = 1 - ((z - Tl) / (Tl - Ts)) ^ 2 := by
+    intro z; simp [quadratic, bounded]; ring
+  refine ⟨fun T hT => ?_, fun x hx y _ hxy => ?_⟩
+  · rw [key]
+    have : (T - Tl) / (Tl - Ts) < -1 := by rw [div_lt_iff₀ hd]; linarith
+    nlinarith
+  · rw [key, key]
+    have h0 : 0 ≤ (x - Tl) / (Tl - Ts) := div_nonneg (sub_nonneg.2 hx) hd.le
+    have h1 : (x - Tl) / (Tl - Ts) < (y - Tl) / (Tl - Ts) := by gcongr
+    nlinarith
+
+theorem quadratic_unbounded_witness : ∃ Ts Tl : ℝ, ValidInterval Ts Tl :=
+  ⟨963.15, 1273.15, by norm_num⟩
+
 /-- The formula of the docstring, "ϕ = 1 - ((T_l - T) / (T_l - T_s))²", reaches at the
 solidus and liquidus the values "0 if T < T_s" and "1 if T > T_l" used outside them. -/
-theorem quadratic_endpoints (hs : ValidInterval Ts Tl) :
-    quadratic Ts Tl Ts = 0 ∧ quadratic Ts Tl Tl = 1 := by
+theorem quadratic_endpoints (hs : ValidInterval Ts Tl) (ab : Bool) :
+    quadratic ab Ts Tl Ts = 0 ∧ quadratic ab Ts Tl Tl = 1 := by
   have hd : Tl - Ts ≠ 0 := (sub_pos.2 hs).ne'
   constructor
   · simp only [quadratic, bounded_of_mem ⟨le_rfl, hs.le⟩]; field_simp; ring
@@ -531,11 +574,15 @@ theorem quadratic_endpoints_witness : ∃ Ts Tl : ℝ, ValidInterval Ts Tl :=
   ⟨963.15, 1273.15, by norm_num⟩
 
 /-- Invariant: the melt fraction has no jump, also at the solidus and liquidus. -/
-theorem quadratic_continuous (hs : ValidInterval Ts Tl) : Continuous (quadratic Ts Tl) := by
+theorem quadratic_continuous (hs : ValidInterval Ts Tl) (ab : Bool) :
+    Continuous (quadratic ab Ts Tl) := by
+  cases ab
+  · change Continuous fun T => 1 - (Tl - T) / (Tl - Ts) * ((Tl - T) / (Tl - Ts)); fun_prop
   have hd : Tl - Ts ≠ 0 := (sub_pos.2 hs).ne'
   have := bounded_eq_clamp (f := fun T => 1 - (Tl - T) / (Tl - Ts) * ((Tl - T) / (Tl - Ts)))
     hs.le (by simp [div_self hd]) (by simp)
-  change Continuous fun T => bounded Ts Tl T (1 - (Tl - T) / (Tl - Ts) * ((Tl - T) / (Tl - Ts)))
+  change Continuous fun T =>
+    bounded true Ts Tl T (1 - (Tl - T) / (Tl - Ts) * ((Tl - T) / (Tl - Ts)))
   rw [this]
   fun_prop
 
@@ -543,12 +590,12 @@ theorem quadratic_continuous_witness : ∃ Ts Tl : ℝ, ValidInterval Ts Tl :=
   ⟨963.15, 1273.15, by norm_num⟩
 
 /-- Invariant: `compute_dϕdT` is the derivative of the law between solidus and liquidus. -/
-theorem quadratic_hasDerivAt (hT : T ∈ Ioo Ts Tl) :
-    HasDerivAt (quadratic Ts Tl) (quadratic_dϕdT Ts Tl T) T := by
+theorem quadratic_hasDerivAt (hT : T ∈ Ioo Ts Tl) (ab : Bool) :
+    HasDerivAt (quadratic ab Ts Tl) (quadratic_dϕdT ab Ts Tl T) T := by
   have hd : Tl - Ts ≠ 0 := (sub_pos.2 (hT.1.trans hT.2)).ne'
   have hr := ((hasDerivAt_const T Tl).sub (hasDerivAt_id' T)).div_const (Tl - Ts)
   have h := (hr.mul hr).const_sub 1
-  refine HasDerivAt.congr_of_eventuallyEq ?_ (bounded_eventuallyEq hT _)
+  refine HasDerivAt.congr_of_eventuallyEq ?_ (bounded_eventuallyEq hT _ _)
   rw [quadratic_dϕdT, boundedD_of_mem (Ioo_subset_Icc_self hT)]
   convert h using 1
   simp only [Pi.sub_apply]; field_simp; ring
@@ -559,12 +606,12 @@ theorem quadratic_hasDerivAt_witness : ∃ Ts Tl T : ℝ, T ∈ Ioo Ts Tl :=
 /-! ### Polynomial fits -/
 
 /-- Invariant: `compute_dϕdT` is the derivative of the law between solidus and liquidus. -/
-theorem poly4_hasDerivAt {b c d e f : ℝ} (hT : T ∈ Ioo Ts Tl) :
-    HasDerivAt (poly4 b c d e f Ts Tl) (poly4_dϕdT b c d e Ts Tl T) T := by
+theorem poly4_hasDerivAt {b c d e f : ℝ} (hT : T ∈ Ioo Ts Tl) (ab : Bool) :
+    HasDerivAt (poly4 ab b c d e f Ts Tl) (poly4_dϕdT ab b c d e Ts Tl T) T := by
   have hx := hasDerivAt_id' T
   have h := (hx.mul ((hx.mul ((hx.mul ((hx.mul_const b).const_add c)).const_add d)).const_add
     e)).const_add f
-  refine HasDerivAt.congr_of_eventuallyEq ?_ (boundedSolidusFirst_eventuallyEq hT _)
+  refine HasDerivAt.congr_of_eventuallyEq ?_ (boundedSolidusFirst_eventuallyEq hT _ _)
   rw [poly4_dϕdT, boundedD_of_mem (Ioo_subset_Icc_self hT)]
   convert h using 1; simp only [Pi.mul_apply]; ring
 
@@ -572,12 +619,12 @@ theorem poly4_hasDerivAt_witness : ∃ Ts Tl T _b _c _d _e _f : ℝ, T ∈ Ioo T
   ⟨963.15, 1270.15, 1000, 0, 0, 0, 0, 0, by norm_num⟩
 
 /-- Invariant: `compute_dϕdT` is the derivative of the law between solidus and liquidus. -/
-theorem poly5_hasDerivAt {a b c d e f : ℝ} (hT : T ∈ Ioo Ts Tl) :
-    HasDerivAt (poly5 a b c d e f Ts Tl) (poly5_dϕdT a b c d e Ts Tl T) T := by
+theorem poly5_hasDerivAt {a b c d e f : ℝ} (hT : T ∈ Ioo Ts Tl) (ab : Bool) :
+    HasDerivAt (poly5 ab a b c d e f Ts Tl) (poly5_dϕdT ab a b c d e Ts Tl T) T := by
   have hx := hasDerivAt_id' T
   have h := (hx.mul ((hx.mul ((hx.mul ((hx.mul ((hx.mul_const a).const_add b)).const_add
     c)).const_add d)).const_add e)).const_add f
-  refine HasDerivAt.congr_of_eventuallyEq ?_ (boundedSolidusFirst_eventuallyEq hT _)
+  refine HasDerivAt.congr_of_eventuallyEq ?_ (boundedSolidusFirst_eventuallyEq hT _ _)
   rw [poly5_dϕdT, boundedD_of_mem (Ioo_subset_Icc_self hT)]
   convert h using 1; simp only [Pi.mul_apply]; ring
 
@@ -586,7 +633,7 @@ theorem poly5_hasDerivAt_witness : ∃ Ts Tl T _a _b _c _d _e _f : ℝ, T ∈ Io
 
 /-- `MeltingParam_4thOrder()` -/
 noncomputable def poly4Default : ℝ → ℝ :=
-  poly4 (-7.594512597174117e-10) 3.469192091489447e-6 (-0.00592352980926)
+  poly4 true (-7.594512597174117e-10) 3.469192091489447e-6 (-0.00592352980926)
     4.482855645604745 (-1.268730161921053e+3) 963.15 1270.15
 
 /-- The docstring warns: "The default fit gives ϕ ≈ 0.0097 at T_s and ϕ ≈ 0.9978 at T_l, so
@@ -600,31 +647,17 @@ theorem poly4Default_jumps :
     rw [boundedSolidusFirst_of_mem (by norm_num), abs_lt]; norm_num
   · simp only [poly4Default, poly4]
     rw [boundedSolidusFirst_of_mem (by norm_num), abs_lt]; norm_num
-  · exact ((bounded_laws_outside (A := 1) 0 _ _ _ _ _ ⟨by norm_num, one_pos⟩).2 hT).2.1
+  · exact ((bounded_laws_outside (A := 1) 0 _ _ _ _ _ ⟨by norm_num, one_pos⟩).2.1 hT).2.1
   · exact ((bounded_laws_outside (A := 1) 0 _ _ _ _ _ ⟨by norm_num, one_pos⟩).1 hT).2.1
 
 /-- `MeltingParam_5thOrder()` -/
 noncomputable def poly5Default : ℝ → ℝ :=
-  poly5 2.083291971482524e-12 (-1.239502833666574e-8) 2.938887604687626e-5
+  poly5 true 2.083291971482524e-12 (-1.239502833666574e-8) 2.938887604687626e-5
     (-0.034711533077108) 20.425403874539178 (-4.790664658179178e+3) 963.15 1388.2
-
-/-- The default `MeltingParam_5thOrder` melt fraction decreases between
-1300 K and 1330 K, inside `[T_s, T_l]`. -/
-theorem poly5Default_not_monotone : poly5Default 1330 < poly5Default 1300 := by
-  simp only [poly5Default, poly5]
-  rw [boundedSolidusFirst_of_mem (by norm_num), boundedSolidusFirst_of_mem (by norm_num)]
-  norm_num
-
-/-- Refuted: "the default `MeltingParam_5thOrder` melt fraction does not decrease with
-temperature between solidus and liquidus". The docstring warns that the "default fit is not
-monotone". -/
-theorem poly5Default_not_monotoneOn : ¬ MonotoneOn poly5Default (Icc 963.15 1388.2) := fun h =>
-  absurd (h (a := 1300) (b := 1330) (by norm_num) (by norm_num) (by norm_num))
-    (not_le.2 poly5Default_not_monotone)
 
 /-- `compute_dϕdT(::MeltingParam_5thOrder(); T)` -/
 noncomputable def poly5Default_dϕdT : ℝ → ℝ :=
-  poly5_dϕdT 2.083291971482524e-12 (-1.239502833666574e-8) 2.938887604687626e-5
+  poly5_dϕdT true 2.083291971482524e-12 (-1.239502833666574e-8) 2.938887604687626e-5
     (-0.034711533077108) 20.425403874539178 963.15 1388.2
 
 /-- The docstring warns: "ϕ decreases from 0.9070 to 0.9006 between about 1298 K and 1337 K,
@@ -655,9 +688,11 @@ theorem poly5Default_decrease :
 
 /-! ### `MeltingParam_Assimilation` -/
 
+theorem assimK_eq (a : ℝ) : assimK a = 2 * Real.log (1 + 1 / (2 * a)) := by
+  rw [assimK, Scalar.log1p_real, show a⁻¹ / 2 = 1 / (2 * a) by rw [one_div, mul_inv]; ring]
+
 theorem exp_assimK_half {a : ℝ} (ha : 0 < a) : Real.exp (assimK a * (1 / 2)) = 1 + 1 / (2 * a) := by
-  simp only [assimK, Scalar.log_real]
-  rw [show 2 * Real.log (1 + 1 / (2 * a)) * (1 / 2) = Real.log (1 + 1 / (2 * a)) by ring,
+  rw [assimK_eq, show 2 * Real.log (1 + 1 / (2 * a)) * (1 / 2) = Real.log (1 + 1 / (2 * a)) by ring,
     Real.exp_log (by positivity)]
 
 /-- Both branches equal `1/2` at `X = 1/2`, so the melt fraction is continuous there. -/
@@ -672,14 +707,14 @@ private noncomputable def assimX (a X : ℝ) : ℝ :=
   if X ≤ 1 / 2 then a * (Real.exp (assimK a * X) - 1)
   else 1 - a * (Real.exp (assimK a * (1 - X)) - 1)
 
-private theorem assimilation_eq (Ts Tl a : ℝ) :
-    assimilation Ts Tl a = fun T => bounded Ts Tl T (assimX a ((T - Ts) / (Tl - Ts))) := by
+private theorem assimilation_eq (ab : Bool) (Ts Tl a : ℝ) :
+    assimilation ab Ts Tl a = fun T => bounded ab Ts Tl T (assimX a ((T - Ts) / (Tl - Ts))) := by
   funext T; simp [assimilation, assimX]
 
 private theorem assimK_pos {a : ℝ} (ha : 0 < a) : 0 < assimK a := by
   have : 0 < 1 / (2 * a) := by positivity
   have := Real.log_pos (show 1 < 1 + 1 / (2 * a) by linarith)
-  simp only [assimK, Scalar.log_real]; positivity
+  rw [assimK_eq]; positivity
 
 private theorem assimX_zero (a : ℝ) : assimX a 0 = 0 := by simp [assimX]
 
@@ -732,37 +767,54 @@ private theorem assimX_strictMono {a : ℝ} (ha : 0 < a) : StrictMono (assimX a)
     rw [(assimX_hasDerivAt ha X).deriv]; positivity
 
 private theorem assimilation_eq_clamp {a : ℝ} (hs : Ts < Tl) :
-    assimilation Ts Tl a = fun T => assimX a ((max Ts (min T Tl) - Ts) / (Tl - Ts)) := by
+    assimilation true Ts Tl a = fun T => assimX a ((max Ts (min T Tl) - Ts) / (Tl - Ts)) := by
   rw [assimilation_eq]
   exact bounded_eq_clamp (f := fun T => assimX a ((T - Ts) / (Tl - Ts))) hs.le
     (by simp [assimX_zero]) (by simp [div_self (sub_pos.2 hs).ne', assimX_one])
 
+/-- The docstring: between the bounds, and with `apply_bounds = false` everywhere, "X = (T - T_s) /
+(T_l - T_s)", "k = 2 ln(1 + 1/(2a))", "ϕ = a (e^{kX} - 1) if X ≤ 0.5" and
+"ϕ = 1 - a (e^{k(1-X)} - 1) if X > 0.5". The law evaluates this with `log1p` and `expm1`. -/
+theorem assimilation_formula {a : ℝ} (_hv : ValidAssimilation Ts Tl a) (ab : Bool) (T : ℝ)
+    (h : ab = false ∨ T ∈ Icc Ts Tl) :
+    let X := (T - Ts) / (Tl - Ts)
+    let k := 2 * Real.log (1 + 1 / (2 * a))
+    assimilation ab Ts Tl a T =
+      if X ≤ 1 / 2 then a * (Real.exp (k * X) - 1) else 1 - a * (Real.exp (k * (1 - X)) - 1) := by
+  have hb : ∀ ϕ : ℝ, bounded ab Ts Tl T ϕ = ϕ := by
+    rcases h with rfl | h
+    · simp [bounded]
+    · exact bounded_of_mem h ab
+  simp only [assimilation_eq, hb, assimX, assimK_eq]
+
+theorem assimilation_formula_witness : ∃ Ts Tl a : ℝ, ValidAssimilation Ts Tl a ∧
+    ∃ (ab : Bool) (T : ℝ), ab = false ∨ T ∈ Icc Ts Tl :=
+  ⟨973.15, 1173.15, 0.005, ⟨by norm_num, by norm_num⟩, true, 1000, .inr (by norm_num)⟩
+
 /-- "ϕ = 0 at T_s", the value used below it, "for any a > 0". -/
-theorem assimilation_at_solidus {a : ℝ} (hv : ValidAssimilation Ts Tl a) :
-    assimilation Ts Tl a Ts = 0 := by
+theorem assimilation_at_solidus {a : ℝ} (hv : ValidAssimilation Ts Tl a) (ab : Bool) :
+    assimilation ab Ts Tl a Ts = 0 := by
   have hs := hv.1
-  simp only [assimilation, bounded_of_mem ⟨le_rfl, hs.le⟩, sub_self, zero_div, Scalar.le_real,
-    Scalar.exp_real]
+  simp only [assimilation, bounded_of_mem ⟨le_rfl, hs.le⟩, sub_self, zero_div, Scalar.le_real]
   norm_num
 
 theorem assimilation_at_solidus_witness : ∃ Ts Tl a : ℝ, ValidAssimilation Ts Tl a :=
   ⟨973.15, 1173.15, 0.005, by norm_num, by norm_num⟩
 
 /-- "ϕ = 1 at T_l", the value used above it, "for any a > 0". -/
-theorem assimilation_at_liquidus {a : ℝ} (hv : ValidAssimilation Ts Tl a) :
-    assimilation Ts Tl a Tl = 1 := by
+theorem assimilation_at_liquidus {a : ℝ} (hv : ValidAssimilation Ts Tl a) (ab : Bool) :
+    assimilation ab Ts Tl a Tl = 1 := by
   have hs := hv.1
   have hd : Tl - Ts ≠ 0 := (sub_pos.2 hs).ne'
-  simp only [assimilation, bounded_of_mem ⟨hs.le, le_rfl⟩, div_self hd, Scalar.le_real,
-    Scalar.exp_real]
+  simp only [assimilation, bounded_of_mem ⟨hs.le, le_rfl⟩, div_self hd, Scalar.le_real]
   norm_num
 
 theorem assimilation_at_liquidus_witness : ∃ Ts Tl a : ℝ, ValidAssimilation Ts Tl a :=
   ⟨973.15, 1173.15, 0.005, by norm_num, by norm_num⟩
 
 /-- "ϕ = 1/2 at X = 1/2", halfway between solidus and liquidus, for any `a > 0`. -/
-theorem assimilation_at_midpoint {a : ℝ} (hv : ValidAssimilation Ts Tl a) :
-    assimilation Ts Tl a ((Ts + Tl) / 2) = 1 / 2 := by
+theorem assimilation_at_midpoint {a : ℝ} (hv : ValidAssimilation Ts Tl a) (ab : Bool) :
+    assimilation ab Ts Tl a ((Ts + Tl) / 2) = 1 / 2 := by
   obtain ⟨hs, ha⟩ := hv
   have hd : Tl - Ts ≠ 0 := (sub_pos.2 hs).ne'
   simp only [assimilation_eq]
@@ -773,38 +825,44 @@ theorem assimilation_at_midpoint_witness : ∃ Ts Tl a : ℝ, ValidAssimilation 
   ⟨973.15, 1173.15, 0.005, by norm_num, by norm_num⟩
 
 /-- "The choice of k gives ϕ(1 - X) = 1 - ϕ(X)": reflecting `T` about the middle of
-`[T_s, T_l]` exchanges melt and solid, also outside the bounds. -/
-theorem assimilation_symm {a : ℝ} (hv : ValidAssimilation Ts Tl a) (T : ℝ) :
-    assimilation Ts Tl a (Ts + Tl - T) = 1 - assimilation Ts Tl a T := by
+`[T_s, T_l]` exchanges melt and solid, also outside it and for either value of
+`apply_bounds`. -/
+theorem assimilation_symm {a : ℝ} (hv : ValidAssimilation Ts Tl a) (ab : Bool) (T : ℝ) :
+    assimilation ab Ts Tl a (Ts + Tl - T) = 1 - assimilation ab Ts Tl a T := by
   obtain ⟨hs, ha⟩ := hv
   have hd : Tl - Ts ≠ 0 := (sub_pos.2 hs).ne'
+  have hX : assimX a ((Ts + Tl - T - Ts) / (Tl - Ts)) = 1 - assimX a ((T - Ts) / (Tl - Ts)) := by
+    rw [← assimX_symm ha]; congr 1; field_simp; ring
   simp only [assimilation_eq]
+  cases ab
+  · simpa [bounded] using hX
   rcases lt_or_ge T Ts with h | h
   · simp [bounded, h, not_lt.2 (h.trans hs).le, show Tl < Ts + Tl - T by linarith]
   rcases lt_or_ge Tl T with h' | h'
   · simp [bounded, h', show Ts + Tl - T < Ts by linarith,
       show ¬ Tl < Ts + Tl - T by linarith]
-  rw [bounded_of_mem ⟨by linarith, by linarith⟩, bounded_of_mem ⟨h, h'⟩, ← assimX_symm ha]
-  congr 1; field_simp; ring
+  rw [bounded_of_mem ⟨by linarith, by linarith⟩, bounded_of_mem ⟨h, h'⟩, hX]
 
 theorem assimilation_symm_witness : ∃ Ts Tl a : ℝ, ValidAssimilation Ts Tl a :=
   ⟨973.15, 1173.15, 0.005, by norm_num, by norm_num⟩
 
 /-- "with ϕ continuous [...] for any a > 0": at `X = 1/2`, where the branches meet, and at the
 solidus and liquidus. -/
-theorem assimilation_continuous {a : ℝ} (hv : ValidAssimilation Ts Tl a) :
-    Continuous (assimilation Ts Tl a) := by
+theorem assimilation_continuous {a : ℝ} (hv : ValidAssimilation Ts Tl a) (ab : Bool) :
+    Continuous (assimilation ab Ts Tl a) := by
   obtain ⟨hs, ha⟩ := hv
   have : Continuous (assimX a) :=
     continuous_iff_continuousAt.2 fun X => (assimX_hasDerivAt ha X).continuousAt
+  cases ab
+  · simp only [assimilation_eq, bounded, Bool.false_eq_true, ↓reduceIte]; fun_prop
   rw [assimilation_eq_clamp hs]
   fun_prop
 
 theorem assimilation_continuous_witness : ∃ Ts Tl a : ℝ, ValidAssimilation Ts Tl a :=
   ⟨973.15, 1173.15, 0.005, by norm_num, by norm_num⟩
 
-private theorem assimilation_dϕdT_eq (hT : T ∈ Icc Ts Tl) (a : ℝ) :
-    assimilation_dϕdT Ts Tl a T = assimK a * a * Real.exp (assimK a *
+private theorem assimilation_dϕdT_eq (hT : T ∈ Icc Ts Tl) (ab : Bool) (a : ℝ) :
+    assimilation_dϕdT ab Ts Tl a T = assimK a * a * Real.exp (assimK a *
       min ((T - Ts) / (Tl - Ts)) (1 - (T - Ts) / (Tl - Ts))) / (Tl - Ts) := by
   simp only [assimilation_dϕdT, boundedD_of_mem hT, Scalar.exp_real, Scalar.lt_real,
     decide_eq_true_eq]
@@ -815,22 +873,22 @@ private theorem assimilation_dϕdT_eq (hT : T ∈ Icc Ts Tl) (a : ℝ) :
 
 /-- "dϕ/dT continuous between T_s and T_l, for any a > 0", in particular at `X = 1/2`, where the
 branches of `ϕ` meet. -/
-theorem assimilation_dϕdT_continuousOn {a : ℝ} (_hv : ValidAssimilation Ts Tl a) :
-    ContinuousOn (assimilation_dϕdT Ts Tl a) (Icc Ts Tl) := by
+theorem assimilation_dϕdT_continuousOn {a : ℝ} (_hv : ValidAssimilation Ts Tl a) (ab : Bool) :
+    ContinuousOn (assimilation_dϕdT ab Ts Tl a) (Icc Ts Tl) := by
   refine ContinuousOn.congr (f := fun T => assimK a * a * Real.exp (assimK a *
     min ((T - Ts) / (Tl - Ts)) (1 - (T - Ts) / (Tl - Ts))) / (Tl - Ts)) (by fun_prop) ?_
   intro T hT
-  exact assimilation_dϕdT_eq hT a
+  exact assimilation_dϕdT_eq hT ab a
 
 theorem assimilation_dϕdT_continuousOn_witness : ∃ Ts Tl a : ℝ, ValidAssimilation Ts Tl a :=
   ⟨973.15, 1173.15, 0.005, by norm_num, by norm_num⟩
 
-/-- "With `apply_bounds = true`, `compute_dϕdT` is 0 outside [T_s, T_l] and jumps to
-k a / (T_l - T_s) at both ends." The jump is positive. -/
+/-- "With `apply_bounds = true` (the default) [...] `compute_dϕdT` is 0 outside
+[T_s, T_l] and jumps to k a / (T_l - T_s) at both ends." The jump is positive. -/
 theorem assimilation_dϕdT_jumps {a : ℝ} (hv : ValidAssimilation Ts Tl a) :
-    (∀ T ∉ Icc Ts Tl, assimilation_dϕdT Ts Tl a T = 0) ∧
-      assimilation_dϕdT Ts Tl a Ts = assimK a * a / (Tl - Ts) ∧
-      assimilation_dϕdT Ts Tl a Tl = assimK a * a / (Tl - Ts) ∧
+    (∀ T ∉ Icc Ts Tl, assimilation_dϕdT true Ts Tl a T = 0) ∧
+      assimilation_dϕdT true Ts Tl a Ts = assimK a * a / (Tl - Ts) ∧
+      assimilation_dϕdT true Ts Tl a Tl = assimK a * a / (Tl - Ts) ∧
       0 < assimK a * a / (Tl - Ts) := by
   obtain ⟨hs, ha⟩ := hv
   have hd := sub_pos.2 hs
@@ -849,11 +907,11 @@ theorem assimilation_dϕdT_jumps_witness : ∃ Ts Tl a : ℝ, ValidAssimilation 
 
 /-- Invariant: `compute_dϕdT` is the derivative of the law between solidus and liquidus,
 including `X = 1/2`, where the branches meet. -/
-theorem assimilation_hasDerivAt {a : ℝ} (hv : ValidAssimilation Ts Tl a) (hT : T ∈ Ioo Ts Tl) :
-    HasDerivAt (assimilation Ts Tl a) (assimilation_dϕdT Ts Tl a T) T := by
+theorem assimilation_hasDerivAt {a : ℝ} (hv : ValidAssimilation Ts Tl a) (hT : T ∈ Ioo Ts Tl)
+    (ab : Bool) : HasDerivAt (assimilation ab Ts Tl a) (assimilation_dϕdT ab Ts Tl a T) T := by
   have ha := hv.2
   rw [assimilation_eq, assimilation_dϕdT_eq (Ioo_subset_Icc_self hT)]
-  refine HasDerivAt.congr_of_eventuallyEq ?_ (bounded_eventuallyEq hT _)
+  refine HasDerivAt.congr_of_eventuallyEq ?_ (bounded_eventuallyEq hT _ _)
   have h := (assimX_hasDerivAt ha ((T - Ts) / (Tl - Ts))).comp T
     (((hasDerivAt_id' T).sub_const Ts).div_const (Tl - Ts))
   rwa [mul_one_div] at h
@@ -863,10 +921,15 @@ theorem assimilation_hasDerivAt_witness :
   ⟨973.15, 1173.15, 1000, 0.005, ⟨by norm_num, by norm_num⟩, by norm_num⟩
 
 /-- Invariant: the melt fraction never decreases with temperature. -/
-theorem assimilation_monotone {a : ℝ} (hv : ValidAssimilation Ts Tl a) :
-    Monotone (assimilation Ts Tl a) := by
+theorem assimilation_monotone {a : ℝ} (hv : ValidAssimilation Ts Tl a) (ab : Bool) :
+    Monotone (assimilation ab Ts Tl a) := by
   obtain ⟨hs, ha⟩ := hv
   have hd := sub_pos.2 hs
+  cases ab
+  · intro x y hxy
+    simp only [assimilation_eq, bounded, Bool.false_eq_true, ↓reduceIte]
+    apply (assimX_strictMono ha).monotone
+    gcongr
   rw [assimilation_eq_clamp hs]
   intro x y hxy
   apply (assimX_strictMono ha).monotone
@@ -875,9 +938,9 @@ theorem assimilation_monotone {a : ℝ} (hv : ValidAssimilation Ts Tl a) :
 theorem assimilation_monotone_witness : ∃ Ts Tl a : ℝ, ValidAssimilation Ts Tl a :=
   ⟨973.15, 1173.15, 0.005, by norm_num, by norm_num⟩
 
-/-- Invariant: the melt fraction is a fraction. -/
+/-- Invariant: with `apply_bounds = true`, the default, the melt fraction is a fraction. -/
 theorem assimilation_mem {a : ℝ} (hv : ValidAssimilation Ts Tl a) (T : ℝ) :
-    0 ≤ assimilation Ts Tl a T ∧ assimilation Ts Tl a T ≤ 1 := by
+    0 ≤ assimilation true Ts Tl a T ∧ assimilation true Ts Tl a T ≤ 1 := by
   obtain ⟨hs, ha⟩ := hv
   have hd := sub_pos.2 hs
   rw [assimilation_eq_clamp hs]
@@ -888,6 +951,22 @@ theorem assimilation_mem {a : ℝ} (hv : ValidAssimilation Ts Tl a) (T : ℝ) :
     exact hm ((div_le_one hd).2 (sub_le_sub_right (max_le hs.le (min_le_right _ _)) _))
 
 theorem assimilation_mem_witness : ∃ Ts Tl a : ℝ, ValidAssimilation Ts Tl a :=
+  ⟨973.15, 1173.15, 0.005, by norm_num, by norm_num⟩
+
+/-- "With `apply_bounds = false` the two exponentials are used at every temperature: ϕ is negative
+below T_s and exceeds 1 above T_l." -/
+theorem assimilation_unbounded {a : ℝ} (hv : ValidAssimilation Ts Tl a) :
+    (∀ T < Ts, assimilation false Ts Tl a T < 0) ∧ ∀ T > Tl, 1 < assimilation false Ts Tl a T := by
+  obtain ⟨hs, ha⟩ := hv
+  have hd := sub_pos.2 hs
+  simp only [assimilation_eq, bounded, Bool.false_eq_true, ↓reduceIte]
+  refine ⟨fun T hT => ?_, fun T hT => ?_⟩
+  · rw [← assimX_zero a]
+    exact assimX_strictMono ha (div_neg_of_neg_of_pos (sub_neg.2 hT) hd)
+  · nth_rw 1 [← assimX_one a]
+    exact assimX_strictMono ha ((one_lt_div hd).2 (sub_lt_sub_right hT _))
+
+theorem assimilation_unbounded_witness : ∃ Ts Tl a : ℝ, ValidAssimilation Ts Tl a :=
   ⟨973.15, 1173.15, 0.005, by norm_num, by norm_num⟩
 
 end Real
@@ -907,14 +986,15 @@ def entries : List Registry.Entry := [
   { thm := ``smooth3Rhyolite_monotone, id := "meltfraction-smooth3-rhyolite-increasing" },
   { thm := ``quadratic_mem, id := "meltfraction-quadratic-range" },
   { thm := ``quadratic_monotone, id := "meltfraction-quadratic-monotone" },
+  { thm := ``quadratic_unbounded, id := "meltfraction-quadratic-unbounded" },
   { thm := ``quadratic_endpoints, id := "meltfraction-quadratic-endpoints" },
   { thm := ``quadratic_continuous, id := "meltfraction-quadratic-continuous" },
   { thm := ``quadratic_hasDerivAt, id := "meltfraction-quadratic-derivative" },
   { thm := ``poly4_hasDerivAt, id := "meltfraction-poly4-derivative" },
   { thm := ``poly4Default_jumps, id := "meltfraction-poly4-default-jumps" },
   { thm := ``poly5_hasDerivAt, id := "meltfraction-poly5-derivative" },
-  { thm := ``poly5Default_not_monotoneOn, id := "meltfraction-poly5-monotone", status := .refuted },
   { thm := ``poly5Default_decrease, id := "meltfraction-poly5-default-decrease" },
+  { thm := ``assimilation_formula, id := "meltfraction-assimilation-formula" },
   { thm := ``assimilation_at_solidus, id := "meltfraction-assimilation-solidus" },
   { thm := ``assimilation_at_liquidus, id := "meltfraction-assimilation-liquidus" },
   { thm := ``assimilation_at_midpoint, id := "meltfraction-assimilation-midpoint" },
@@ -925,7 +1005,8 @@ def entries : List Registry.Entry := [
   { thm := ``assimilation_dϕdT_jumps, id := "meltfraction-assimilation-derivative-jumps" },
   { thm := ``assimilation_hasDerivAt, id := "meltfraction-assimilation-derivative" },
   { thm := ``assimilation_monotone, id := "meltfraction-assimilation-monotone" },
-  { thm := ``assimilation_mem, id := "meltfraction-assimilation-range" }]
+  { thm := ``assimilation_mem, id := "meltfraction-assimilation-range" },
+  { thm := ``assimilation_unbounded, id := "meltfraction-assimilation-unbounded" }]
 
 end GeoParamsSpec.MeltFraction
 

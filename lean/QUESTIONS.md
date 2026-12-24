@@ -64,3 +64,19 @@ settled, add `(ruled: <decision>)` to its `Ruling` field. Do not delete items.
   (`meltfraction-caricchi-bounds-inactive`,
   `meltfraction-smooth3-bounds-inactive`).
 - Ruling: (ruled: A)
+
+## Melt fraction: what does a `Float64` law return at a `Float32` temperature that makes it degenerate?
+
+- Julia: `src/MeltFraction/MeltingParameterization.jl`, `evaluate_narrowed`,
+  called by every melt law modeled in `MeltFraction`
+- Reading A: parameters that are valid as stored give a finite result at any
+  temperature type, also when they are degenerate in `Float32`, such as
+  `T_s = 1000.0 K` and `T_l = 1000.00001 K`, or `b = 1e-50 K`.
+- Reading B: the constructors reject parameters that are degenerate in `Float32`,
+  or the docstrings warn about them.
+- Modeled: neither; `ℝ` has no precision to narrow. Tested in the testset
+  "Float64 laws at Float32 temperatures" of `test/test_MeltingParam.jl`.
+- Why: the formulas run in the precision of the temperature, where a difference
+  or a divisor that the constructor checked can become zero and give `NaN`.
+- Ruling: (ruled: A. A result that is not finite is evaluated again in the stored
+  precision, and only the result is narrowed.)
