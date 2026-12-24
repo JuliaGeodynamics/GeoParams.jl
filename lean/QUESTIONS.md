@@ -352,6 +352,20 @@ settled, add `(ruled: <decision>)` to its `Ruling` field. Do not delete items.
 - Ruling: (ruled: B. Any two parameters determine the others, `ν = 1/2` only for
   `Kb = Inf`, and an inconsistent set throws an `ArgumentError`.)
 
+## Melt viscosities: what is the viscosity below the pole?
+
+- Julia: `src/CreepLaw/MeltViscosity.jl`, `_melt_η` of `LinearMeltViscosity` and
+  `GiordanoMeltViscosity`
+- Reading A: the formula, with the floor `10^-6` of the Giordano law, is used at any temperature.
+- Reading B: the laws have no value at `T ≤ T0` or `T ≤ CT`, and return `NaN` there.
+- Modeled: B, in `abovePole`
+- Why: with the formula at any temperature the viscosity jumps from infinity just above the pole to
+  almost zero just below it: `compute_τII(GiordanoMeltViscosity(), 1.0; T)` is `Inf` at `T = 490.0`
+  and `2.0e-6` at `T = 489.0`. A cold cell, or a call without `T`, which then is `1`, gets the least
+  viscous melt without a message.
+- Ruling: (ruled: B. The viscosity, the strain rate, the stress and the derivatives are `NaN` at and
+  below the pole; the floor applies only above it.)
+
 ## DruckerPragerCap: is a law with `Ψ = 0` volumetric?
 
 - Julia: `src/Plasticity/DruckerPragerCap.jl`, `isvolumetric(s::DruckerPragerCap)`

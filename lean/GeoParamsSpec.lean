@@ -21,6 +21,7 @@ public import GeoParamsSpec.CreepLaw.MeltWeakening
 public import GeoParamsSpec.Density.EquationOfState
 public import GeoParamsSpec.CreepLaw.HerschelBulkley
 public import GeoParamsSpec.CreepLaw.Suspension
+public import GeoParamsSpec.CreepLaw.MeltViscosity
 public import GeoParamsSpec.Density.Mixtures
 public import GeoParamsSpec.Permeability
 public import GeoParamsSpec.Energy.Conductivity
