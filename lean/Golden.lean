@@ -163,9 +163,9 @@ def druckerPrager3DCSV : String :=
 def melt (model T : Float) : Float × Float :=
   open MeltFraction in
   match model with
-  | 1.0 => (caricchi 800.0 23.0 273.15 T, caricchi_dϕdT 800.0 23.0 273.15 T)
-  | 2.0 => (smooth3 517.9 (-1619.0) 1699.0 (-597.4) 273.15 1000.0 T,
-      smooth3_dϕdT 517.9 (-1619.0) 1699.0 (-597.4) 273.15 1000.0 T)
+  | 1.0 => (caricchiLaw true 800.0 23.0 273.15 T, caricchiLaw_dϕdT true 800.0 23.0 273.15 T)
+  | 2.0 => (smooth3Law true 517.9 (-1619.0) 1699.0 (-597.4) 273.15 1000.0 T,
+      smooth3Law_dϕdT true 517.9 (-1619.0) 1699.0 (-597.4) 273.15 1000.0 T)
   | 3.0 => (quadratic 963.15 1273.15 T, quadratic_dϕdT 963.15 1273.15 T)
   | 4.0 => (poly4 (-7.594512597174117e-10) 3.469192091489447e-6 (-0.00592352980926)
         4.482855645604745 (-1.268730161921053e+3) 963.15 1270.15 T,

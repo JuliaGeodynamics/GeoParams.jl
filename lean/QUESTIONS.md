@@ -29,16 +29,14 @@ settled, add `(ruled: <decision>)` to its `Ruling` field. Do not delete items.
   constructors should throw.
 - Reading B: any `T_s` and `T_l` are accepted, and each law returns whatever its
   branches give.
-- Modeled: B, in `bounded`, `boundedSolidusFirst` and the refuted entry
-  `meltfraction-bounds-agree-any-order`. The theorems about `T_s`-to-`T_l`
-  behavior assume `T_s < T_l`.
-- Why: no constructor checks the order. For `T_l < T < T_s` the docstrings
-  promise both `ϕ = 1` and `ϕ = 0`, and the laws disagree: at `T_s = 1300 K`,
+- Modeled: A, in `ValidInterval` and `ValidAssimilation`
+- Why: for `T_l < T < T_s` the docstrings promise both `ϕ = 1` and `ϕ = 0`, and
+  the call methods, given such bounds, disagree: at `T_s = 1300 K`,
   `T_l = 1000 K`, `T = 1100 K` the quadratic and assimilation laws test
   `T > T_l` first and return `1.0`, the polynomial laws test `T < T_s` first and
   return `0.0`. At `T_s = T_l = T` the quadratic and assimilation laws divide
   zero by zero and return `NaN`.
-- Ruling: open
+- Ruling: (ruled: A. The constructors throw an `ArgumentError` unless `T_s < T_l`.)
 
 ## Melt fraction: where is the assimilation `dϕ/dT` continuous?
 
@@ -48,8 +46,21 @@ settled, add `(ruled: <decision>)` to its `Ruling` field. Do not delete items.
   `T_l`, in particular at `X = 1/2`.
 - Reading B: `compute_dϕdT` is continuous at every temperature.
 - Modeled: A, in `meltfraction-assimilation-derivative-continuous`
-- Why: the sentence follows the formula and precedes the bounds. B is false with
-  `apply_bounds = true`: `compute_dϕdT` is `0` outside `[T_s, T_l]` and
-  `k a / (T_l - T_s) > 0` at both ends. If A is meant, the docstring could say
-  "between `T_s` and `T_l`".
-- Ruling: open
+- Why: B is false with `apply_bounds = true`: `compute_dϕdT` is `0` outside
+  `[T_s, T_l]` and `k a / (T_l - T_s) > 0` at both ends.
+- Ruling: (ruled: A. The docstring states the interval and the jumps.)
+
+## Melt fraction: what does `apply_bounds` do in the sigmoid laws?
+
+- Julia: `src/MeltFraction/MeltingParameterization.jl`, field `apply_bounds` of
+  `MeltingParam_Caricchi` and `MeltingParam_Smooth3rdOrder`
+- Reading A: the flag confines `ϕ` to `[0, 1]` and sets `compute_dϕdT` to zero
+  where that changes `ϕ`, as the laws with a solidus and a liquidus do.
+- Reading B: the flag has no meaning for laws without `T_s` and `T_l`, and the
+  field should be removed.
+- Modeled: A, in `confined` and `confinedD`
+- Why: the field exists and defaults to `true`. `1/(1 + exp(θ))` lies in `[0, 1]`
+  for every `θ`, so both values of the flag give the same results
+  (`meltfraction-caricchi-bounds-inactive`,
+  `meltfraction-smooth3-bounds-inactive`).
+- Ruling: (ruled: A)

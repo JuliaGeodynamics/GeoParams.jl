@@ -387,15 +387,82 @@ using LaTeXStrings
         @test ϕ isa AbstractArray
     end
 
-    # The solidus lies above the liquidus, and T between them satisfies both T > T_l and T < T_s.
-    @testset "refuted: meltfraction-bounds-agree-any-order" begin
-        T_s, T_l, args = 1300.0K, 1000.0K, (; T = 1100.0)
-        laws = (
-            MeltingParam_Quadratic(; T_s, T_l), MeltingParam_Assimilation(; T_s, T_l),
-            MeltingParam_4thOrder(; T_s, T_l), MeltingParam_5thOrder(; T_s, T_l),
-        )
-        ϕ = map(p -> compute_meltfraction(p, args), laws)
-        @test_broken all(==(first(ϕ)), ϕ)
+    @testset "solidus must lie below liquidus" begin
+        laws = (MeltingParam_Quadratic, MeltingParam_Assimilation, MeltingParam_4thOrder, MeltingParam_5thOrder)
+        for law in laws, T_s in (1300.0K, 1000.0K)
+            @test_throws ArgumentError law(; T_s, T_l = 1000.0K)
+            @test_throws "$(nameof(law)) requires a solidus below the liquidus, T_s < T_l; got T_s = $T_s, T_l = 1000.0 K" law(; T_s, T_l = 1000.0K)
+        end
+        # positional, promoting, mixed-unit, copying and nondimensional construction
+        msg = "requires a solidus below the liquidus"
+        @test_throws msg MeltingParam_Quadratic(1300.0K, 1000.0K, true)
+        @test_throws msg MeltingParam_Quadratic(1300K, 1000.0f0K, true)
+        @test_throws msg MeltingParam_Quadratic(; T_s = 1000.0C, T_l = 1200.0K)
+        @test_throws msg MeltingParam_Quadratic(MeltingParam_Quadratic(); T_s = GeoUnit(1300.0K))
+        nd(T) = nondimensionalize(GeoUnit(T), CharUnits_GEO)
+        @test_throws msg MeltingParam_Quadratic(; T_s = nd(1300.0K), T_l = nd(1000.0K))
+        # distinct in Float64, equal in Float32
+        p = MeltingParam_Quadratic(; T_s = 1000.0K, T_l = 1000.000001K)
+        @test_throws msg convert_precision(Float32, p)
+
+        # laws below and above the characteristic temperature keep their bounds through a round trip
+        for law in laws, (T_s, T_l) in ((1000.0K, 1300.0K), (0.5K, 0.9K))
+            p = law(; T_s, T_l)
+            p_nd = nondimensionalize(p, CharUnits_GEO)
+            p_dim = dimensionalize(p_nd, CharUnits_GEO)
+            @test NumValue(p_nd.T_s) < NumValue(p_nd.T_l)
+            @test typeof(p_dim) === typeof(p)
+            @test Value(p_dim.T_s) ≈ T_s
+            @test Value(p_dim.T_l) ≈ T_l
+        end
+    end
+
+    @testset "parameters that divide" begin
+        for (law, kw, msg) in (
+                (MeltingParam_Assimilation, (; a = 0.0), "MeltingParam_Assimilation requires a > 0; got a = 0.0"),
+                (MeltingParam_Assimilation, (; a = -0.005), "MeltingParam_Assimilation requires a > 0; got a = -0.005"),
+                (MeltingParam_Caricchi, (; b = 0.0K), "MeltingParam_Caricchi divides by b and requires b ≠ 0; got b = 0.0 K"),
+                (MeltingParam_Smooth3rdOrder, (; Tchar = 0.0K), "MeltingParam_Smooth3rdOrder divides by Tchar and requires Tchar ≠ 0; got Tchar = 0.0 K"),
+                (SmoothMelting, (; k_sol = 0.0 / K), "SmoothMelting requires k_sol > 0; got k_sol = 0.0"),
+                (SmoothMelting, (; k_liq = -0.2 / K), "SmoothMelting requires k_liq > 0; got k_liq = -0.2"),
+                (MeltingParam_Volatile, (; Tref = 0.0K), "MeltingParam_Volatile divides by Tref and requires Tref ≠ 0; got Tref = 0.0 K"),
+                (MeltingParam_Volatile, (; Pref = 0.0Pa), "MeltingParam_Volatile divides by Pref and requires Pref ≠ 0; got Pref = 0.0 Pa"),
+                (MeltingParam_MaficVolatile, (; Tref = 0.0K), "MeltingParam_MaficVolatile divides by Tref and requires Tref ≠ 0; got Tref = 0.0 K"),
+                (MeltingParam_MaficVolatile, (; Pref = 0.0Pa), "MeltingParam_MaficVolatile divides by Pref and requires Pref ≠ 0; got Pref = 0.0 Pa"),
+            )
+            @test_throws ArgumentError law(; kw...)
+            @test_throws msg law(; kw...)
+            # the defaults survive nondimensionalization, dimensionalization and conversion
+            p = law()
+            p_nd = nondimensionalize(p, CharUnits_GEO)
+            @test typeof(dimensionalize(p_nd, CharUnits_GEO)) === typeof(p)
+            @test convert_precision(Float32, p) isa law
+        end
+        @test compute_meltfraction(MeltingParam_Assimilation(; a = 1.0e-6), (; T = 973.15)) == 0
+        # a negative width reverses the curve but divides by nothing
+        @test compute_meltfraction(MeltingParam_Caricchi(; b = -23.0K), (; T = 1073.15)) ≈ 0.5
+    end
+
+    @testset "apply_bounds of the sigmoid laws" begin
+        rhyolite = (; a = 3043.0, b = -10552.0, c = 12204.9, d = -4709.0)
+        for (law, kw) in (
+                (MeltingParam_Caricchi, (;)), (MeltingParam_Caricchi, (; b = -23.0K)),
+                (MeltingParam_Smooth3rdOrder, (;)), (MeltingParam_Smooth3rdOrder, rhyolite),
+            )
+            bounded, raw = law(; kw...), law(; kw..., apply_bounds = false)
+            @test bounded.apply_bounds
+            @test !raw.apply_bounds
+            for T in 0.0:50.0:5000.0
+                args = (; T)
+                ϕ = @inferred compute_meltfraction(bounded, args)
+                @test 0 <= ϕ <= 1
+                @test ϕ === @inferred compute_meltfraction(raw, args)
+                @test (@inferred compute_dϕdT(bounded, args)) === @inferred compute_dϕdT(raw, args)
+            end
+            # the clamp keeps the derivative that automatic differentiation carries
+            dϕ = GeoParams.ForwardDiff.derivative(T -> compute_meltfraction(bounded, (; T)), 1100.0)
+            @test dϕ ≈ compute_dϕdT(bounded, (; T = 1100.0))
+        end
     end
 
     # The docstring of MeltingParam_5thOrder documents the decrease.

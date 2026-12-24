@@ -34,6 +34,31 @@ export compute_meltfraction,
 
 include("../Computations.jl")
 
+# Parameter checks, called on the new law by the inner constructors so that every way of building
+# or copying a law passes through them.
+
+# `dimensionalize` replaces one field at a time, so a law may briefly hold one dimensional and one
+# nondimensional temperature. These cannot be compared; the check runs once both are converted.
+function check_solidus_below_liquidus(p)
+    T_s, T_l = p.T_s, p.T_l
+    isdimensional(T_s) == isdimensional(T_l) || return nothing
+    NumValue(T_s) < NumValue(T_l) ||
+        throw(ArgumentError("$(nameof(typeof(p))) requires a solidus below the liquidus, T_s < T_l; got T_s = $(UnitValue(T_s)), T_l = $(UnitValue(T_l))"))
+    return nothing
+end
+
+function check_positive(p, name::Symbol, v::GeoUnit)
+    NumValue(v) > 0 ||
+        throw(ArgumentError("$(nameof(typeof(p))) requires $name > 0; got $name = $(UnitValue(v))"))
+    return nothing
+end
+
+function check_nonzero(p, name::Symbol, v::GeoUnit)
+    iszero(NumValue(v)) &&
+        throw(ArgumentError("$(nameof(typeof(p))) divides by $name and requires $name ≠ 0; got $name = $(UnitValue(v))"))
+    return nothing
+end
+
 # Caricchi  -------------------------------------------------------
 """
     MeltingParam_Caricchi()
@@ -52,6 +77,11 @@ b=23K,  a=800K , c=273.15K
 ```
 Which gives a reasonable fit to experimental data of granodioritic composition (Piwinskii and Wyllie, 1968):
 
+With `apply_bounds = true` (the default) ``\\phi_{melt}`` is confined to ``[0, 1]``. The formula never leaves
+this range, so `apply_bounds = false` gives the same values.
+
+The constructor throws an `ArgumentError` if `b` is zero.
+
 ![MeltParam_Carrichi](./assets/img/MeltingParam_Caricchi.png)
 
 References
@@ -63,6 +93,12 @@ References
     b::GeoUnit{T, U} = 23.0K
     c::GeoUnit{T, U} = 273.15K # shift from C to K
     apply_bounds::Bool = true
+
+    function MeltingParam_Caricchi{T, U}(a, b, c, apply_bounds) where {T, U}
+        p = new{T, U}(a, b, c, apply_bounds)
+        check_nonzero(p, :b, p.b)
+        return p
+    end
 end
 MeltingParam_Caricchi(args...) = promote_construct(MeltingParam_Caricchi, args...)
 
@@ -77,7 +113,11 @@ function (p::MeltingParam_Caricchi)(; T, kwargs...)
     Tc = precision_of(T)
     @unpack_val Tc a, b, c = p
     θ = (a - (T - c)) / b
-    return 1 / (1 + exp(θ))
+    ϕ = 1 / (1 + exp(θ))
+    if p.apply_bounds
+        ϕ = clamp(ϕ, Tc(0.0), Tc(1.0))
+    end
+    return ϕ
 end
 
 function compute_dϕdT(p::MeltingParam_Caricchi; T, kwargs...)
@@ -86,6 +126,11 @@ function compute_dϕdT(p::MeltingParam_Caricchi; T, kwargs...)
 
     _b = inv(b)
     dϕdT = exp((a + c - T) * _b) / (b * ((1 + exp((a + c - T) * _b))^2))
+
+    ϕ = 1 / (1 + exp((a + c - T) * _b))
+    if p.apply_bounds && (ϕ < 0 || ϕ > 1)
+        dϕdT = zero(dϕdT)
+    end
 
     return dϕdT
 end
@@ -123,6 +168,11 @@ Data for rhyolite are:
 a=3043.0,  b=-10552.0, c=12204.9, d = -4709.0
 ```
 
+With `apply_bounds = true` (the default) ``\\phi_{melt}`` is confined to ``[0, 1]``. The formula never leaves
+this range, so `apply_bounds = false` gives the same values.
+
+The constructor throws an `ArgumentError` if the temperature scale `Tchar`, by default 1000 K, is zero.
+
 ![MeltingParam_Smooth3rdOrder](./assets/img/MeltingParam_Melnik.png)
 Red: Rhyolite, Blue: Basalt
 
@@ -137,6 +187,12 @@ References
     T0::GeoUnit{T, U1} = 273.15K
     Tchar::GeoUnit{T, U1} = 1000K # normalization
     apply_bounds::Bool = true
+
+    function MeltingParam_Smooth3rdOrder{T, U, U1}(a, b, c, d, T0, Tchar, apply_bounds) where {T, U, U1}
+        p = new{T, U, U1}(a, b, c, d, T0, Tchar, apply_bounds)
+        check_nonzero(p, :Tchar, p.Tchar)
+        return p
+    end
 end
 function MeltingParam_Smooth3rdOrder(args...)
     return MeltingParam_Smooth3rdOrder(convert.(GeoUnit, args)...)
@@ -155,6 +211,9 @@ function (p::MeltingParam_Smooth3rdOrder)(; T, kwargs...)
     θ = min(evalpoly(x, (a, b, c, d)), Tc(200.0))
 
     ϕ = inv(1 + exp(θ))
+    if p.apply_bounds
+        ϕ = clamp(ϕ, Tc(0.0), Tc(1.0))
+    end
     return ϕ
 end
 
@@ -169,6 +228,11 @@ function compute_dϕdT(p::MeltingParam_Smooth3rdOrder; T, kwargs...)
         -exp(θ) *
         (1 / (1 + exp(θ))^2) *
         (b / Tchar + (3d * x^2) / Tchar + (2(T - T0) * c) / (Tchar^2))
+
+    ϕ = inv(1 + exp(θ))
+    if p.apply_bounds && (ϕ < 0 || ϕ > 1)
+        dϕdT = zero(dϕdT)
+    end
 
     return dϕdT
 end
@@ -193,7 +257,7 @@ Uses a 5th order polynomial to describe the melt fraction `phi` between solidus 
 ```math
     \\phi = 0  \\textrm{   if   } T<T_s
 ```
-Temperature `T` is in Kelvin.
+Temperature `T` is in Kelvin. The constructor throws an `ArgumentError` unless `T_s < T_l`.
 
 ![MeltingParam_5thOrder](./assets/img/MeltingParam_5thorder.png)
 
@@ -216,6 +280,12 @@ The default values are for a composite liquid-line-of-descent:
     T_s::GeoUnit{T, U} = 963.15K
     T_l::GeoUnit{T, U} = 1388.2K
     apply_bounds::Bool = true
+
+    function MeltingParam_5thOrder{T, U, U1, U2, U3, U4, U5, U6}(a, b, c, d, e, f, T_s, T_l, apply_bounds) where {T, U, U1, U2, U3, U4, U5, U6}
+        p = new{T, U, U1, U2, U3, U4, U5, U6}(a, b, c, d, e, f, T_s, T_l, apply_bounds)
+        check_solidus_below_liquidus(p)
+        return p
+    end
 end
 MeltingParam_5thOrder(args...) = promote_construct(MeltingParam_5thOrder, args...)
 
@@ -278,7 +348,7 @@ Uses a 4th order polynomial to describe the melt fraction `phi` between solidus 
 ```math
     \\phi = 0  \\textrm{   if   } T<T_s
 ```
-Temperature `T` is in Kelvin.
+Temperature `T` is in Kelvin. The constructor throws an `ArgumentError` unless `T_s < T_l`.
 
 ![MeltingParam_4thOrder](./assets/img/MeltingParam_4thorder.png)
 
@@ -298,6 +368,12 @@ The default values are for Tonalite experiments from Marxer and Ulmer (2019):
     T_s::GeoUnit{T, U} = 963.15K
     T_l::GeoUnit{T, U} = 1270.15K
     apply_bounds::Bool = true
+
+    function MeltingParam_4thOrder{T, U, U2, U3, U4, U5, U6}(b, c, d, e, f, T_s, T_l, apply_bounds) where {T, U, U2, U3, U4, U5, U6}
+        p = new{T, U, U2, U3, U4, U5, U6}(b, c, d, e, f, T_s, T_l, apply_bounds)
+        check_solidus_below_liquidus(p)
+        return p
+    end
 end
 MeltingParam_4thOrder(args...) = promote_construct(MeltingParam_4thOrder, args...)
 
@@ -368,7 +444,7 @@ Quadratic melt fraction parameterisation where melt fraction ``\\phi`` depends o
 ```math
     \\phi = 0.0 \\textrm{ if } T<T_s
 ```
-Temperature `T` is in Kelvin.
+Temperature `T` is in Kelvin. The constructor throws an `ArgumentError` unless `T_s < T_l`.
 
 ![MeltingParam_Quadratic](./assets/img/MeltingParam_Quadratic.png)
 
@@ -379,6 +455,12 @@ This was used, among others, in Tierney et al. (2016) Geology
     T_s::GeoUnit{T, U} = 963.15K
     T_l::GeoUnit{T, U} = 1273.15K
     apply_bounds::Bool = true
+
+    function MeltingParam_Quadratic{T, U}(T_s, T_l, apply_bounds) where {T, U}
+        p = new{T, U}(T_s, T_l, apply_bounds)
+        check_solidus_below_liquidus(p)
+        return p
+    end
 end
 MeltingParam_Quadratic(args...) = promote_construct(MeltingParam_Quadratic, args...)
 
@@ -438,14 +520,16 @@ Here, the fraction of molten and assimilated host rocks ``\\phi`` depends on the
 ```math
     \\phi = 1 - a \\left( e^{k(1-X)} - 1 \\right)  \\textrm{ if } X > 0.5
 ```
-The choice of ``k`` gives ``\\phi(1 - X) = 1 - \\phi(X)``, so ``\\phi = 0`` at ``T_s``, ``1/2`` at ``X = 1/2`` and ``1`` at ``T_l``, with ``\\phi`` and ``d\\phi/dT`` continuous for any ``a > 0``.
+The choice of ``k`` gives ``\\phi(1 - X) = 1 - \\phi(X)``, so ``\\phi = 0`` at ``T_s``, ``1/2`` at ``X = 1/2`` and ``1`` at ``T_l``, with ``\\phi`` continuous, and ``d\\phi/dT`` continuous between ``T_s`` and ``T_l``, for any ``a > 0``.
 ```math
     \\phi = 1.0 \\textrm{ if } T>T_l
 ```
 ```math
     \\phi = 0.0 \\textrm{ if } T<T_s
 ```
-Temperature `T` is in Kelvin.
+With `apply_bounds = true`, `compute_dϕdT` is 0 outside ``[T_s, T_l]`` and jumps to ``k a / (T_l - T_s)`` at both ends.
+
+Temperature `T` is in Kelvin. The constructor throws an `ArgumentError` unless `T_s < T_l` and `a > 0`.
 
 ![MeltingParam_Assimilation](./assets/img/MeltingParam_Assimilation.png)
 
@@ -465,6 +549,13 @@ References
     T_l::GeoUnit{T, U} = 1173.15K
     a::GeoUnit{T, U1} = 0.005NoUnits
     apply_bounds::Bool = true
+
+    function MeltingParam_Assimilation{T, U, U1}(T_s, T_l, a, apply_bounds) where {T, U, U1}
+        p = new{T, U, U1}(T_s, T_l, a, apply_bounds)
+        check_solidus_below_liquidus(p)
+        check_positive(p, :a, p.a)
+        return p
+    end
 end
 MeltingParam_Assimilation(args...) = promote_construct(MeltingParam_Assimilation, args...)
 
@@ -571,7 +662,8 @@ The resulting melt fraction ``\\phi`` is computed from the original melt fractio
 ```math
     \\phi =  \\phi_0 H_{sol} H_{liq} + 1.0 - H_{liq}
 ```
-The width of the smoothening zones is controlled by ``k_{sol}, k_{liq}`` (larger values = sharper boundary).
+The width of the smoothening zones is controlled by ``k_{sol}, k_{liq}`` (larger values = sharper boundary);
+the constructor throws an `ArgumentError` unless both are positive.
 
 This is important, as jumps in the derivative ``dϕ/dT`` can cause numerical instabilities in latent heat computations, which is prevented with this smoothening.
 
@@ -604,7 +696,16 @@ struct SmoothMelting{P, T, U} <: AbstractMeltingParam{T}
     p::P
     k_sol::GeoUnit{T, U}
     k_liq::GeoUnit{T, U}
+
+    function SmoothMelting{P, T, U}(p, k_sol, k_liq) where {P, T, U}
+        param = new{P, T, U}(p, k_sol, k_liq)
+        check_positive(param, :k_sol, param.k_sol)
+        check_positive(param, :k_liq, param.k_liq)
+        return param
+    end
 end
+SmoothMelting(p::P, k_sol::GeoUnit{T, U}, k_liq::GeoUnit{T, U}) where {P, T, U} =
+    SmoothMelting{P, T, U}(p, k_sol, k_liq)
 
 # Set default values:
 function SmoothMelting(; p = MeltingParam_4thOrder(), k_sol = 0.2 / K, k_liq = 0.2 / K)
@@ -702,7 +803,7 @@ missing clamp.
 The dimensionless polynomial coefficients are stored as plain `NTuple`s; only the
 reference scales `T0`, `Tref`, `Pref` are `GeoUnit`s, so the parameterisation
 nondimensionalizes. Dissolved contents `mH2O`, `mCO2` are dimensionless and pass
-through `args`.
+through `args`. The constructor throws an `ArgumentError` if `Tref` or `Pref` is zero.
 
 ![MeltingParam_Volatile](./assets/img/MeltingParam_Volatile.png)
 
@@ -730,7 +831,10 @@ struct MeltingParam_Volatile{T, U1, U2} <: AbstractMeltingParam{T}
         T = typeof(PrefU).types[1]
         U1 = typeof(T0U).types[2]
         U2 = typeof(PrefU).types[2]
-        return new{T, U1, U2}(T.(a_coeffs), T.(b_coeffs), T.(c_coeffs), T0U, TrefU, PrefU)
+        p = new{T, U1, U2}(T.(a_coeffs), T.(b_coeffs), T.(c_coeffs), T0U, TrefU, PrefU)
+        check_nonzero(p, :Tref, p.Tref)
+        check_nonzero(p, :Pref, p.Pref)
+        return p
     end
     MeltingParam_Volatile(a_coeffs, b_coeffs, c_coeffs, T0, Tref, Pref) =
         MeltingParam_Volatile(; a_coeffs, b_coeffs, c_coeffs, T0, Tref, Pref)
@@ -806,6 +910,8 @@ Both clamps are the physically sensible reading, but the value is still an
 extrapolation past the fit's calibration, not a measurement — no warning is
 raised when this triggers.
 
+The constructor throws an `ArgumentError` if `Tref` or `Pref` is zero.
+
 # References
 - Scholz, K., Townsend, M., Huber, C., Troch, J., Bachmann, O., Coonin, A.N. (2023), Investigating the impact of an exsolved H2O-CO2 phase on magma chamber growth and longevity: A thermomechanical model, G-cubed 24, e2023GC011151, https://doi.org/10.1029/2023GC011151 (Eq. 14-16, mafic crystallinity-temperature curve)
 - Degruyter, W., Huber, C. (2014), A model for the eruption frequency of upper crustal silicic magma chambers, EPSL 403, 117-130, https://doi.org/10.1016/j.epsl.2014.06.047
@@ -828,7 +934,10 @@ struct MeltingParam_MaficVolatile{T, U1, U2} <: AbstractMeltingParam{T}
         T = typeof(PrefU).types[1]
         U1 = typeof(T0U).types[2]
         U2 = typeof(PrefU).types[2]
-        return new{T, U1, U2}(T.(a_coeffs), T.(b_coeffs), T0U, TrefU, PrefU)
+        p = new{T, U1, U2}(T.(a_coeffs), T.(b_coeffs), T0U, TrefU, PrefU)
+        check_nonzero(p, :Tref, p.Tref)
+        check_nonzero(p, :Pref, p.Pref)
+        return p
     end
     MeltingParam_MaficVolatile(a_coeffs, b_coeffs, T0, Tref, Pref) =
         MeltingParam_MaficVolatile(; a_coeffs, b_coeffs, T0, Tref, Pref)
