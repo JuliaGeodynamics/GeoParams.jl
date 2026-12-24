@@ -9,8 +9,9 @@ public import Mathlib.Analysis.SpecialFunctions.Sqrt
 
 Specification of the constructor check, the cohesion softening, the cap geometry and the branch
 test of the yield function of `DruckerPragerCap` in `src/Plasticity/DruckerPragerCap.jl`. The values
-of the yield function and the flow potential are not modeled. Not covered for that reason: "With
-`pT` at the apex [...] the law is Drucker-Prager", of which `cap_at_apex` proves only the geometry.
+of the yield function and the flow potential are modeled in
+`GeoParamsSpec.Plasticity.DruckerPragerCapYield`. Here `cap_at_apex` proves the geometry of "With `pT`
+at the apex the cap vanishes and the law is Drucker-Prager".
 
 In the plane of pressure `P` and stress invariant `τII`, the yield surface is the line
 `τII = k P + c` with `k = sin ϕ` and `c = C cos ϕ`, closed by a circle of center `(py, 0)` and
@@ -91,7 +92,9 @@ variable {sinϕ cosϕ sinψ C pT : ℝ}
 
 /-- Conditions that the constructor enforces: "`pT ≤ 0` and `C cos(ϕ) + pT sin(ϕ) ≥ 0`". Julia
 admits a rounding error in the second condition, and also requires `0 ≤ ϕ < 90` in degrees, finite
-values, and the second condition at the friction angles that a softening law of GeoParams gives. -/
+values, and the second condition at the friction angles that a softening law of GeoParams gives. The
+further condition `sin(Ψ) > sin(ϕ) - √(1 + sin(ϕ)²)`, under which `Rf` is positive, is not part of
+this definition, so the theorems also hold without it. -/
 abbrev ValidCap (sinϕ cosϕ C pT : ℝ) : Prop := pT ≤ 0 ∧ 0 ≤ C * cosϕ + pT * sinϕ
 
 /-- `cos α` for `tan α = k`. -/
