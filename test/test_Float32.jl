@@ -443,6 +443,31 @@ end
             Float32(dεII_dτII(law, 1.0; T = 800.0, P = 1.0e9))
     end
 
+    @testset "melt viscosities above the Float32 range" begin
+        # viscosities of 3e39 and 1e45 Pa s, with stresses and strain rates that Float32 holds
+        for (a, T) in ((LinearMeltViscosity(), 580.0), (GiordanoMeltViscosity(), 600.0))
+            T32 = Float32(T)
+            ε, τ = compute_εII(a, 1.0e9; T), compute_τII(a, 1.0e-15; T)
+            for (f, x, y) in ((compute_εII, 1.0f9, ε), (compute_τII, 1.0f-15, τ))
+                y32 = f(a, x; T = T32)
+                @test y32 isa Float32
+                @test y32 ≈ y rtol = RTOL[Float32]
+                d = ForwardDiff.derivative(t -> f(a, x; T = t), T32)
+                @test d isa Float32
+                @test d ≈ ForwardDiff.derivative(t -> f(a, Float64(x); T = t), T) rtol = RTOL[Float32]
+            end
+        end
+        # the state sets the precision, not the temperature
+        for a in (LinearMeltViscosity(), GiordanoMeltViscosity())
+            for f in (compute_εII, compute_τII, dεII_dτII, dτII_dεII)
+                @test f(a, 1.0f0; T = 1300.0) isa Float32
+                @test f(a, 1.0; T = 1300.0f0) isa Float64
+            end
+        end
+        a = GiordanoMeltViscosity()
+        @test compute_εII(a, 1.0f6Pa; T = 1300.0f0K, mH2O = 0.02f0) isa GeoParams.Unitful.Quantity{Float32}
+    end
+
     @testset "unitful input to property and creep laws" begin
         lv = LinearViscous(η = 1.0e20Pa * s)
         @test dεII_dτII(lv, 1.0e6Pa) == 5.0e-21 / (Pa * s)

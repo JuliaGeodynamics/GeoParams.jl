@@ -22,7 +22,7 @@ import GeoParams: ntuple_idx
 
     x = LinearMeltViscosity()
     @test isbits(x)
-    @test param_info(x).Equation === L"$\tau_{ij} = 2 \eta  \dot{\varepsilon}_{ij}; \eta=10^{A + \frac{B}{T-T_0}}$"
+    @test param_info(x).Equation === L"$\tau_{ij} = 2 \eta  \dot{\varepsilon}_{ij}; \eta=\eta_0 10^{A + \frac{B}{T - T_0}}$"
     @test sprint(show, x) == "Linear melt viscosity: η=1.0 Pa s * 10^(-9.6012 + (13374.0 K / (T - 307.8043 K)))"
 
     x = ViscosityPartialMelt_Costa_etal_2009()
@@ -32,7 +32,7 @@ import GeoParams: ntuple_idx
 
     x = GiordanoMeltViscosity()
     @test isbits(x)
-    @test param_info(x).Equation === L"$\tau_{ij} = 2 \eta  \dot{\varepsilon}_{ij}; \eta=10^{(AT + BT \over (T - CT))}$"
+    @test param_info(x).Equation === L"$\tau_{ij} = 2 \eta  \dot{\varepsilon}_{ij}; \eta=\eta_0 10^{AT + \frac{BT}{T - CT}}$"
     @test sprint(show, x) == "GiordanoMeltViscosity: η= 1.0 Pa s * 10^(AT + BT / (T - CT)) with Oxide Comp (50.42, 1.53, 15.13, 9.81, 7.76, 11.35, 2.83, 0.14, 1.0)"
 
     x = HerschelBulkley()
@@ -679,6 +679,44 @@ import GeoParams: ntuple_idx
         @test ViscosityPartialMelt_Costa_etal_2009(LinearMeltViscosity(), 1.0 / s) isa AbstractCreepLaw
     end
 
+    @testset "constructors of melt viscosities" begin
+        for (kw, msg) in (
+                    ((; η0 = 0Pas), "requires a finite η0 > 0; got η0 = 0.0 Pa s"),
+                    ((; η0 = -1Pas), "requires a finite η0 > 0"),
+                    ((; η0 = Inf * Pas), "requires a finite η0 > 0"),
+                ), Law in (LinearMeltViscosity, GiordanoMeltViscosity)
+            @test_throws ArgumentError Law(; kw...)
+            @test_throws msg Law(; kw...)
+        end
+        @test_throws "requires a finite A" LinearMeltViscosity(; A = NaN)
+        @test_throws "requires a finite B" LinearMeltViscosity(; B = Inf * K)
+        @test_throws "requires a finite T0" LinearMeltViscosity(; T0 = NaN * K)
+        @test_throws "requires a finite η0 > 0" LinearMeltViscosity(-9.6, 1.3e4K, 300.0K, 0.0Pas)
+        @test_throws "requires a finite AT" GiordanoMeltViscosity(; AT = NaN)
+
+        dry = (50.42, 1.53, 15.13, 9.81, 7.76, 11.35, 2.83, 0.14)
+        for oxd_wt in (
+                (-5.0, dry[2:8]..., 1.0), (NaN, dry[2:8]..., 1.0), (dry..., -1.0), (dry..., 100.5),
+                ntuple(_ -> 0.0, 9), (ntuple(_ -> 0.0, 8)..., 5.0), dry, collect((dry..., 1.0)),
+            )
+            @test_throws ArgumentError GiordanoMeltViscosity(; oxd_wt)
+            @test_throws "oxd_wt" GiordanoMeltViscosity(; oxd_wt)
+        end
+        @test_throws "MW" GiordanoMeltViscosity(; MW = ntuple(_ -> 0.0, 9))
+
+        # concentrations may be integers
+        ints = (50, 1, 15, 10, 8, 11, 3, 0, 1)
+        g = GiordanoMeltViscosity(; oxd_wt = ints)
+        @test g.oxd_wt === Float64.(ints)
+        @test isbits(g)
+        @test g === GiordanoMeltViscosity(; oxd_wt = Float64.(ints))
+        @test GiordanoMeltViscosity(; oxd_wt = (50, 1.0, ints[3:9]...)) === g
+        # the first eight oxides are normalized
+        scaled = GiordanoMeltViscosity(; oxd_wt = (2 .* dry..., 1.0))
+        @test NumValue(scaled.BT) ≈ NumValue(GiordanoMeltViscosity().BT)
+        @test NumValue(scaled.CT) ≈ NumValue(GiordanoMeltViscosity().CT)
+    end
+
     @testset "constructors of the partial melt viscosity" begin
         Costa = ViscosityPartialMelt_Costa_etal_2009
         for melt in (LinearMeltViscosity(), GiordanoMeltViscosity(), LinearViscous())
@@ -690,6 +728,53 @@ import GeoParams: ntuple_idx
         @test_throws MethodError Costa(melt, 1.0 / s, 2.0)
         @test_throws MethodError Costa(1.0 / s)
         @test_throws MethodError Costa(1.0 / s, melt)
+    end
+
+    @testset "units of melt viscosities" begin
+        for a in (LinearMeltViscosity(), GiordanoMeltViscosity())
+            τ, ε̇, T = 1.0e6, 1.0e-5, 1273.15
+            for (f, x, u, v) in (
+                    (compute_εII, τ, Pa, s^-1), (compute_τII, ε̇, s^-1, Pa),
+                    (dεII_dτII, τ, Pa, Pa^-1 * s^-1), (dτII_dεII, ε̇, s^-1, Pa * s),
+                )
+                ref = f(a, x; T)
+                @test ref isa Float64
+                for Tq in (T * K, 1000.0C)
+                    # a temperature with a unit goes with states with and without one
+                    @test f(a, x; T = Tq) ≈ ref
+                    @test f(a, x * u; T = Tq) ≈ ref * v
+                    @test unit(f(a, x * u; T = Tq)) == v
+                end
+                @test_throws GeoParams.Unitful.DimensionError f(a, x * u; T)
+            end
+            @test unit(compute_εII(a, 1.0MPa; T = T * K)) == s^-1
+            @test unit(dεII_dτII(a, 1.0MPa; T = T * K)) == Pa^-1 * s^-1
+        end
+    end
+
+    @testset "melt water content per element" begin
+        a = GiordanoMeltViscosity()
+        x, T, mH2O = [1.0e6, 2.0e6, 3.0e6], [1200.0, 1300.0, 1400.0], [0.0, 0.01, 0.05]
+        out = similar(x)
+        compute_εII!(out, a, x; T, mH2O)
+        @test out == [compute_εII(a, x[i]; T = T[i], mH2O = mH2O[i]) for i in eachindex(x)]
+        compute_τII!(out, a, x; T = 1200.0, mH2O)
+        @test out == [compute_τII(a, x[i]; T = 1200.0, mH2O = mH2O[i]) for i in eachindex(x)]
+    end
+
+    @testset "derivatives of melt viscosities" begin
+        D = ForwardDiff.derivative
+        for a in (LinearMeltViscosity(), GiordanoMeltViscosity()), T in (700.0, 1273.0, 1600.0)
+            @test D(τ -> compute_εII(a, τ; T), 1.0e6) ≈ dεII_dτII(a, 1.0e6; T)
+            @test D(ε -> compute_τII(a, ε; T), 1.0e-5) ≈ dτII_dεII(a, 1.0e-5; T)
+            @test compute_εII(a, compute_τII(a, 1.0e-5; T); T) ≈ 1.0e-5
+            B, T0 = a isa LinearMeltViscosity ? (a.B, a.T0) : (a.BT, a.CT)
+            @test D(t -> log(compute_τII(a, 1.0; T = t)), T) ≈ -log(10) * NumValue(B) / (T - NumValue(T0))^2
+        end
+        # at the stored water content, where BT and CT are not recomputed for plain numbers
+        a = GiordanoMeltViscosity()
+        f(w) = compute_τII(a, 1.0; T = 1273.0, mH2O = w)
+        @test D(f, 0.01) ≈ (f(0.01 + 1.0e-6) - f(0.01 - 1.0e-6)) / 2.0e-6 rtol = 1.0e-6
     end
 
     @testset "Creep-law apparatus correction factors" begin

@@ -62,4 +62,18 @@ import GeoParams.Dislocation
         @test main2(Tv, ε̇ii, η) == 0
     end
 
+    @testset "melt viscosities" begin
+        function allocated(law, τ, T, mH2O)
+            f() = compute_εII(law, τ; T, mH2O) + compute_τII(law, τ; T, mH2O) +
+                dεII_dτII(law, τ; T, mH2O) + dτII_dεII(law, τ; T, mH2O)
+            f()
+            return @allocated f()
+        end
+        # at 600 K the Float32 results are recomputed in Float64
+        for law in (LinearMeltViscosity(), GiordanoMeltViscosity()), F in (Float64, Float32), T in (600, 1273)
+            allocated(law, F(1.0e6), F(T), F(0.03))
+            @test allocated(law, F(1.0e6), F(T), F(0.03)) == 0
+        end
+    end
+
 end
