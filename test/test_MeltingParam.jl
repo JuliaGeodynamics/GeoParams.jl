@@ -387,6 +387,24 @@ using LaTeXStrings
         @test ϕ isa AbstractArray
     end
 
+    # The solidus lies above the liquidus, and T between them satisfies both T > T_l and T < T_s.
+    @testset "refuted: meltfraction-bounds-agree-any-order" begin
+        T_s, T_l, args = 1300.0K, 1000.0K, (; T = 1100.0)
+        laws = (
+            MeltingParam_Quadratic(; T_s, T_l), MeltingParam_Assimilation(; T_s, T_l),
+            MeltingParam_4thOrder(; T_s, T_l), MeltingParam_5thOrder(; T_s, T_l),
+        )
+        ϕ = map(p -> compute_meltfraction(p, args), laws)
+        @test_broken all(==(first(ϕ)), ϕ)
+    end
+
+    # The docstring of MeltingParam_5thOrder documents the decrease.
+    @testset "refuted: meltfraction-poly5-monotone" begin
+        p = MeltingParam_5thOrder()
+        @test compute_meltfraction(p, (; T = 1330.0)) < compute_meltfraction(p, (; T = 1300.0))
+        @test compute_dϕdT(p, (; T = 1315.0)) < 0
+    end
+
     @testset "Vector_MeltingParam" begin
         vm = Vector_MeltingParam(ϕ = fill(0.3, 10))
         @test param_info(vm) isa MaterialParamsInfo
