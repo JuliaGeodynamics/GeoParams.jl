@@ -230,11 +230,12 @@ Tri-dimensional rotation of the elastic stress where τ is in the Voig notation 
 @inline Base.@propagate_inbounds function rotate_elastic_stress3D(ωi, τ, dt)
     # vorticity
     ω = √(sum(x^2 for x in ωi))
-    iszero(ω) && return SVector(τ)
-    # unit rotation axis
-    n = SVector{3}(inv(ω) * ωi[i] for i in 1:3)
     # integrate rotation angle
     θ = dt * ω / 2
+    # `one(θ)` gives both branches the promoted element type
+    iszero(ω) && return SVector{6}(τ) * one(θ)
+    # unit rotation axis
+    n = SVector{3}(inv(ω) * ωi[i] for i in 1:3)
     # Euler Rodrigues rotation matrix
     R = rodrigues_euler(θ, n)
     # rotate tensor

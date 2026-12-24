@@ -181,6 +181,14 @@ end
     @test eltype(@inferred GeoParams.rotate_elastic_stress3D((0.5f0, -0.4f0, 0.2f0), τ32, 1.0f-3)) == Float32
     @test eltype(@inferred GeoParams.rotate_elastic_stress3D((0.0f0, 0.0f0, 0.0f0), τ32, 1.0f-3)) == Float32
 
+    # With inputs of different precisions, both vorticity branches return the promoted one.
+    for ω in ((0.0, 0.0, 0.0), (0.5, -0.4, 0.2)), dt in (1.0f0, 1.0)
+        @test eltype(@inferred GeoParams.rotate_elastic_stress3D(ω, τ32, dt)) == Float64
+        @test eltype(@inferred GeoParams.rotate_elastic_stress3D(Float32.(ω), τ32, dt)) == typeof(dt)
+    end
+    # A `Vector` is rotated for every vorticity.
+    @test GeoParams.rotate_elastic_stress3D([0.0, 0.0, 0.0], collect(τ0), dt) == collect(τ0)
+
     # Both rotations reproduce the Jaumann update τ ← R τ Rᵀ with R = exp(W dt) and
     # W = ½(∇v − ∇vᵀ), for a velocity field v = (γ y, 0, 0).
     γ, dt = 0.2, 1.0
