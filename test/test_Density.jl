@@ -752,3 +752,32 @@ end
         @test (@inferred compute_density(phases, ratios, plain)) ≈ ustrip(ρ)
     end
 end
+
+@testset "BubbleFlow_Density evaluates the gas law only for free gas" begin
+    melt = PT_Density(; ρ0 = 2200kg / m^3)
+    f(law) = (P, T) -> compute_density(law, (; P, T))
+    # At these states the gas densities are zero and NaN.
+    for (gas, c0, P, T) in ((IdealGas_Density(), 0.0, 0.0, 1200.0), (HalbachChatterjee_Density(), 0.05, 1.0e9, 0.0))
+        law = BubbleFlow_Density(; ρmelt = melt, ρgas = gas, c0)
+        @test (@inferred f(law)(P, T)) == compute_density(melt, (; P, T))
+        @test f(law)(P * Pa, T * K) ≈ compute_density(melt, (; P, T)) * kg / m^3
+        @test f(law)(Float32(P), Float32(T)) isa Float32
+        @test (@inferred derivative(P -> f(law)(P, T), P)) ≈ 2200 * 1.0e-9
+    end
+    # One type below and above the cutoff, also if only one sub-law depends on the state
+    for gas in (ConstantDensity(; ρ = 1kg / m^3), IdealGas_Density(), HalbachChatterjee_Density()),
+            ρmelt in (ConstantDensity(; ρ = 2200kg / m^3), melt), P in (1.0e7, 1.0e9)
+
+        law = BubbleFlow_Density(; ρmelt, ρgas = gas, c0 = 0.05)
+        @test (@inferred derivative(P -> f(law)(P, 1200.0), P)) >= 0
+        @test (@inferred derivative(T -> f(law)(P, T), 1200.0)) <= 0
+        alloc(law, args) = @allocated compute_density(law, args)
+        alloc(law, (; P, T = 1200.0))
+        @test alloc(law, (; P, T = 1200.0)) == 0
+    end
+    # Without solubility the density does not depend on the pressure, also at P = 0.
+    insoluble = BubbleFlow_Density(; c0 = 0.05, a = 0.0Pa^(-1 // 2))
+    for P in (0.0, 1.0e7)
+        @test (@inferred derivative(P -> f(insoluble)(P, 1200.0), P)) == 0
+    end
+end

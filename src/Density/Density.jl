@@ -61,6 +61,13 @@ function check_fraction(p, names::Vararg{Symbol})
     return nothing
 end
 
+# Zero density of the type that a law gives for the pressure and temperature in `args`, which is a
+# dual number if one of them is. `ρ` sets the precision and the unit.
+@inline function zero_density(ρ, args)
+    Tc = precision_of(ρ)
+    return zero(ρ) * convert_precision(Tc, one(get(args, :P, 0))) * convert_precision(Tc, one(get(args, :T, 0)))
+end
+
 export compute_density, # calculation routines
     compute_density!, # in place calculation
     compute_density_ratio,
@@ -338,7 +345,8 @@ c =
 Possible values for a are 3.2e-6-6.4e-6Pa``^{-1/2}`` where the lower value corresponds to mafic magmas at rather large pressures (400-600MPa) and the higher value to felsic magmas at low pressures (0 to 100-200MPa) (after Slezin (2003))
 
 `ρmelt` and `ρgas` receive the same arguments as the mixture, so an equation of state is evaluated at its `P` and
-`T`. Both densities must be positive there; [`IdealGas_Density`](@ref) is zero at `P = 0`.
+`T`. Both densities must be positive there. `ρgas` is only evaluated if there is free gas, `c < c0`: from the cutoff
+on the density is that of the melt, whatever the gas law returns.
 
 The law is stated for `P ≥ 0`. `a` must not be negative; with `a = 0` all volatiles are free gas at any pressure.
 A call with a plain number for `P` uses the stored value of `a` as given, so `a` must then be in SI units
@@ -393,18 +401,22 @@ end
     Tc = precision_of(P)
     args = (; P, kwargs...)
     ρmelt = compute_density(rho.ρmelt, args)
-    ρgas = compute_density(rho.ρgas, args)
     @unpack_like P Tc c0, a = rho
 
-    cutoff = c0^2 / a^2
-
-    if P < cutoff
+    if iszero(a)
+        c = zero(c0)   # the cutoff is infinite, and the slope of a * sqrt(P) at P = 0 would be NaN
+    elseif P < c0^2 / a^2
         c = a * sqrt(abs(P))
     else
         c = c0
     end
 
-    return inv((c0 - c) / ρgas + (1 - (c0 - c)) / ρmelt)
+    # Without free gas the density must not depend on ρgas, which can be zero or NaN at this state.
+    # The typed zero gives all branches one type when P or T is a dual number.
+    ρ0 = zero_density(ρmelt, args)
+    iszero(c0 - c) && return ρmelt + ρ0
+    ρgas = compute_density(rho.ρgas, args)
+    return inv((c0 - c) / ρgas + (1 - (c0 - c)) / ρmelt) + ρ0
 end
 
 @inline (s::BubbleFlow_Density)(args) = s(; args...)
@@ -798,9 +810,7 @@ end
     # must not depend on ρgas's domain restrictions (RedlichKwong_Density and
     # HalbachChatterjee_Density return NaN for P ≤ 0, IdealGas_Density for P = T = 0).
     # The typed zero gives both branches one type when P or T is a dual number.
-    args = values(kwargs)
-    Tc = precision_of(ρmelt)
-    ρ0 = zero(ρmelt) * convert_precision(Tc, one(get(args, :P, 0))) * convert_precision(Tc, one(get(args, :T, 0)))
+    ρ0 = zero_density(ρmelt, values(kwargs))
     ρgas = iszero(ϕ_gas) ? ρ0 : compute_density(rho.ρgas, kwargs) + ρ0
     ϕ_m = 1 - ϕ_x - ϕ_gas
     return @muladd ϕ_m * ρmelt + ϕ_gas * ρgas + ϕ_x * ρsolid
