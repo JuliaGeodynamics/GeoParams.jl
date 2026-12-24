@@ -8,6 +8,7 @@ using ..Units
 import ..Units: isDimensional
 using GeoParams: AbstractMaterialParam, AbstractConstitutiveLaw, AbstractComposite
 import GeoParams: param_info, fastpow, pow_check, retry_wider, _needs_wider, nphase, phase_not_found, ntuple_idx, argument_at, each_argument_index, @print, @pow, ptr2string
+import GeoParams: _plain, throw_parameter, require_positive, require_nonnegative, require_finite
 import GeoParams: second_invariant, second_invariant_staggered, doubledot, value_and_partial, @extractors, add_extractor_functions
 using BibTeX
 using ..MaterialParameters: MaterialParamsInfo

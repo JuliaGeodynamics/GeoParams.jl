@@ -6,7 +6,8 @@ export PeierlsCreep,
 
 # Peierls Creep ------------------------------------------------
 """
-    PeierlsCreep(n = 1.0NoUnits, r = 0.0NoUnits, A = 1.5MPa/s, E = 476.0kJ/mol, V = 6e-6m^3/mol, apparatus = AxialCompression )
+    PeierlsCreep(; n = 1.0NoUnits, q = 2.0NoUnits, o = 1.0NoUnits, TauP = 8.5e9Pa, A = 5.7e11/s, E = 476.0e3J/mol,
+                 R = 8.3145J/mol/K, Apparatus = AxialCompression)
 
 Defines the flow law parameter of a peierls creep law.
 
@@ -15,17 +16,23 @@ The peierls creep law, as used by experimentalists, is given by
     \\dot{\\gamma} = A \\exp{\\left( -\\frac{E}{RT} \\left( 1 - \\left( \\frac{\\sigma_d}{\\sigma_p} \\right) ^o \\right)^q\\right)}
 ```
 where
-- ``n`` is the power law exponent
+- ``n`` is a power law exponent, which this law does not use
 - ``q`` is the stress relation exponent
 - ``o`` is the stress relation exponent (normally called p)
-- ``r`` is the exponent of fugacity dependence
-- ``A`` is a pre-exponential factor ``[\\mathrm{MPa}^{-n}s^{-1}]`` (if manually defined, ``n`` must be either pre-defined or substituted)
+- ``A`` is a pre-exponential factor ``[\\mathrm{s}^{-1}]``
 - ``E`` is the activation energy ``\\mathrm{[kJ/mol]}``
-- ``V`` is the activation volume ``\\mathrm{[m^3/mol]}``
 - ``\\dot{\\gamma}`` is the strain rate ``\\mathrm{[1/s]}``
-- ``\\sigma_\\mathrm{p}`` is the peierls stress ``\\mathrm{[MPa]}``
+- ``\\sigma_\\mathrm{p}`` is the Peierls stress ``\\mathrm{[MPa]}``
 - ``\\sigma_\\mathrm{d}`` is the differential stress ``\\mathrm{[MPa]}`` which are converted into second invariants using the `Apparatus` variable that can be
 either `AxialCompression`, `SimpleShear` or `Invariant`. If the flow law parameters are already given as a function of second invariants, choose `Apparatus=Invariant`.
+
+The formula describes stresses ``0 ≤ \\sigma_d ≤ \\sigma_p``, where the strain rate increases with stress from
+``A e^{-E/RT}`` to ``A`` and `compute_τII` inverts `compute_εII`. It is evaluated as it stands outside that range:
+above ``\\sigma_p`` the strain rate decreases with stress for ``q = 2`` and a non-integer ``q`` throws a
+`DomainError`; for strain rates below ``A e^{-E/RT}`` no stress gives that rate, and `compute_τII` returns a
+negative stress for ``o = 1`` and a positive stress of a higher strain rate for ``o = 1/2``, ``q = 2``.
+
+The constructor throws an `ArgumentError` unless `q`, `o`, `TauP`, `A`, `E` and `R` are finite and positive.
 
 # Example
 ```jldoctest
@@ -76,9 +83,11 @@ struct PeierlsCreep{T, U1, U2, U3, U4, U5} <: AbstractCreepLaw{T}
         U5 = typeof(RU).types[2]
         name = pointer(ptr2string(Name))
         # Create struct
-        return new{T, U1, U2, U3, U4, U5}(
+        p = new{T, U1, U2, U3, U4, U5}(
             name, nU, qU, oU, TauPU, AU, EU, RU, Int8(Apparatus), FT, FE
         )
+        require_positive(p, :q, :o, :TauP, :A, :E, :R)
+        return p
     end
 
     function PeierlsCreep(Name, n, q, o, TauP, A, E, R, Apparatus, FT, FE)
@@ -98,7 +107,7 @@ function remove_tensor_correction(s::PeierlsCreep)
     name = ptr2string(s.Name)
 
     return PeierlsCreep(;
-        Name = name, n = s.n, q = s.q, o = s.o, TauP = s.TauP, A = s.A, E = s.E, Apparatus = Invariant
+        Name = name, n = s.n, q = s.q, o = s.o, TauP = s.TauP, A = s.A, E = s.E, R = s.R, Apparatus = Invariant
     )
 end
 
@@ -122,13 +131,18 @@ end
         a::PeierlsCreep, TauII; T = one(precision(a)), args...
     )
     Tc = precision_of(TauII)
-    T = convert_precision(Tc, T)
+    Tk = convert_precision(Tc, T)
     @unpack_val Tc n, q, o, TauP, A, E, R = a
     FT, FE = convert_precision(Tc, a.FT), convert_precision(Tc, a.FE)
 
-    ε = @pow (A * exp(-(E / (R * T)) * ((1 - ((FT * TauII) / TauP)^o)^q))) / FE
-
-    return ε
+    arrhenius = @pow exp(-(E / (R * Tk)) * ((1 - ((FT * TauII) / TauP)^o)^q))
+    ε = A * arrhenius / FE
+    # The strain rate is positive at any stress, zero included, so a zero result is an underflow.
+    # `one(TauII)` says so to `retry_wider`, which takes a zero result at a zero argument as exact.
+    _needs_wider(ε, one(TauII), arrhenius) || return ε
+    return retry_wider(ε, one(TauII), arrhenius) do u
+        compute_εII(a, u * TauII; T, args...)
+    end
 end
 
 @inline function compute_εII(a::PeierlsCreep, TauII::Quantity; T = 1K, args...)
@@ -307,10 +321,11 @@ function Transform_PeierlsCreep(p::AbstractCreepLaw{T}) where {T}
     A_Pa = uconvert(s^(-1), Value(p.A))
     E_J = uconvert(J / mol, Value(p.E))
 
+    R = uconvert(J / mol / K, Value(p.R))
     Apparatus = p.Apparatus
 
     # args from database
-    args = (Name = p.Name, n = n, q = q, o = o, TauP = TauP, A = A_Pa, E = E_J, Apparatus = Apparatus)
+    args = (Name = p.Name, n = n, q = q, o = o, TauP = TauP, A = A_Pa, E = E_J, R = R, Apparatus = Apparatus)
 
     return PeierlsCreep(; args...)
 end
@@ -327,10 +342,11 @@ function Transform_PeierlsCreep(p::AbstractCreepLaw{T}, kwargs::NamedTuple) wher
 
     A_Pa = uconvert(s^(-1), Value(A_new))
     E_J = uconvert(J / mol, E_new)
+    R = uconvert(J / mol / K, Value(p.R))
     Apparatus = p.Apparatus
 
     # args from database
-    args = (Name = p.Name, n = n_new, q = q_new, o = o_new, TauP = TauP_new, A = A_Pa, E = E_J, Apparatus = Apparatus)
+    args = (Name = p.Name, n = n_new, q = q_new, o = o_new, TauP = TauP_new, A = A_Pa, E = E_J, R = R, Apparatus = Apparatus)
 
     return PeierlsCreep(; args...)
 end

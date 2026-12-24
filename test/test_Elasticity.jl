@@ -234,3 +234,44 @@ import GeoParams.Dislocation
     end
 
 end
+
+@testset "Elastic parameter checks" begin
+    for (kw, msg) in (
+            ((; Kb = 1.0e10, ν = 0.5), "requires G > 0; got G = 0.0 Pa"),
+            ((; G = 0.0, ν = 0.2), "requires G > 0"),
+            ((; G = NaN, ν = 0.2), "requires G > 0"),
+            ((; Kb = 0.0, G = 1.0e10), "requires"),
+            ((; G = 1.0e10, ν = -1.0), "requires -1 < ν ≤ 1/2; got ν = -1.0"),
+            ((; Kb = 1.0e10, ν = -1.0), "requires -1 < ν ≤ 1/2"),
+            ((; E = 1.0e10, ν = 0.7), "requires -1 < ν ≤ 1/2; got ν = 0.7"),
+        )
+        @test_throws ArgumentError SetConstantElasticity(; kw...)
+        @test_throws msg SetConstantElasticity(; kw...)
+    end
+    @test_throws "requires Kb > 0" ConstantElasticity(; G = 1.0e10Pa, Kb = -1.0Pa)
+
+    # incompressible limit, reached from each pair that allows it
+    for el in (
+            SetConstantElasticity(; G = 1.0e10, ν = 0.5), SetConstantElasticity(; E = 3.0e10, ν = 0.5),
+            SetConstantElasticity(; G = 1.0e10, Kb = Inf),
+        )
+        @test NumValue(el.G) ≈ 1.0e10
+        @test NumValue(el.E) ≈ 3.0e10
+        @test NumValue(el.ν) == 0.5
+        @test NumValue(el.Kb) == Inf
+        @test !isvolumetric(el)
+    end
+
+    # moduli in different units
+    el = SetConstantElasticity(; Kb = 100GPa, G = 3.0e10Pa)
+    @test Value(el.Kb) ≈ 1.0e11Pa
+    @test Value(el.E) ≈ Value(SetConstantElasticity(; Kb = 1.0e11, G = 3.0e10).E)
+end
+
+@testset "Elastic strain rates of a material phase" begin
+    el = SetConstantElasticity(; G = 3.0e10, ν = 0.25)
+    phase = SetMaterialParams(; Elasticity = el)
+    args = (; τII = 2.0e7, τII_old = 1.5e7, P = 1.0e7, P_old = 5.0e6, dt = 1.0e6)
+    @test compute_εII(phase, args) == compute_εII(el, 2.0e7; τII_old = 1.5e7, dt = 1.0e6)
+    @test compute_εvol(phase, args) == compute_εvol(el, 1.0e7; P_old = 5.0e6, dt = 1.0e6)
+end

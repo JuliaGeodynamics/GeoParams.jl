@@ -6,26 +6,31 @@ export NonLinearPeierlsCreep,
 
 # NonLinearPeierls Creep ------------------------------------------------
 """
-    NonLinearPeierlsCreep(n = 1.0NoUnits, r = 0.0NoUnits, A = 1.5MPa/s, E = 476.0kJ/mol, V = 6e-6m^3/mol, apparatus = AxialCompression )
+    NonLinearPeierlsCreep(; n = 2NoUnits, q = 1.0NoUnits, o = 0.5NoUnits, TauP = 8.5e9Pa, A = 0.57Pa^(-n)/s, E = 476.0e3J/mol,
+                          R = 8.3145J/mol/K, Apparatus = AxialCompression)
 
 Defines the flow law parameter of a non linear peierls creep law.
 
 The non linear peierls creep law, as used by experimentalists, is given by
 ```math
-    \\dot{\\gamma} = A \\sigma_d \\exp{\\left( -\\frac{E}{RT} \\left( 1 - \\left( \\frac{\\sigma_d}{\\sigma_p} \\right) ^o \\right)^q\\right)}
+    \\dot{\\gamma} = A \\sigma_d^n \\exp{\\left( -\\frac{E}{RT} \\left( 1 - \\left( \\frac{\\sigma_d}{\\sigma_p} \\right) ^o \\right)^q\\right)}
 ```
 where
 - ``n`` is the power law exponent
 - ``q`` is the stress relation exponent
 - ``o`` is the stress relation exponent (normally called p)
-- ``r`` is the exponent of fugacity dependence
 - ``A`` is a pre-exponential factor ``[\\mathrm{MPa}^{-n}s^{-1}]`` (if manually defined, ``n`` must be either pre-defined or substituted)
 - ``E`` is the activation energy ``\\mathrm{[kJ/mol]}``
-- ``V`` is the activation volume ``\\mathrm{[m^3/mol]}``
 - ``\\dot{\\gamma}`` is the strain rate ``\\mathrm{[1/s]}``
-- ``\\sigma_\\mathrm{p}`` is the peierls stress ``\\mathrm{[MPa]}``
+- ``\\sigma_\\mathrm{p}`` is the Peierls stress ``\\mathrm{[MPa]}``
 - ``\\sigma_\\mathrm{d}`` is the differential stress ``\\mathrm{[MPa]}`` which are converted into second invariants using the `Apparatus` variable that can be
 either `AxialCompression`, `SimpleShear` or `Invariant`. If the flow law parameters are already given as a function of second invariants, choose `Apparatus=Invariant`.
+
+Above the Peierls stress the term ``1 - (\\sigma_d/\\sigma_p)^o`` is replaced by zero, so that the strain rate is
+``A \\sigma_d^n``.
+
+The constructor throws an `ArgumentError` unless `q`, `o`, `TauP`, `A` and `R` are finite and positive, and `n`
+and `E` are finite and not negative.
 
 # Example
 ```jldoctest
@@ -76,9 +81,12 @@ struct NonLinearPeierlsCreep{T, U1, U2, U3, U4, U5} <: AbstractCreepLaw{T}
         U5 = typeof(RU).types[2]
         name = pointer(ptr2string(Name))
         # Create struct
-        return new{T, U1, U2, U3, U4, U5}(
+        p = new{T, U1, U2, U3, U4, U5}(
             name, nU, qU, oU, TauPU, AU, EU, RU, Int8(Apparatus), FT, FE
         )
+        require_positive(p, :q, :o, :TauP, :A, :R)
+        require_nonnegative(p, :n, :E)
+        return p
     end
 
     function NonLinearPeierlsCreep(Name, n, q, o, TauP, A, E, R, Apparatus, FT, FE)
@@ -98,7 +106,7 @@ function remove_tensor_correction(s::NonLinearPeierlsCreep)
     name = ptr2string(s.Name)
 
     return NonLinearPeierlsCreep(;
-        Name = name, n = s.n, q = s.q, o = s.o, TauP = s.TauP, A = s.A, E = s.E, Apparatus = Invariant
+        Name = name, n = s.n, q = s.q, o = s.o, TauP = s.TauP, A = s.A, E = s.E, R = s.R, Apparatus = Invariant
     )
 end
 
@@ -127,9 +135,11 @@ end
     FT, FE = convert_precision(Tc, a.FT), convert_precision(Tc, a.FE)
 
     # The barrier vanishes above the Peierls stress; clamping also keeps ^q real for non-integer q.
-    barrier = max(1 - ((TauII * FT) / TauP)^o, 0)
-    ε = @pow A * (TauII * FT)^n * exp(-(E / (R * T)) * barrier^q) / FE
-    return retry_wider(ε, TauII) do τ
+    # At zero stress it is constant: for o < 1 its infinite derivative times σ^n = 0 would be `NaN`.
+    barrier = iszero(_plain(TauII)) ? one(TauII) : max(1 - ((TauII * FT) / TauP)^o, 0)
+    arrhenius = @pow exp(-(E / (R * T)) * barrier^q)
+    ε = @pow A * (TauII * FT)^n * arrhenius / FE
+    return retry_wider(ε, TauII, arrhenius) do τ
         compute_εII(a, τ; T, args...)
     end
 end
@@ -140,7 +150,7 @@ end
     @unpack_units Tc n, q, o, TauP, A, E, R = a
     FT, FE = convert_precision(Tc, a.FT), convert_precision(Tc, a.FE)
 
-    barrier = max(1 - ((TauII * FT) / TauP)^o, 0)
+    barrier = iszero(_plain(ustrip(TauII))) ? one(TauII) : max(1 - ((TauII * FT) / TauP)^o, 0)
     ε = @pow A * (TauII * FT)^n * exp(-(E / (R * T)) * barrier^q) / FE
 
     return ε
@@ -279,10 +289,11 @@ function Transform_NonLinearPeierlsCreep(p::AbstractCreepLaw)
     TauP = uconvert(Pa, Value(p.TauP))
     A_Pa = uconvert(Pa^(unit_power(p.A)) / s, Value(p.A))
     E_J = uconvert(J / mol, Value(p.E))
+    R = uconvert(J / mol / K, Value(p.R))
     Apparatus = p.Apparatus
 
     # args from database
-    args = (Name = p.Name, n = n, q = q, o = o, TauP = TauP, A = A_Pa, E = E_J, Apparatus = Apparatus)
+    args = (Name = p.Name, n = n, q = q, o = o, TauP = TauP, A = A_Pa, E = E_J, R = R, Apparatus = Apparatus)
 
     return NonLinearPeierlsCreep(; args...)
 end
@@ -300,10 +311,11 @@ function Transform_NonLinearPeierlsCreep(p::AbstractCreepLaw, kwargs::NamedTuple
     TauP = uconvert(Pa, TauP_new)
     A_Pa = uconvert(Pa^(unit_power(A_new)) / s, Value(A_new))
     E_J = uconvert(J / mol, E_new)
+    R = uconvert(J / mol / K, Value(p.R))
     Apparatus = p.Apparatus
 
     # args from database
-    args = (Name = p.Name, n = n_new, q = q_new, o = o_new, TauP = TauP_new, A = A_Pa, E = E_J, Apparatus = Apparatus)
+    args = (Name = p.Name, n = n_new, q = q_new, o = o_new, TauP = TauP_new, A = A_Pa, E = E_J, R = R, Apparatus = Apparatus)
 
     return NonLinearPeierlsCreep(; args...)
 end

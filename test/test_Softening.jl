@@ -1,4 +1,4 @@
-using GeoParams, Test
+using GeoParams, Test, ForwardDiff
 
 @testset "Softening" begin
 
@@ -161,4 +161,35 @@ using GeoParams, Test
     @test nls2.ξ₀.val == 30.0
     @test nls2.Δ.val == 10.0
 
+end
+
+@testset "Softening parameter checks" begin
+    @test_throws ArgumentError LinearSoftening(1.0, 2.0, 1.0, 0.0)
+    @test_throws "requires lo ≤ hi = 0.0; got lo = 1.0" LinearSoftening(1.0, 2.0, 1.0, 0.0)
+    @test_throws "requires a finite hi; got hi = Inf" LinearSoftening(1.0, 2.0, 0.0, Inf)
+    @test_throws ArgumentError DecaySoftening(; εref = 0.0)
+    @test_throws "requires a finite εref > 0; got εref = -1.0" DecaySoftening(; εref = -1.0)
+    @test_throws "requires a finite n; got n = NaN" DecaySoftening(; n = NaN)
+
+    # lo == hi is a step
+    step = LinearSoftening(1.0, 2.0, 0.5, 0.5)
+    @test step(prevfloat(0.5), 2.0) == 2.0
+    @test step(0.5, 2.0) == 1.0
+
+    # number types and units may differ between the two end values, and between lo and hi
+    @test LinearSoftening(0, 1.0e6, 0, 1.0) === LinearSoftening(0.0, 1.0e6, 0.0, 1.0)
+    @test Value(LinearSoftening(5MPa, 1.0e7Pa, 0.0, 1.0).min_value) ≈ 5.0e6Pa
+end
+
+@testset "DecaySoftening argument types" begin
+    s = DecaySoftening()
+    @test @inferred(s(1.0f0, 2.0)) isa Float32
+    @test s(1.0f0, 2.0) ≈ s(1.0, 2.0)
+    @test @inferred(s(1.0, 2.0f0)) ≈ s(1.0, 2.0)
+    # d/dx of v / (x/εref + 1)^n
+    εref, n = 1.0e-13, 0.1
+    for x in (0.0, 1.0e-12)
+        @test ForwardDiff.derivative(x -> s(x, 2.0), x) ≈ -2.0 * n / εref * (x / εref + 1)^(-n - 1)
+    end
+    @test ForwardDiff.derivative(v -> s(1.0, v), 2.0) ≈ s(1.0, 1.0)
 end

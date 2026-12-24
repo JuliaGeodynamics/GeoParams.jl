@@ -151,3 +151,34 @@ end
     @test ε32 isa Float32
     @test ε32 ≈ compute_εII(p, τn; T = Tn) rtol = 1.0e-4
 end
+
+@testset "NonLinearPeierlsCreep parameter checks" begin
+    for (kw, msg) in (
+            ((; n = -1.0), "requires a finite n ≥ 0; got n = -1.0"),
+            ((; q = 0.0), "requires a finite q > 0"),
+            ((; o = 0.0), "requires a finite o > 0"),
+            ((; TauP = -1.0e9Pa), "requires a finite TauP > 0"),
+            ((; A = 0.0Pa^(-2) / s), "requires a finite A > 0"),
+            ((; E = -1.0J / mol), "requires a finite E ≥ 0"),
+            ((; R = 0.0J / mol / K), "requires a finite R > 0"),
+        )
+        @test_throws ArgumentError NonLinearPeierlsCreep(; kw...)
+        @test_throws msg NonLinearPeierlsCreep(; kw...)
+    end
+end
+
+@testset "NonLinearPeierlsCreep keeps its gas constant" begin
+    a = NonLinearPeierlsCreep(; R = 8.0J / mol / K)
+    @test Value(remove_tensor_correction(a).R) == 8.0J / mol / K
+    @test Value(Transform_NonLinearPeierlsCreep(a).R) == 8.0J / mol / K
+end
+
+@testset "NonLinearPeierlsCreep derivative at zero stress" begin
+    a = SetNonLinearPeierlsCreep(NonLinearPeierls.dry_olivine_Mei_2010)   # o = 1/2
+    @test dεII_dτII(a, 0.0; T = 1000.0) == 0
+    @test dεII_dτII(a, 0.0Pa; T = 1000.0K) == 0 / (Pa * s)
+    # n = 1: the slope is the rate factor at zero stress
+    a = NonLinearPeierlsCreep(; n = 1.0)
+    @test dεII_dτII(a, 0.0; T = 1000.0) ≈
+        NumValue(a.A) * a.FT * exp(-NumValue(a.E) / (NumValue(a.R) * 1000.0)) / a.FE
+end

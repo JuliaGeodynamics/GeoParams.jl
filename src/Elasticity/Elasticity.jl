@@ -33,12 +33,24 @@ export compute_εII, # calculation routines
     ConstantElasticity(G, ν, K, E)
 
 Structure that holds parameters for constant, isotropic, linear elasticity.
+
+The constructor throws an `ArgumentError` unless the moduli `G`, `Kb` and `E` are positive and `-1 < ν ≤ 1/2`.
+Incompressible elasticity, `ν = 1/2`, has `Kb = Inf`.
 """
 @with_kw_noshow struct ConstantElasticity{T, U, U1} <: AbstractElasticity{T}
     G::GeoUnit{T, U} = 5.0e10Pa                                             # Elastic shear modulus
     ν::GeoUnit{T, U1} = 0.5NoUnits                                         # Poisson ratio
     Kb::GeoUnit{T, U} = 2 * G * (1 + ν) / (3 * (1 - 2 * ν))                          # Elastic bulk modulus
     E::GeoUnit{T, U} = 2 * G * (1 + ν)                                  # Elastic Young's modulus
+
+    function ConstantElasticity{T, U, U1}(G, ν, Kb, E) where {T, U, U1}
+        p = new{T, U, U1}(G, ν, Kb, E)
+        -1 < NumValue(p.ν) <= 0.5 || throw_parameter(p, :ν, "-1 < ν ≤ 1/2")
+        for name in (:G, :Kb, :E)
+            NumValue(getfield(p, name)) > 0 || throw_parameter(p, name, "$name > 0")
+        end
+        return p
+    end
 end
 
 ConstantElasticity(args...) = promote_construct(ConstantElasticity, args...)
@@ -50,6 +62,8 @@ ConstantElasticity(args...) = promote_construct(ConstantElasticity, args...)
 
 This allows setting elastic parameters by specifying 2 out of the 4 elastic parameters `G` (Elastic shear modulus), `ν` (Poisson's ratio), `E` (Young's modulus), or `Kb` (bulk modulus).
 Supported pairs are (G, ν), (Kb, ν), (E, ν) and (Kb, G). With no arguments, `G = 26 GPa` and `ν = 0.4`.
+The given moduli must be positive and `-1 < ν ≤ 1/2`; `ν = 1/2` gives `Kb = Inf` and needs `G` or `E`, and
+`Kb = Inf` with `G` gives `ν = 1/2`. Anything else throws an `ArgumentError`.
 """
 function SetConstantElasticity(; G = nothing, ν = nothing, E = nothing, Kb = nothing)
     given = count(!isnothing, (G, ν, E, Kb))
@@ -68,8 +82,9 @@ function SetConstantElasticity(; G = nothing, ν = nothing, E = nothing, Kb = no
         Kb = E / (3 * (1 - 2 * ν))              # Bulk modulus
         G = E / (2 * (1 + ν))                # Shear modulus
     elseif (!isnothing(Kb) && !isnothing(G))
-        E = 9 * Kb * G / (3 * Kb + G)
-        ν = (3 * Kb - 2 * G) / (2 * (3 * Kb + G))  # Poisson's ratio
+        GK = G / Kb                              # zero for Kb = Inf
+        E = 9 * G / (3 + GK)
+        ν = (3 - 2 * GK) / (2 * (3 + GK))        # Poisson's ratio
     else
         throw(ArgumentError("SetConstantElasticity does not support the pair (G, E) or (E, Kb); give ν, or both G and Kb"))
     end
@@ -86,6 +101,7 @@ function SetConstantElasticity(; G = nothing, ν = nothing, E = nothing, Kb = no
     if !isa(Kb, Quantity)
         Kb = Kb * Pa
     end
+    Kb, E = uconvert(unit(G), Kb), uconvert(unit(G), E)
 
     return ConstantElasticity(GeoUnit(G), GeoUnit(ν), GeoUnit(Kb), GeoUnit(E))
 end
@@ -227,7 +243,7 @@ end
 
 Computes elastic volumetric strainrate given the pressure at the current (`P`) and old timestep (`P_old`), for a timestep `dt`:
 ```math
-     \\dot{\\vartheta}^{el} = \\frac{1}{Kb} \\frac{D P}{Dt} \\approx \\frac{1}{Kb} \\frac{P - \\tilde{P}^{old}}{dt}
+     \\dot{\\vartheta}^{el} = -\\frac{1}{Kb} \\frac{D P}{Dt} \\approx -\\frac{1}{Kb} \\frac{P - \\tilde{P}^{old}}{dt}
 ```
 
 """
@@ -293,7 +309,7 @@ end
 
     In-place computation of the elastic volumetric strainrate given the pressure at the current (`P`) and old timestep (`P_old`), for a timestep `dt`:
 ```math
-    \\dot{\\vartheta}^{el} = \\frac{1}{Kb} \\frac{D P}{Dt} \\approx \\frac{1}{Kb} \\frac{P - \\tilde{P}^{old}}{dt}
+    \\dot{\\vartheta}^{el} = -\\frac{1}{Kb} \\frac{D P}{Dt} \\approx -\\frac{1}{Kb} \\frac{P - \\tilde{P}^{old}}{dt}
 ```
 
 """
@@ -317,7 +333,7 @@ end
 In-place update of the elastic pressure for given volumetric strainrate and pressure at the old (`P_old`) timestep, as well as the timestep `dt`
 
 ```math
-    \\p = Kb dt \\dot{\\vartheta}^{el} + \\p^{old}
+    P = -Kb dt \\dot{\\vartheta}^{el} + P^{old}
 ```
 
 """
@@ -342,7 +358,7 @@ function compute_εII(s::AbstractMaterialParamsStruct, args)
     if isempty(s.Elasticity)
         return isempty(args) ? 0.0 : zero(typeof(args).types[1])  # return zero if not specified
     else
-        return s.Elasticity[1](args)
+        return compute_εII(s.Elasticity[1], args.τII; args...)
     end
 end
 
@@ -350,7 +366,7 @@ function compute_εvol(s::AbstractMaterialParamsStruct, args)
     if isempty(s.Elasticity)
         return isempty(args) ? 0.0 : zero(typeof(args).types[1])  # return zero if not specified
     else
-        return s.Elasticity[1](args)
+        return compute_εvol(s.Elasticity[1], args.P; args...)
     end
 end
 

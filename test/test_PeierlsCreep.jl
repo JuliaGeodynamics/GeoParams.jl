@@ -117,3 +117,61 @@ import GeoParams.Peierls
         @test compute_εII(a, σ / sqrt(3); T) ≈ A * exp(-E / (NumValue(a.R) * T) * (1 - (σ / σP)^pp)^q) / (2 / sqrt(3)) rtol = 1.0e-6
     end
 end
+
+@testset "PeierlsCreep parameter checks" begin
+    for (kw, msg) in (
+            ((; q = 0.0), "requires a finite q > 0; got q = 0.0"),
+            ((; o = -1.0), "requires a finite o > 0; got o = -1.0"),
+            ((; TauP = 0.0Pa), "requires a finite TauP > 0"),
+            ((; A = -1.0 / s), "requires a finite A > 0"),
+            ((; E = 0.0J / mol), "requires a finite E > 0"),
+            ((; R = NaN * J / mol / K), "requires a finite R > 0"),
+        )
+        @test_throws ArgumentError PeierlsCreep(; kw...)
+        @test_throws msg PeierlsCreep(; kw...)
+    end
+end
+
+@testset "PeierlsCreep keeps its gas constant" begin
+    a = PeierlsCreep(; R = 8.0J / mol / K)
+    @test Value(remove_tensor_correction(a).R) == 8.0J / mol / K
+    @test Value(Transform_PeierlsCreep(a).R) == 8.0J / mol / K
+    a_nd = nondimensionalize(PeierlsCreep(), GEO_units())
+    @test remove_tensor_correction(a_nd).R == a_nd.R
+end
+
+@testset "PeierlsCreep Float32 underflow of the exponential" begin
+    a = SetPeierlsCreep(Peierls.dry_olivine_Goetze_1979)
+    # exp(-E/RT (...)^q) is zero or subnormal in Float32, the strain rate is not
+    for (τ, T) in ((5.0e8, 500.0), (1.0e8, 600.0), (0.0, 600.0))
+        ε32 = @inferred compute_εII(a, Float32(τ); T = Float32(T))
+        @test ε32 isa Float32
+        @test ε32 ≈ compute_εII(a, τ; T) rtol = 1.0e-4
+    end
+end
+
+@testset "PeierlsCreep derivative at zero stress" begin
+    # σ^o has an infinite slope at zero for o < 1
+    a = SetPeierlsCreep(Peierls.dry_olivine_Demouchy_2013)
+    @test dεII_dτII(a, 0.0; T = 1000.0) == Inf
+end
+
+# Actual behavior outside 0 ≤ F_T τ ≤ τ_P and below the strain rate at zero stress, see lean/QUESTIONS.md
+@testset "PeierlsCreep outside the range of its formula" begin
+    T = 1600.0
+    for law in peierls_law_list()
+        a = SetPeierlsCreep(law)
+        τP = NumValue(a.TauP) / a.FT
+        rates = [compute_εII(a, x * τP; T) for x in (1.0, 1.1, 1.5, 2.0)]
+        @test issorted(rates; rev = true) && allunique(rates)
+    end
+    @test_throws DomainError compute_εII(PeierlsCreep(; q = 1.5), 1.0e10; T)
+
+    a = SetPeierlsCreep(Peierls.dry_olivine_Goetze_1979)      # o = 1
+    @test compute_εII(a, 0.0; T) > 1.0e-15
+    @test compute_τII(a, 1.0e-15; T) < 0
+    a = SetPeierlsCreep(Peierls.dry_olivine_Demouchy_2013)    # o = 1/2, q = 2
+    τ = compute_τII(a, 1.0e-15; T)
+    @test τ > 0
+    @test compute_εII(a, τ; T) > 1.0e-15
+end

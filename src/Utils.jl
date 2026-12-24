@@ -58,7 +58,8 @@ Base.@propagate_inbounds argument_at(x, i) = x[i]
 
 @inline function fastpow(x::Number, n::AbstractFloat)
     isinteger(n) && return x^Int(n)
-    x > 0 && return exp(log(x) * n)
+    # `_plain`: a dual number of value zero compares by its partials, and `log(x)` would give `NaN` partials.
+    _plain(x) > 0 && return exp(log(x) * n)
     return x^n
 end
 
@@ -233,4 +234,35 @@ function add_extractor_functions(::Type{_T}, param_field) where {_T}
         end
     end
     return
+end
+
+# Called by constructors when the field `name` of the new law `p` is outside its domain.
+@noinline function throw_parameter(p, name::Symbol, requirement)
+    throw(ArgumentError("$(nameof(typeof(p))) requires $requirement; got $name = $(UnitValue(getfield(p, name)))"))
+end
+
+# Throws an `ArgumentError` unless the named fields of the law `p` are finite and positive.
+function require_positive(p, names::Vararg{Symbol})
+    for name in names
+        v = NumValue(getfield(p, name))
+        (isfinite(v) && v > 0) || throw_parameter(p, name, "a finite $name > 0")
+    end
+    return nothing
+end
+
+# Throws an `ArgumentError` unless the named fields of the law `p` are finite and not negative.
+function require_nonnegative(p, names::Vararg{Symbol})
+    for name in names
+        v = NumValue(getfield(p, name))
+        (isfinite(v) && v >= 0) || throw_parameter(p, name, "a finite $name ≥ 0")
+    end
+    return nothing
+end
+
+# Throws an `ArgumentError` unless the named fields of the law `p` are finite.
+function require_finite(p, names::Vararg{Symbol})
+    for name in names
+        isfinite(NumValue(getfield(p, name))) || throw_parameter(p, name, "a finite $name")
+    end
+    return nothing
 end
