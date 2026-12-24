@@ -132,6 +132,17 @@ function check_positive_parameters(law, names::Vararg{Symbol})
     return nothing
 end
 
+# The prefactor may be zero, which switches the mechanism off. `A` is the value before conversion: a
+# nonzero one that the stored precision rounds to zero is an error.
+function check_prefactor(law, A)
+    v = NumValue(law.A)
+    L = nameof(typeof(law))
+    (v >= 0 && isfinite(v)) || throw(ArgumentError("$L requires a finite A ≥ 0; got A = $(UnitValue(law.A))"))
+    iszero(v) && !iszero(NumValue(A)) &&
+        throw(ArgumentError("$L cannot store A = $(UnitValue(A)), which is zero in $(typeof(v))"))
+    return nothing
+end
+
 function check_finite_parameters(law, names::Vararg{Symbol})
     for name in names
         v = getfield(law, name)

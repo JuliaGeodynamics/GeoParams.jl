@@ -197,7 +197,7 @@ end
     for (name, kw) in (
             ("d > 0", (; d = 0.0m)),
             ("n > 0", (; n = 0)),
-            ("A > 0", (; A = 0.0Pa^(-3.5) * m^2 / s)),
+            ("A ≥ 0", (; A = -1.0Pa^(-3.5) * m^2 / s)),
             ("R > 0", (; R = 0.0J / mol / K)),
             ("p", (; p = NaN, A = 1.0Pa^(-3.5) * m^2 / s)),
             ("E", (; E = NaN * J / mol)),
@@ -206,6 +206,41 @@ end
         @test_throws ArgumentError GrainBoundarySliding(; kw...)
         @test_throws "GrainBoundarySliding requires a finite $name" GrainBoundarySliding(; kw...)
     end
+end
+
+@testset "GrainBoundarySliding with A = 0" begin
+    @test_throws "cannot store A" GrainBoundarySliding(; n = 3.5f0, A = 1.0e-55Pa^(-3.5) * m^2 / s)
+    off = GrainBoundarySliding(; n = 3.5, A = 0.0Pa^(-3.5) * m^2 / s)
+    off32 = GrainBoundarySliding(; n = 3.5f0, A = 0.0f0Pa^(-3.5) * m^2 / s)
+    CharDim = GEO_units()
+    for (law, T, P) in ((off, 1500.0, 1.0e9), (nondimensionalize(off, CharDim), 1.0, 1.0), (off32, 1500.0f0, 1.0f9))
+        for x in (zero(T), one(T), 1.0f7 * one(T))
+            @test compute_εII(law, x; T, P) === zero(T)
+            @test dεII_dτII(law, x; T, P) === zero(T)
+        end
+        for x in (1.0f-15 * one(T), one(T))
+            @test compute_τII(law, x; T, P) === typeof(T)(Inf)
+            @test dτII_dεII(law, x; T, P) === typeof(T)(Inf)
+        end
+    end
+    # in series with a viscous element, the law carries no strain rate
+    viscous = LinearViscous(; η = 1.0e21Pa * s)
+    args = (; T = 1500.0, P = 1.0e9)
+    @test compute_τII(CompositeRheology(off, viscous), 1.0e-15, args) ≈ compute_τII(viscous, 1.0e-15, args)
+end
+
+@testset "copies of GrainBoundarySliding keep the gas constant" begin
+    custom = GrainBoundarySliding(; R = 8.0J / mol / K)
+    @test remove_tensor_correction(custom).R.val == 8.0
+    CharDim = GEO_units()
+    @test Transform_GrainBoundarySliding(custom, CharDim).R.val ≈ nondimensionalize(8.0J / mol / K, CharDim)
+    unchanged = (; d = nothing, n = nothing, p = nothing, A = nothing, E = nothing, V = nothing)
+    for law in (custom, nondimensionalize(custom, CharDim))
+        @test Transform_GrainBoundarySliding(law).R.val == law.R.val
+        @test Transform_GrainBoundarySliding(law, unchanged).R.val == law.R.val
+    end
+    law = nondimensionalize(custom, CharDim)
+    @test remove_tensor_correction(law).R.val == law.R.val
 end
 
 @testset "GrainBoundarySliding derivatives at zero stress and strain rate" begin
@@ -240,10 +275,6 @@ end
             @test loop_allocs(g, law, [x, x], args.T, args.P) == 0
         end
     end
-end
-
-@testset "remove_tensor_correction of GrainBoundarySliding resets R to the default" begin
-    @test remove_tensor_correction(GrainBoundarySliding(; R = 8.0J / mol / K)).R.val == 8.3145
 end
 
 @testset "SetGrainBoundarySliding needs a length in the unit of A" begin

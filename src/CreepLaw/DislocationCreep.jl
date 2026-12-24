@@ -35,14 +35,18 @@ where
 - ``\\sigma_\\mathrm{d}`` is the differential stress ``\\mathrm{[MPa]}`` which are converted into second invariants using the `Apparatus` variable that can be
 either `AxialCompression`, `SimpleShear` or `Invariant`. If the flow law parameters are already given as a function of second invariants, choose `Apparatus=Invariant`.
 
-The constructor throws an `ArgumentError` unless `n`, `A` and `R` are positive and all parameters are finite. It
-does not compare the unit of `A` with the exponents. `nondimensionalize` scales `A` by its unit, so a law
+The constructor throws an `ArgumentError` unless `n` and `R` are positive, `A` is not negative and all parameters are
+finite. It does not compare the unit of `A` with the exponents. `nondimensionalize` scales `A` by its unit, so a law
 is only scaled consistently if `A` carries `Pa^(-n - r) / s`, or `Pa^-n / s` for a
 law written with a dimensionless water content in place of the fugacity.
 
-`compute_εII` and `compute_τII` are inverses of each other for `T > 0` (in Kelvin), `f > 0` and a positive
-stress or strain rate. With `f = 0` and `r > 0` the strain rate is zero at any stress, and `compute_τII`
-returns `Inf`.
+`A = 0` switches the mechanism off: the strain rate and `dεII_dτII` are zero at any finite stress
+(for `n < 1`, `dεII_dτII` is `NaN` at zero stress), and `compute_τII` returns `Inf` for a positive strain
+rate and `NaN` for a strain rate of zero.
+
+`compute_εII` and `compute_τII` are inverses of each other for `A > 0`, `T > 0` (in Kelvin), `f > 0`
+and a positive stress or strain rate. With `f = 0` and `r > 0` the strain rate is zero at any stress, and
+`compute_τII` returns `Inf`.
 
 # Example
 ```jldoctest
@@ -93,7 +97,8 @@ struct DislocationCreep{T, U1, U2, U3, U4, U5} <: AbstractCreepLaw{T}
         law = new{T, U1, U2, U3, U4, U5}(
             name, nU, rU, AU, EU, VU, RU, Int8(Apparatus), FT, FE
         )
-        check_positive_parameters(law, :n, :A, :R)
+        check_positive_parameters(law, :n, :R)
+        check_prefactor(law, AU)
         check_finite_parameters(law, :r, :E, :V)
         return law
     end
@@ -412,10 +417,11 @@ function Transform_DislocationCreep(p::AbstractCreepLaw{T}) where {T}
     A_Pa = uconvert(Pa^unit_power(p.A) / s, Value(p.A))
     E_J = uconvert(J / mol, Value(p.E))
     V_m3 = uconvert(m^3 / mol, Value(p.V))
+    R = uconvert(J / mol / K, Value(p.R))
     Apparatus = p.Apparatus
     r = Value(p.r)
     # args from database
-    args = (Name = unsafe_string(p.Name), n = n, r = r, A = A_Pa, E = E_J, V = V_m3, Apparatus = Apparatus)
+    args = (Name = unsafe_string(p.Name), n = n, r = r, A = A_Pa, E = E_J, V = V_m3, R = R, Apparatus = Apparatus)
 
     return DislocationCreep(; args...)
 end
@@ -433,9 +439,10 @@ function Transform_DislocationCreep(p::AbstractCreepLaw{T}, kwargs::NamedTuple) 
     A_Pa = uconvert(Pa^unit_power(A_new) / s, Value(A_new))
     E_J = uconvert(J / mol, E_new)
     V_m3 = uconvert(m^3 / mol, V_new)
+    R = uconvert(J / mol / K, Value(p.R))
     Apparatus = p.Apparatus
     # args from database
-    args = (Name = unsafe_string(p.Name), n = n_new, r = r_new, A = A_Pa, E = E_J, V = V_m3, Apparatus = Apparatus)
+    args = (Name = unsafe_string(p.Name), n = n_new, r = r_new, A = A_Pa, E = E_J, V = V_m3, R = R, Apparatus = Apparatus)
 
     return DislocationCreep(; args...)
 end

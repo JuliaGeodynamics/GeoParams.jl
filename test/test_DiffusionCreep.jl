@@ -325,7 +325,7 @@ end
     for (name, kw) in (
             ("d > 0", (; d = 0.0m)),
             ("n > 0", (; n = 0)),
-            ("A > 0", (; A = -1.0Pa^-1 * m^3 / s)),
+            ("A ≥ 0", (; A = -1.0Pa^-1 * m^3 / s)),
             ("R > 0", (; R = 0.0J / mol / K)),
             ("r", (; r = NaN, A = 1.0Pa^-1 * m^3 / s)),
             ("p", (; p = Inf, A = 1.0Pa^-1 * m^3 / s)),
@@ -335,6 +335,41 @@ end
         @test_throws ArgumentError DiffusionCreep(; kw...)
         @test_throws "DiffusionCreep requires a finite $name" DiffusionCreep(; kw...)
     end
+end
+
+@testset "DiffusionCreep with A = 0" begin
+    @test_throws "cannot store A" DiffusionCreep(; n = 3.5f0, r = 0.0f0, A = 1.0e-55Pa^(-3.5) * m^3 / s)
+    off = DiffusionCreep(; n = 3.5, A = 0.0Pa^(-3.5) * m^3 / s)
+    off32 = DiffusionCreep(; n = 3.5f0, r = 0.0f0, A = 0.0f0Pa^(-3.5) * m^3 / s)
+    CharDim = GEO_units()
+    for (law, T, P) in ((off, 1500.0, 1.0e9), (nondimensionalize(off, CharDim), 1.0, 1.0), (off32, 1500.0f0, 1.0f9))
+        for x in (zero(T), one(T), 1.0f7 * one(T))
+            @test compute_εII(law, x; T, P) === zero(T)
+            @test dεII_dτII(law, x; T, P) === zero(T)
+        end
+        for x in (1.0f-15 * one(T), one(T))
+            @test compute_τII(law, x; T, P) === typeof(T)(Inf)
+            @test dτII_dεII(law, x; T, P) === typeof(T)(Inf)
+        end
+    end
+    # in series with a viscous element, the law carries no strain rate
+    viscous = LinearViscous(; η = 1.0e21Pa * s)
+    args = (; T = 1500.0, P = 1.0e9)
+    @test compute_τII(CompositeRheology(off, viscous), 1.0e-15, args) ≈ compute_τII(viscous, 1.0e-15, args)
+end
+
+@testset "copies of DiffusionCreep keep the gas constant" begin
+    custom = DiffusionCreep(; R = 8.0J / mol / K)
+    @test remove_tensor_correction(custom).R.val == 8.0
+    CharDim = GEO_units()
+    @test Transform_DiffusionCreep(custom, CharDim).R.val ≈ nondimensionalize(8.0J / mol / K, CharDim)
+    unchanged = (; d = nothing, n = nothing, r = nothing, p = nothing, A = nothing, E = nothing, V = nothing)
+    for law in (custom, nondimensionalize(custom, CharDim))
+        @test Transform_DiffusionCreep(law).R.val == law.R.val
+        @test Transform_DiffusionCreep(law, unchanged).R.val == law.R.val
+    end
+    law = nondimensionalize(custom, CharDim)
+    @test remove_tensor_correction(law).R.val == law.R.val
 end
 
 # Factors such as σ^7 or exp(-Q/RT) leave the Float32 range for strain rates and stresses inside it.

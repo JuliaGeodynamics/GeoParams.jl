@@ -362,8 +362,8 @@ end
             ("n > 0", (; n = 0)),
             ("n > 0", (; n = -3)),
             ("n > 0", (; n = NaN, A = 1.0Pa^-1 / s)),
-            ("A > 0", (; A = 0.0Pa^-1 / s)),
-            ("A > 0", (; A = -1.0Pa^-1 / s)),
+            ("A ≥ 0", (; A = -1.0Pa^-1 / s)),
+            ("A ≥ 0", (; A = NaN * Pa^-1 / s)),
             ("R > 0", (; R = 0.0J / mol / K)),
             ("r", (; r = Inf, A = 1.0Pa^-1 / s)),
             ("E", (; E = NaN * J / mol)),
@@ -372,10 +372,43 @@ end
         @test_throws ArgumentError DislocationCreep(; kw...)
         @test_throws "DislocationCreep requires a finite $name" DislocationCreep(; kw...)
     end
-    # `A` is checked in the stored precision: 1e-55 is zero in Float32
-    @test_throws "requires a finite A > 0" DislocationCreep(; n = 3.5f0, A = 1.0e-55Pa^(-3.5) / s)
     # a negative activation volume is a parameter of the ice laws
     @test DislocationCreep(; V = -13.0e-6m^3 / mol).V.val == -13.0e-6
+end
+
+@testset "DislocationCreep with A = 0" begin
+    @test_throws "cannot store A" DislocationCreep(; n = 3.5f0, A = 1.0e-55Pa^(-3.5) / s)
+    off = DislocationCreep(; n = 3.5, A = 0.0Pa^(-3.5) / s)
+    off32 = DislocationCreep(; n = 3.5f0, A = 0.0f0Pa^(-3.5) / s)
+    CharDim = GEO_units()
+    for (law, T, P) in ((off, 1500.0, 1.0e9), (nondimensionalize(off, CharDim), 1.0, 1.0), (off32, 1500.0f0, 1.0f9))
+        for x in (zero(T), one(T), 1.0f7 * one(T))
+            @test compute_εII(law, x; T, P) === zero(T)
+            @test dεII_dτII(law, x; T, P) === zero(T)
+        end
+        for x in (1.0f-15 * one(T), one(T))
+            @test compute_τII(law, x; T, P) === typeof(T)(Inf)
+            @test dτII_dεII(law, x; T, P) === typeof(T)(Inf)
+        end
+    end
+    # in series with a viscous element, the law carries no strain rate
+    viscous = LinearViscous(; η = 1.0e21Pa * s)
+    args = (; T = 1500.0, P = 1.0e9)
+    @test compute_τII(CompositeRheology(off, viscous), 1.0e-15, args) ≈ compute_τII(viscous, 1.0e-15, args)
+end
+
+@testset "copies of DislocationCreep keep the gas constant" begin
+    custom = DislocationCreep(; R = 8.0J / mol / K)
+    @test remove_tensor_correction(custom).R.val == 8.0
+    CharDim = GEO_units()
+    @test Transform_DislocationCreep(custom, CharDim).R.val ≈ nondimensionalize(8.0J / mol / K, CharDim)
+    unchanged = (; n = nothing, r = nothing, A = nothing, E = nothing, V = nothing)
+    for law in (custom, nondimensionalize(custom, CharDim))
+        @test Transform_DislocationCreep(law).R.val == law.R.val
+        @test Transform_DislocationCreep(law, unchanged).R.val == law.R.val
+    end
+    law = nondimensionalize(custom, CharDim)
+    @test remove_tensor_correction(law).R.val == law.R.val
 end
 
 # A dimensionless water content in place of the fugacity leaves `Pa^-n` in the unit of `A`, although r > 0,

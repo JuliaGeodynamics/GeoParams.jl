@@ -43,12 +43,16 @@ runtime as keyword (or in the `args` NamedTuple), e.g. `compute_εII(gbs, τII; 
 the runtime value (scalar or array) overrides the stored one. In the Unitful methods `d` must be a length
 (e.g. `d = 100μm`).
 
-The constructor throws an `ArgumentError` unless `d`, `n`, `A` and `R` are positive and all parameters are finite. It
-does not compare the unit of `A` with the exponents. `nondimensionalize` scales `A` by its unit, so a law
+The constructor throws an `ArgumentError` unless `d`, `n` and `R` are positive, `A` is not negative and all parameters are
+finite. It does not compare the unit of `A` with the exponents. `nondimensionalize` scales `A` by its unit, so a law
 is only scaled consistently if `A` carries `Pa^-n * m^(-p) / s`.
 
-`compute_εII` and `compute_τII` are inverses of each other for `T > 0` (in Kelvin), `d > 0` and a positive
-stress or strain rate.
+`A = 0` switches the mechanism off: the strain rate and `dεII_dτII` are zero at any finite stress
+(for `n < 1`, `dεII_dτII` is `NaN` at zero stress), and `compute_τII` returns `Inf` for a positive strain
+rate and `NaN` for a strain rate of zero.
+
+`compute_εII` and `compute_τII` are inverses of each other for `A > 0`, `T > 0` (in Kelvin), `d > 0`
+and a positive stress or strain rate.
 
 # Example
 ```jldoctest
@@ -104,7 +108,8 @@ struct GrainBoundarySliding{T, U0, U1, U2, U3, U4, U5} <: AbstractCreepLaw{T}
         law = new{T, U0, U1, U2, U3, U4, U5}(
             name, dU, nU, pU, AU, EU, VU, RU, Int8(Apparatus), FT, FE
         )
-        check_positive_parameters(law, :d, :n, :A, :R)
+        check_positive_parameters(law, :d, :n, :R)
+        check_prefactor(law, AU)
         check_finite_parameters(law, :p, :E, :V)
         return law
     end
@@ -125,7 +130,7 @@ with the curves of the original publications, as those publications usually do n
 function remove_tensor_correction(s::GrainBoundarySliding)
     name = ptr2string(s.Name)
     return GrainBoundarySliding(;
-        Name = name, d = s.d, n = s.n, p = s.p, A = s.A, E = s.E, V = s.V, Apparatus = Invariant
+        Name = name, d = s.d, n = s.n, p = s.p, A = s.A, E = s.E, V = s.V, R = s.R, Apparatus = Invariant
     )
 end
 
@@ -437,8 +442,9 @@ function Transform_GrainBoundarySliding(pp::AbstractCreepLaw{T}) where {T}
     A_Pa = uconvert(Pa^(power_Pa) * m^(power_m) / s, Value(pp.A))
     E_J = uconvert(J / mol, Value(pp.E))
     V_m3 = uconvert(m^3 / mol, Value(pp.V))
+    R = uconvert(J / mol / K, Value(pp.R))
     Apparatus = pp.Apparatus
-    args = (Name = pp.Name, d = d, n = n, p = p, A = A_Pa, E = E_J, V = V_m3, Apparatus = Apparatus)
+    args = (Name = pp.Name, d = d, n = n, p = p, A = A_Pa, E = E_J, V = V_m3, R = R, Apparatus = Apparatus)
 
     return GrainBoundarySliding(; args...)
 end
@@ -461,8 +467,9 @@ function Transform_GrainBoundarySliding(pp::AbstractCreepLaw, kwargs::NamedTuple
     A_Pa = uconvert(Pa^(power_Pa) * m^(power_m) / s, Value(A_new))
     E_J = uconvert(J / mol, E_new)
     V_m3 = uconvert(m^3 / mol, V_new)
+    R = uconvert(J / mol / K, Value(pp.R))
     Apparatus = pp.Apparatus
-    args = (Name = pp.Name, d = d_new, n = n_new, p = p_new, A = A_Pa, E = E_J, V = V_m3, Apparatus = Apparatus)
+    args = (Name = pp.Name, d = d_new, n = n_new, p = p_new, A = A_Pa, E = E_J, V = V_m3, R = R, Apparatus = Apparatus)
 
     return GrainBoundarySliding(; args...)
 end

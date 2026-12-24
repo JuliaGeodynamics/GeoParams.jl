@@ -48,13 +48,17 @@ runtime as keyword (or in the `args` NamedTuple), e.g. `compute_εII(law, τII; 
 the runtime value (scalar or array) overrides the stored one. In the Unitful methods `d` must be a length
 (e.g. `d = 100μm`).
 
-The constructor throws an `ArgumentError` unless `d`, `n`, `A` and `R` are positive and all parameters are finite. It
-does not compare the unit of `A` with the exponents. `nondimensionalize` scales `A` by its unit, so a law
+The constructor throws an `ArgumentError` unless `d`, `n` and `R` are positive, `A` is not negative and all parameters are
+finite. It does not compare the unit of `A` with the exponents. `nondimensionalize` scales `A` by its unit, so a law
 is only scaled consistently if `A` carries `Pa^(-n - r) * m^(-p) / s`, or
 `Pa^-n * m^(-p) / s` for a law written with a dimensionless water content in place of the fugacity.
 
-`compute_εII` and `compute_τII` are inverses of each other for `T > 0` (in Kelvin), `f > 0`, `d > 0` and a
-positive stress or strain rate. With `f = 0` and `r > 0` the strain rate is zero at any stress, and
+`A = 0` switches the mechanism off: the strain rate and `dεII_dτII` are zero at any finite stress
+(for `n < 1`, `dεII_dτII` is `NaN` at zero stress), and `compute_τII` returns `Inf` for a positive strain
+rate and `NaN` for a strain rate of zero.
+
+`compute_εII` and `compute_τII` are inverses of each other for `A > 0`, `T > 0` (in Kelvin), `f > 0`,
+`d > 0` and a positive stress or strain rate. With `f = 0` and `r > 0` the strain rate is zero at any stress, and
 `compute_τII` returns `Inf`.
 
 # Example
@@ -114,7 +118,8 @@ struct DiffusionCreep{T, U0, U1, U2, U3, U4, U5} <: AbstractCreepLaw{T}
         law = new{T, U0, U1, U2, U3, U4, U5}(
             name, dU, nU, rU, pU, AU, EU, VU, RU, Int8(Apparatus), FT, FE
         )
-        check_positive_parameters(law, :d, :n, :A, :R)
+        check_positive_parameters(law, :d, :n, :R)
+        check_prefactor(law, AU)
         check_finite_parameters(law, :r, :p, :E, :V)
         return law
     end
@@ -486,8 +491,9 @@ function Transform_DiffusionCreep(pp::AbstractCreepLaw{T}) where {T}
     A_Pa = uconvert(Pa^(power_Pa) * m^(power_m) / s, Value(pp.A))
     E_J = uconvert(J / mol, Value(pp.E))
     V_m3 = uconvert(m^3 / mol, Value(pp.V))
+    R = uconvert(J / mol / K, Value(pp.R))
     Apparatus = pp.Apparatus
-    args = (Name = unsafe_string(pp.Name), d = d, n = n, p = p, r = r, A = A_Pa, E = E_J, V = V_m3, Apparatus = Apparatus)
+    args = (Name = unsafe_string(pp.Name), d = d, n = n, p = p, r = r, A = A_Pa, E = E_J, V = V_m3, R = R, Apparatus = Apparatus)
 
     return DiffusionCreep(; args...)
 end
@@ -513,8 +519,9 @@ function Transform_DiffusionCreep(pp::AbstractCreepLaw{T}, kwargs::NamedTuple) w
     A_Pa = uconvert(Pa^(power_Pa) * m^(power_m) / s, Value(A_new))
     E_J = uconvert(J / mol, E_new)
     V_m3 = uconvert(m^3 / mol, V_new)
+    R = uconvert(J / mol / K, Value(pp.R))
     Apparatus = pp.Apparatus
-    args = (Name = unsafe_string(pp.Name), d = d_new, n = n_new, p = p_new, r = r_new, A = A_Pa, E = E_J, V = V_m3, Apparatus = Apparatus)
+    args = (Name = unsafe_string(pp.Name), d = d_new, n = n_new, p = p_new, r = r_new, A = A_Pa, E = E_J, V = V_m3, R = R, Apparatus = Apparatus)
 
     return DiffusionCreep(; args...)
 end
