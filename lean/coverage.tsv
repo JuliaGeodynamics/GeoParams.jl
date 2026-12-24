@@ -34,7 +34,7 @@ src/GravitationalAcceleration/GravitationalAcceleration.jl	excluded: constant va
 src/Interpolations.jl	excluded: interpolation tables	
 src/MaterialParameters.jl	excluded: no constitutive law	
 src/MeltFraction/MeltingParameterization.jl	modeled	MeltFraction; not modeled: MeltingParam_Volatile (needs erfc), MeltingParam_MaficVolatile, SmoothMelting, Vector_MeltingParam
-src/Permeability/Permeability.jl	excluded: not yet modeled (WP3.8)	
+src/Permeability/Permeability.jl	modeled	Permeability; not modeled: ConstantPermeability
 src/PhaseDiagrams/PhaseDiagrams.jl	excluded: phase diagrams	
 src/Plasticity/DruckerPrager.jl	modeled	Plasticity.DruckerPrager; not modeled: yield function with softening, pressure derivatives, plastic strain-rate invariant
 src/Plasticity/DruckerPragerCap.jl	modeled	Plasticity.DruckerPragerCap; not modeled: yield function, potential and their derivatives (WP3.10), softening of the angles
@@ -55,7 +55,7 @@ src/TensorAlgebra/TensorAlgebra.jl	modeled	TensorAlgebra; not modeled: matrix fo
 src/Traits/density.jl	excluded: no constitutive law	
 src/Traits/rheology.jl	excluded: no constitutive law	
 src/Units.jl	modeled	Scaling; not modeled: dimensionalize
-src/Utils.jl	modeled	Composite, Density.EquationOfState; only nreduce, fastpow and pow_check, the other helpers hold no constitutive law
+src/Utils.jl	modeled	Composite, Density.EquationOfState, Permeability; only nreduce, fastpow and pow_check, the other helpers hold no constitutive law
 src/Viscosity/Viscosity.jl	excluded: not yet modeled	
 src/ZirconAge/ZirconAges.jl	excluded: zircon ages	
 src/aliases.jl	excluded: no constitutive law	

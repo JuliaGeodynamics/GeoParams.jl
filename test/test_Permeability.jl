@@ -27,6 +27,8 @@ using Test, GeoParams, StaticArrays, LaTeXStrings
     @test isbits(x)
     @test param_info(x).Equation === L"k = c \left(\frac{\phi}{\phi_0}\right)^n"
     @test sprint(show, x) == "Carman-Kozeny permeability: k = c * (ϕ / ϕ0)^n; c=1.0; ϕ0=0.01; n=3.0"
+    @test isdimensional(x) === true
+    @test isdimensional(nondimensionalize(x, GEO_units())) === false
 
     # Test the permeability calculations with units
     x1 = ConstantPermeability(; k = 1.0e-12m^2)
@@ -122,4 +124,30 @@ using Test, GeoParams, StaticArrays, LaTeXStrings
     nmp = GeoParams.No_MaterialParam{Float64}()
     @test compute_permeability(nmp) == 0.0
     @test compute_permeability!(zeros(3), nmp) == 0.0
+
+    @testset "constructors reject parameters outside the domain" begin
+        for (law, valid, invalid) in (
+                (HazenPermeability, (; C = 0.0, D10 = 0.0m), (; C = -1.0, D10 = -1.0e-4m)),
+                (PowerLawPermeability, (; c = 0.0, k0 = 0.0m^2, n = 0), (; c = -1.0, k0 = -1.0e-12m^2, n = -1)),
+                (CarmanKozenyPermeability, (; c = 0.0m^2, n = 0), (; c = -1.0m^2, n = -1, ϕ0 = 0.0)),
+            )
+            for name in keys(valid)
+                @test law(; valid[(name,)]...) isa law
+            end
+            for (name, v) in pairs(invalid), x in (v, NaN * oneunit(v), Inf * oneunit(v))
+                @test_throws ArgumentError law(; NamedTuple{(name,)}((x,))...)
+                @test_throws "$(nameof(law)) requires a finite $name" law(; NamedTuple{(name,)}((x,))...)
+            end
+        end
+        @test_throws "requires a finite ϕ0 > 0; got ϕ0 = -0.1" CarmanKozenyPermeability(; ϕ0 = -0.1)
+        @test_throws "requires a finite ϕ0 > 0" CarmanKozenyPermeability(1.0m^2, 0.0, 3)
+    end
+
+    @testset "the stored porosity of PowerLawPermeability is not read" begin
+        for ϕ in (0.01, 0.1, 0.5)
+            x = PowerLawPermeability(; ϕ)
+            @test compute_permeability(x, (; ϕ = 0.2)) ≈ 1.0e-12 * 0.2^3
+            @test compute_permeability(x, (;)) ≈ 1.0e-12 * 0.01^3
+        end
+    end
 end

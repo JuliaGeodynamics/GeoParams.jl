@@ -1,0 +1,120 @@
+### src/Permeability/Permeability.jl => ValidHazen, PowerLaw.Valid, CarmanKozeny.Valid
+function check_nonnegative(law, names::Vararg{Symbol})
+    for name in names
+        v = getfield(law, name)
+        0 <= NumValue(v) < Inf ||
+            throw(ArgumentError("$(nameof(typeof(law))) requires a finite $name ≥ 0; got $name = $(UnitValue(v))"))
+    end
+    return nothing
+end
+
+### src/Permeability/Permeability.jl => CarmanKozeny.Valid
+function check_positive(law, name::Symbol)
+    v = getfield(law, name)
+    0 < NumValue(v) < Inf ||
+        throw(ArgumentError("$(nameof(typeof(law))) requires a finite $name > 0; got $name = $(UnitValue(v))"))
+    return nothing
+end
+
+### src/Permeability/Permeability.jl => ValidHazen, hazen
+@with_kw_noshow struct HazenPermeability{_T, U1, U2} <: AbstractPermeability{_T}
+    C::GeoUnit{_T, U1} = 1.0 * NoUnits # Hazen constant
+    D10::GeoUnit{_T, U2} = 1.0e-4 * m    # Effective grain size
+
+    function HazenPermeability{_T, U1, U2}(C, D10) where {_T, U1, U2}
+        s = new{_T, U1, U2}(C, D10)
+        check_nonnegative(s, :C, :D10)
+        return s
+    end
+end
+
+### src/Permeability/Permeability.jl => hazen
+function (s::HazenPermeability)(; kwargs...)
+    Tc = precision_of(values(kwargs))
+    @unpack_val Tc C, D10 = s
+
+    return C * D10^2
+end
+
+### src/Permeability/Permeability.jl => hazen
+@inline (s::HazenPermeability)(args) = s(; args...)
+@inline compute_permeability(s::HazenPermeability, args) = s(args)
+
+### src/Permeability/Permeability.jl => PowerLaw, PowerLaw.Valid, powerLaw
+@with_kw_noshow struct PowerLawPermeability{_T, U1, U2, U3, U4} <: AbstractPermeability{_T}
+    c::GeoUnit{_T, U1} = 1.0 * NoUnits  # Power-law constant
+    k0::GeoUnit{_T, U2} = 1.0e-12 * m^2    # reference permeability
+    ϕ::GeoUnit{_T, U3} = 1.0e-2 * NoUnits # reference porosity, not used by the law
+    n::GeoUnit{_T, U4} = 3 * NoUnits    # exponent
+
+    function PowerLawPermeability{_T, U1, U2, U3, U4}(c, k0, ϕ, n) where {_T, U1, U2, U3, U4}
+        s = new{_T, U1, U2, U3, U4}(c, k0, ϕ, n)
+        check_nonnegative(s, :c, :k0, :n)
+        return s
+    end
+end
+
+### src/Permeability/Permeability.jl => powerLaw
+function (s::PowerLawPermeability)(; ϕ = 1.0e-2, kwargs...)
+    Tc = precision_of(ϕ)
+    @unpack_like ϕ Tc c, k0, n = s
+
+    return c * k0 * fastpow(ϕ, n)
+end
+
+### src/Permeability/Permeability.jl => powerLaw
+@inline (s::PowerLawPermeability)(args) = s(; args...)
+@inline compute_permeability(s::PowerLawPermeability, args) = s(args)
+
+### src/Permeability/Permeability.jl => CarmanKozeny, CarmanKozeny.Valid, carmanKozeny
+@with_kw_noshow struct CarmanKozenyPermeability{_T, U1, U2, U3} <: AbstractPermeability{_T}
+    c::GeoUnit{_T, U1} = 1.0 * m^2       # Carman-Kozeny constant
+    ϕ0::GeoUnit{_T, U2} = 0.01 * NoUnits # reference porosity
+    n::GeoUnit{_T, U3} = 3 * NoUnits    # exponent
+
+    function CarmanKozenyPermeability{_T, U1, U2, U3}(c, ϕ0, n) where {_T, U1, U2, U3}
+        s = new{_T, U1, U2, U3}(c, ϕ0, n)
+        check_nonnegative(s, :c, :n)
+        check_positive(s, :ϕ0)
+        return s
+    end
+end
+
+### src/Permeability/Permeability.jl => carmanKozeny
+function (s::CarmanKozenyPermeability)(; ϕ = 1.0e-2, kwargs...)
+    Tc = precision_of(ϕ)
+    @unpack_like ϕ Tc c, ϕ0, n = s
+
+    return @pow c * (ϕ / ϕ0)^n
+end
+
+### src/Permeability/Permeability.jl => carmanKozeny
+@inline (s::CarmanKozenyPermeability)(args) = s(; args...)
+@inline compute_permeability(s::CarmanKozenyPermeability, args) = s(args)
+
+### src/Utils.jl => powerLaw, powCheck
+@inline function fastpow(x::Number, n::AbstractFloat)
+    isinteger(n) && return x^Int(n)
+    x > 0 && return exp(log(x) * n)
+    return x^n
+end
+
+### src/Utils.jl => powCheck
+@inline function pow_check(x::T, n) where {T}
+    return if isone(x) || isone(n)
+        x
+    elseif iszero(n)
+        one(T)
+    else
+        fastpow(x, n)
+    end
+end
+
+### src/Utils.jl => powCheck
+macro pow(ex)
+    substitute_walk(ex)
+    return esc(:($ex))
+end
+
+### src/Utils.jl => powCheck
+@inline substitute_walk(sym::Symbol) = sym == :(^) ? :(pow_check) : sym
