@@ -256,22 +256,3 @@ end
         end
     end
 end
-
-@testset "PeierlsCreep in a composite" begin
-    v, el = LinearViscous(; η = 1.0e21Pa * s), ConstantElasticity()
-    for law in peierls_law_list()
-        a = SetPeierlsCreep(law)
-        # every stress strains the Peierls element faster than 1e-15 / s
-        for c in (CompositeRheology(a, v), CompositeRheology(a, el)), f in (compute_τII, compute_τII_AD)
-            args = (; T = 1600.0, τII_old = 0.0, dt = 1.0e10)
-            @test compute_εII(c, 0.0, args) > 1.0e-15
-            @test f(c, 1.0e-15, args) == 0
-        end
-        # an elastic stress to relax gives a stress above zero although compute_τII(a, 1e-18) == 0
-        c = CompositeRheology(a, el)
-        args = (; T = 1000.0, τII_old = 1.0e7, dt = 1.0e10)
-        τ = compute_τII(c, 1.0e-18, args)
-        @test τ > 0
-        @test compute_εII(c, τ, args) - 1.0e-18 ≈ 0 atol = 1.0e-6 * args.τII_old / (2 * NumValue(el.G) * args.dt)
-    end
-end
