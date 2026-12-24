@@ -1,0 +1,127 @@
+### src/Plasticity/DruckerPrager_regularised.jl => Law
+@with_kw_noshow struct DruckerPrager_regularised{T, U, U1, U2, S1 <: AbstractSoftening, S2 <: AbstractSoftening} <: AbstractPlasticity{T}
+    softening_ϕ::S1 = NoSoftening()
+    softening_C::S2 = NoSoftening()
+    ϕ::GeoUnit{T, U} = 30NoUnits         # Friction angle
+    Ψ::GeoUnit{T, U} = 0NoUnits          # Dilation angle
+    sinϕ::GeoUnit{T, U} = sind(ϕ)NoUnits # Friction angle
+    cosϕ::GeoUnit{T, U} = cosd(ϕ)NoUnits # Friction angle
+    sinΨ::GeoUnit{T, U} = sind(Ψ)NoUnits # Dilation angle
+    cosΨ::GeoUnit{T, U} = cosd(Ψ)NoUnits # Dilation angle
+    C::GeoUnit{T, U1} = 10.0e6Pa           # Cohesion
+    η_vp::GeoUnit{T, U2} = 1.0e20Pa * s      # regularisation viscosity
+
+    function DruckerPrager_regularised{T, U, U1, U2, S1, S2}(
+            softening_ϕ, softening_C, ϕ, Ψ, sinϕ, cosϕ, sinΨ, cosΨ, C, η_vp
+        ) where {T, U, U1, U2, S1 <: AbstractSoftening, S2 <: AbstractSoftening}
+        s = new{T, U, U1, U2, S1, S2}(softening_ϕ, softening_C, ϕ, Ψ, sinϕ, cosϕ, sinΨ, cosΨ, C, η_vp)
+        check_angles(s)
+        check_cohesion(s)
+        require_nonnegative(s, :η_vp)
+        return s
+    end
+end
+
+### src/Plasticity/DruckerPrager_regularised.jl => yieldFunction, friction, Softened
+function (s::DruckerPrager_regularised)(;
+        P = 0.0, τII = 0.0, Pf = 0.0, λ = 0.0, EII = 0.0, perturbation_C = 1.0, kwargs...
+    )
+    Tc = precision_of(P)
+    τII, Pf, λ, EII, perturbation_C = convert_precision(Tc, (τII, Pf, λ, EII, perturbation_C))
+    @unpack_val Tc sinϕ, cosϕ, ϕ, C, η_vp = s
+    ϕ = s.softening_ϕ(EII, ϕ)
+    C = s.softening_C(EII, C)
+    C *= perturbation_C
+
+    cosϕ, sinϕ = iszero(EII) ? (cosϕ, sinϕ) : (cosd(ϕ), sind(ϕ))
+    ε̇II_pl = λ * ∂Q∂τII(s, τII)  # plastic strainrate
+
+    F = τII - cosϕ * C - sinϕ * (P - Pf) - 2 * η_vp * ε̇II_pl # with fluid pressure (set to zero by default)
+    return F
+end
+
+### src/Plasticity/DruckerPrager_regularised.jl => yieldFunction, friction, Softened
+function (s::DruckerPrager_regularised{_T, U, U1, U2, NoSoftening, S2})(;
+        P = 0.0, τII = 0.0, Pf = 0.0, λ = 0.0, EII = 0.0, perturbation_C = 1.0, kwargs...
+    ) where {_T, U, U1, U2, S2 <: AbstractSoftening}
+    Tc = precision_of(P)
+    τII, Pf, λ, EII, perturbation_C = convert_precision(Tc, (τII, Pf, λ, EII, perturbation_C))
+    @unpack_val Tc sinϕ, cosϕ, ϕ, C, η_vp = s
+    C = s.softening_C(EII, C)
+    C *= perturbation_C
+
+    ε̇II_pl = λ * ∂Q∂τII(s, τII)  # plastic strainrate
+    F = τII - cosϕ * C - sinϕ * (P - Pf) - 2 * η_vp * ε̇II_pl # with fluid pressure (set to zero by default)
+    return F
+end
+
+### src/Plasticity/DruckerPrager_regularised.jl => yieldFunction, friction, Softened
+function (s::DruckerPrager_regularised{_T, U, U1, U2, S1, NoSoftening})(;
+        P = 0.0, τII = 0.0, Pf = 0.0, λ = 0.0, EII = 0.0, perturbation_C = 1.0, kwargs...
+    ) where {_T, U, U1, U2, S1 <: AbstractSoftening}
+    Tc = precision_of(P)
+    τII, Pf, λ, EII, perturbation_C = convert_precision(Tc, (τII, Pf, λ, EII, perturbation_C))
+    @unpack_val Tc sinϕ, cosϕ, ϕ, C, η_vp = s
+    ϕ = s.softening_ϕ(EII, ϕ)
+    C *= perturbation_C
+
+    sinϕ, cosϕ = iszero(EII) ? (sinϕ, cosϕ) : sincosd(ϕ)
+    ε̇II_pl = λ * ∂Q∂τII(s, τII)  # plastic strainrate
+
+    F = τII - cosϕ * C - sinϕ * (P - Pf) - 2 * η_vp * ε̇II_pl # with fluid pressure (set to zero by default)
+    return F
+end
+
+### src/Plasticity/DruckerPrager_regularised.jl => yieldFunction, friction, Softened
+function (s::DruckerPrager_regularised{_T, U, U1, U2, NoSoftening, NoSoftening})(;
+        P = 0.0, τII = 0.0, Pf = 0.0, λ = 0.0, perturbation_C = 1.0, kwargs...
+    ) where {_T, U, U1, U2}
+    Tc = precision_of(P)
+    τII, Pf, λ, perturbation_C = convert_precision(Tc, (τII, Pf, λ, perturbation_C))
+    @unpack_val Tc sinϕ, cosϕ, ϕ, C, η_vp = s
+    C *= perturbation_C
+    ε̇II_pl = λ * ∂Q∂τII(s, τII)  # plastic strainrate
+    F = τII - cosϕ * C - sinϕ * (P - Pf) - 2 * η_vp * ε̇II_pl # with fluid pressure (set to zero by default)
+    # F = fma(-cosϕ, C, τII) - fma(sinϕ, (P - Pf),  -2.0 * η_vp * ε̇II_pl) # with fluid pressure (set to zero by default)
+    return F
+end
+
+### src/Plasticity/DruckerPrager_regularised.jl => yieldFunction
+function compute_yieldfunction(
+        s::DruckerPrager_regularised; P = 0.0, τII = 0.0, Pf = 0.0, λ = 0.0, EII = 0.0, perturbation_C = 1.0, kwargs...
+    )
+    return s(; P = P, τII = τII, Pf = Pf, λ = λ, EII = EII, perturbation_C = perturbation_C)
+end
+
+### src/Plasticity/DruckerPrager_regularised.jl => dQdP
+@inline ∂Q∂P(p::DruckerPrager_regularised, args; kwargs...) = -convert_precision(precision_of(args), NumValue(p.sinΨ))
+
+### src/Plasticity/DruckerPrager_regularised.jl => dFdτII
+@inline ∂F∂τII(p::DruckerPrager_regularised, τII::_T; kwargs...) where {_T} = _T(1)
+
+### src/Plasticity/DruckerPrager_regularised.jl => dFdP
+@inline ∂F∂P(p::DruckerPrager_regularised, P; EII = 0.0, kwargs...) = -_softened_sinϕ(p, precision_of(P), EII)
+
+### src/Plasticity/Plasticity.jl => dFdP, friction
+@inline function _softened_sinϕ(p, ::Type{Tc}, EII) where {Tc}
+    @unpack_val Tc ϕ, sinϕ = p
+    EII = convert_precision(Tc, EII)
+    return p.softening_ϕ isa NoSoftening || iszero(EII) ? sinϕ : sind(p.softening_ϕ(EII, ϕ))
+end
+
+### src/Plasticity/DruckerPrager_regularised.jl => dFdlam
+@inline ∂F∂λ(p::DruckerPrager_regularised, τII::_T; P = zero(_T), kwargs...) where {_T} = -2 * convert_precision(precision_of(τII), NumValue(p.η_vp)) * ∂Q∂τII(p, τII, P = P)
+
+### src/Plasticity/DruckerPrager_regularised.jl => dQdτII
+@inline ∂Q∂τII(p::DruckerPrager_regularised, τII::_T; P = zero(_T), kwargs...) where {_T} = one(_T) / 2
+
+### src/Plasticity/DruckerPrager_regularised.jl => flowPotential
+```math
+    Q = \\tau_{II} - \\sin(Ψ)(P-P_f)
+```
+
+### src/Plasticity/DruckerPrager_regularised.jl => plasticInvariant
+function compute_εII(p::DruckerPrager_regularised, λdot::_T, τII::_T, args::NamedTuple = NamedTuple()) where {_T}
+    F = compute_yieldfunction(p, merge(args, (; τII, λ = λdot)))
+    return F > 0 ? λdot * ∂Q∂τII(p, τII) : zero(_T)
+end

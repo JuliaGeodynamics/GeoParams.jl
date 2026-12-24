@@ -1,0 +1,6 @@
+key	71092a3e8a540344a5f4322df74aea28236022b5a9520357e0ba69815b9c82eb
+id	verdict	reason
+druckerpragerregularised-overstress	FAITHFUL	"2 η_vp ε̇pl" with ε̇pl "= λ̇/2 the invariant of the plastic strain rate"; λ̇ ≥ 0 in plastic flow, and at zero stress ∂Q∂τ is zero by convention. The invariant is that of the modeled ∂Q∂τ. Excludes 2 η_vp λ̇ and engineering shear in the invariant.
+druckerpragerregularised-yield-derivatives	FAITHFUL	No hypotheses: the law is linear in P, τII and λ, at any EII. Excludes ∂F∂P with the friction angle stored at zero strain and ∂F∂λ = -2 η_vp.
+druckerpragerregularised-potential-derivatives	FAITHFUL	No hypotheses; Q is the documented "τII - sin(Ψ) (P - Pf)", which has no Julia function, and the derivatives are the pinned ones. Excludes sin ϕ for sin Ψ, the opposite sign, and ∂Q∂τII taken as the full derivative.
+druckerpragerregularised-strain-rate	FAITHFUL	No hypotheses. "or zero unless the yield function is positive at the stress τII, the multiplier λdot": the threshold η_vp λ̇ < F of Drucker-Prager. Excludes a test on F without the multiplier, a threshold 2 η_vp λ̇, and a rate λ̇.

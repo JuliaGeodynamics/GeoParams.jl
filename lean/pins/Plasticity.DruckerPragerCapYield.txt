@@ -1,0 +1,409 @@
+### src/Plasticity/DruckerPragerCap.jl => Law
+@with_kw_noshow struct DruckerPragerCap{T, U, U1, U2, S1 <: AbstractSoftening, S2 <: AbstractSoftening, S3 <: AbstractSoftening} <: AbstractPlasticity{T}
+    softening_ϕ::S1 = NoSoftening()
+    softening_C::S2 = NoSoftening()
+    softening_Ψ::S3 = NoSoftening()
+    ϕ::GeoUnit{T, U} = 30NoUnits         # Friction angle
+    Ψ::GeoUnit{T, U} = 0NoUnits          # Dilation angle
+    # computational parameters (precomputed, to speed up later calculations)
+    sinϕ::GeoUnit{T, U} = sind(ϕ)NoUnits # Friction angle
+    cosϕ::GeoUnit{T, U} = cosd(ϕ)NoUnits # Friction angle
+    sinΨ::GeoUnit{T, U} = sind(Ψ)NoUnits # Dilation angle
+    cosΨ::GeoUnit{T, U} = cosd(Ψ)NoUnits # Dilation angle
+    C::GeoUnit{T, U1} = 10.0e6Pa           # Cohesion
+    η_vp::GeoUnit{T, U2} = 1.0e20Pa * s      # regularisation viscosity
+    pT::GeoUnit{T, U1} = -1.0e5Pa           # Tensile strength
+
+    function DruckerPragerCap{T, U, U1, U2, S1, S2, S3}(
+            softening_ϕ, softening_C, softening_Ψ, ϕ, Ψ, sinϕ, cosϕ, sinΨ, cosΨ, C, η_vp, pT
+        ) where {T, U, U1, U2, S1 <: AbstractSoftening, S2 <: AbstractSoftening, S3 <: AbstractSoftening}
+        s = new{T, U, U1, U2, S1, S2, S3}(
+            softening_ϕ, softening_C, softening_Ψ, ϕ, Ψ, sinϕ, cosϕ, sinΨ, cosΨ, C, η_vp, pT
+        )
+        check_angles(s)
+        check_tensile_strength(s)
+        check_softened_dilation(s)
+        return s
+    end
+end
+
+### src/Plasticity/DruckerPragerCap.jl => yieldFunction
+function (s::DruckerPragerCap)(;
+        P = 0.0, τII = 0.0, Pf = 0.0, EII = 0.0, perturbation_C = 1.0, kwargs...
+    )
+    Tc = precision_of(P)
+    τII, Pf, EII, perturbation_C = convert_precision(Tc, (τII, Pf, EII, perturbation_C))
+    @unpack_val Tc sinϕ, cosϕ, sinΨ, ϕ, Ψ, C, pT = s
+    ϕ = s.softening_ϕ(EII, ϕ)
+    Ψ = s.softening_Ψ(EII, Ψ)
+
+    sinϕ, cosϕ = iszero(EII) ? (sinϕ, cosϕ) : sincosd(ϕ)
+    sinΨ = iszero(EII) ? sinΨ : sind(Ψ)
+    C, pT = _soften_cap_cohesion(s, EII, perturbation_C, C, pT)
+    cp = compute_tensile_cap(sinϕ, cosϕ, sinΨ, C, pT)
+
+    F = compute_F(cp.k, cp.c, cp.py, cp.a, cp.Ry, cp.pd, cp.τd, τII, P - Pf)
+    return F
+end
+
+### src/Plasticity/DruckerPragerCap.jl => yieldFunction
+function (s::DruckerPragerCap{_T, U, U1, U2, NoSoftening, NoSoftening, NoSoftening})(;
+        P = 0.0, τII = 0.0, Pf = 0.0, EII = 0.0, perturbation_C = 1.0, kwargs...,
+    ) where {_T, U, U1, U2}
+    Tc = precision_of(P)
+    τII, Pf, EII, perturbation_C = convert_precision(Tc, (τII, Pf, EII, perturbation_C))
+    @unpack_val Tc sinϕ, cosϕ, sinΨ, ϕ, Ψ, C, pT = s
+
+    C, pT = _soften_cap_cohesion(s, EII, perturbation_C, C, pT)
+    cp = compute_tensile_cap(sinϕ, cosϕ, sinΨ, C, pT)
+
+    F = compute_F(cp.k, cp.c, cp.py, cp.a, cp.Ry, cp.pd, cp.τd, τII, P - Pf)
+    return F
+end
+
+### src/Plasticity/DruckerPragerCap.jl => yieldFunction
+function (s::DruckerPragerCap{_T, U, U1, U2, NoSoftening, NoSoftening, S3})(;
+        P = 0.0, τII = 0.0, Pf = 0.0, EII = 0.0, perturbation_C = 1.0, kwargs...,
+    ) where {_T, U, U1, U2, S3 <: AbstractSoftening}
+    Tc = precision_of(P)
+    τII, Pf, EII, perturbation_C = convert_precision(Tc, (τII, Pf, EII, perturbation_C))
+    @unpack_val Tc sinϕ, cosϕ, sinΨ, ϕ, Ψ, C, pT = s
+    Ψ = s.softening_Ψ(EII, Ψ)
+    sinΨ = iszero(EII) ? sinΨ : sind(Ψ)
+
+    C, pT = _soften_cap_cohesion(s, EII, perturbation_C, C, pT)
+    cp = compute_tensile_cap(sinϕ, cosϕ, sinΨ, C, pT)
+
+    F = compute_F(cp.k, cp.c, cp.py, cp.a, cp.Ry, cp.pd, cp.τd, τII, P - Pf)
+    return F
+end
+
+### src/Plasticity/DruckerPragerCap.jl => yieldFunction
+function (s::DruckerPragerCap{_T, U, U1, U2, NoSoftening, S2, S3})(;
+        P = 0.0, τII = 0.0, Pf = 0.0, EII = 0.0, perturbation_C = 1.0, kwargs...,
+    ) where {_T, U, U1, U2, S2 <: AbstractSoftening, S3 <: AbstractSoftening}
+    Tc = precision_of(P)
+    τII, Pf, EII, perturbation_C = convert_precision(Tc, (τII, Pf, EII, perturbation_C))
+    @unpack_val Tc sinϕ, cosϕ, sinΨ, ϕ, Ψ, C, pT = s
+    Ψ = s.softening_Ψ(EII, Ψ)
+    sinΨ = iszero(EII) ? sinΨ : sind(Ψ)
+
+    C, pT = _soften_cap_cohesion(s, EII, perturbation_C, C, pT)
+    cp = compute_tensile_cap(sinϕ, cosϕ, sinΨ, C, pT)
+
+    F = compute_F(cp.k, cp.c, cp.py, cp.a, cp.Ry, cp.pd, cp.τd, τII, P - Pf)
+    return F
+end
+
+### src/Plasticity/DruckerPragerCap.jl => yieldFunction
+function (s::DruckerPragerCap{_T, U, U1, U2, NoSoftening, S2, NoSoftening})(;
+        P = 0.0, τII = 0.0, Pf = 0.0, EII = 0.0, perturbation_C = 1.0, kwargs...,
+    ) where {_T, U, U1, U2, S2 <: AbstractSoftening}
+    Tc = precision_of(P)
+    τII, Pf, EII, perturbation_C = convert_precision(Tc, (τII, Pf, EII, perturbation_C))
+    @unpack_val Tc sinϕ, cosϕ, sinΨ, ϕ, Ψ, C, pT = s
+
+    C, pT = _soften_cap_cohesion(s, EII, perturbation_C, C, pT)
+    cp = compute_tensile_cap(sinϕ, cosϕ, sinΨ, C, pT)
+
+    F = compute_F(cp.k, cp.c, cp.py, cp.a, cp.Ry, cp.pd, cp.τd, τII, P - Pf)
+    return F
+end
+
+### src/Plasticity/DruckerPragerCap.jl => yieldFunction
+function (s::DruckerPragerCap{_T, U, U1, U2, S1, S2, NoSoftening})(;
+        P = 0.0, τII = 0.0, Pf = 0.0, EII = 0.0, perturbation_C = 1.0, kwargs...,
+    ) where {_T, U, U1, U2, S1 <: AbstractSoftening, S2 <: AbstractSoftening}
+    Tc = precision_of(P)
+    τII, Pf, EII, perturbation_C = convert_precision(Tc, (τII, Pf, EII, perturbation_C))
+    @unpack_val Tc sinϕ, cosϕ, sinΨ, ϕ, Ψ, C, pT = s
+    ϕ = s.softening_ϕ(EII, ϕ)
+
+    sinϕ, cosϕ = iszero(EII) ? (sinϕ, cosϕ) : sincosd(ϕ)
+    C, pT = _soften_cap_cohesion(s, EII, perturbation_C, C, pT)
+    cp = compute_tensile_cap(sinϕ, cosϕ, sinΨ, C, pT)
+
+    F = compute_F(cp.k, cp.c, cp.py, cp.a, cp.Ry, cp.pd, cp.τd, τII, P - Pf)
+    return F
+end
+
+### src/Plasticity/DruckerPragerCap.jl => yieldFunction
+function (s::DruckerPragerCap{_T, U, U1, U2, S1, NoSoftening, NoSoftening})(;
+        P = 0.0, τII = 0.0, Pf = 0.0, EII = 0.0, perturbation_C = 1.0, kwargs...,
+    ) where {_T, U, U1, U2, S1 <: AbstractSoftening}
+    Tc = precision_of(P)
+    τII, Pf, EII, perturbation_C = convert_precision(Tc, (τII, Pf, EII, perturbation_C))
+    @unpack_val Tc sinϕ, cosϕ, sinΨ, ϕ, Ψ, C, pT = s
+    ϕ = s.softening_ϕ(EII, ϕ)
+
+    sinϕ, cosϕ = iszero(EII) ? (sinϕ, cosϕ) : sincosd(ϕ)
+    C, pT = _soften_cap_cohesion(s, EII, perturbation_C, C, pT)
+    cp = compute_tensile_cap(sinϕ, cosϕ, sinΨ, C, pT)
+
+    F = compute_F(cp.k, cp.c, cp.py, cp.a, cp.Ry, cp.pd, cp.τd, τII, P - Pf)
+    return F
+end
+
+### src/Plasticity/DruckerPragerCap.jl => yieldFunction
+function (s::DruckerPragerCap{_T, U, U1, U2, S1, NoSoftening, S3})(;
+        P = 0.0, τII = 0.0, Pf = 0.0, EII = 0.0, perturbation_C = 1.0, kwargs...,
+    ) where {_T, U, U1, U2, S1 <: AbstractSoftening, S3 <: AbstractSoftening}
+    Tc = precision_of(P)
+    τII, Pf, EII, perturbation_C = convert_precision(Tc, (τII, Pf, EII, perturbation_C))
+    @unpack_val Tc sinϕ, cosϕ, sinΨ, ϕ, Ψ, C, pT = s
+    ϕ = s.softening_ϕ(EII, ϕ)
+    Ψ = s.softening_Ψ(EII, Ψ)
+
+    sinϕ, cosϕ = iszero(EII) ? (sinϕ, cosϕ) : sincosd(ϕ)
+    sinΨ = iszero(EII) ? sinΨ : sind(Ψ)
+    C, pT = _soften_cap_cohesion(s, EII, perturbation_C, C, pT)
+    cp = compute_tensile_cap(sinϕ, cosϕ, sinΨ, C, pT)
+
+    F = compute_F(cp.k, cp.c, cp.py, cp.a, cp.Ry, cp.pd, cp.τd, τII, P - Pf)
+    return F
+end
+
+### src/Plasticity/DruckerPragerCap.jl => effective, Softened, softenedCap
+@inline function _softened_cap(s, ::Type{Tc}, EII, perturbation_C) where {Tc}
+    @unpack_val Tc sinϕ, cosϕ, sinΨ, ϕ, Ψ, C, pT = s
+    ϕ = s.softening_ϕ(EII, ϕ)
+    Ψ = s.softening_Ψ(EII, Ψ)
+    sinϕ, cosϕ = iszero(EII) ? (sinϕ, cosϕ) : sincosd(ϕ)
+    sinΨ = iszero(EII) ? sinΨ : sind(Ψ)
+    C, pT = _soften_cap_cohesion(s, EII, perturbation_C, C, pT)
+    return compute_tensile_cap(sinϕ, cosϕ, sinΨ, C, pT)
+end
+
+### src/Plasticity/DruckerPragerCap.jl => ismode2Flow
+@inline ismode2_flowpotential(pq, pd, τd, τII, P) = _plain(τII * (pq - pd)) ≥ _plain(τd * (pq - P))
+
+### src/Plasticity/DruckerPragerCap.jl => computeF, hypot
+@inline function compute_F(k, c, py, a, Ry, pd, τd, τII, P)
+    F = if ismode2_yield(py, pd, τd, τII, P)
+        @muladd τII - k * P - c
+    else
+        a * (hypot(τII, P - py) - Ry)
+    end
+    return F
+end
+
+### src/Plasticity/DruckerPragerCap.jl => computeQ
+@inline function compute_Q(cp, τII, P)
+    Q = if ismode2_flowpotential(cp.pq, cp.pd, cp.τd, τII, P)
+        cons = cp.sdf - cp.kq * cp.pdf
+        @muladd τII - cp.kq * P - cons
+    else
+        cons = cp.Rf
+        Rq = hypot(τII, (P - cp.pq))
+        cp.b * (Rq - cons)
+    end
+    return Q
+end
+
+### src/Plasticity/DruckerPragerCap.jl => AτAp
+@inline function _Aτ_Ap(cp, τII, P)
+    @unpack pq, pd, τd, b, kq = cp
+
+    # Both branches return this type, also when only some of the state are dual numbers.
+    T = promote_type(typeof(τII), typeof(P), typeof(pq))
+    if ismode2_flowpotential(pq, pd, τd, τII, P)
+        return one(T) / 2, convert(T, kq)
+    else
+        Rq = hypot(τII, P - pq)
+        if iszero(_plain(Rq))
+            return zero(T), zero(T)
+        end
+        inv_Rq = inv(Rq)
+        return b * τII * inv_Rq / 2, - b * (P - pq) * inv_Rq
+    end
+end
+
+### src/Plasticity/DruckerPragerCap.jl => yieldFunction
+function compute_yieldfunction(
+        s::DruckerPragerCap;
+        P = 0.0,
+        τII = 0.0,
+        Pf = 0.0,
+        EII = 0.0,
+        perturbation_C = 1.0,
+        kwargs...,
+    )
+    return s(; P = P, τII = τII, Pf = Pf, EII = EII, perturbation_C = perturbation_C)
+end
+
+### src/Plasticity/DruckerPragerCap.jl => flowPotential
+function compute_flowpotential(
+        s::DruckerPragerCap;
+        P = 0.0,
+        τII = 0.0,
+        Pf = 0.0,
+        EII = 0.0,
+        perturbation_C = 1.0,
+        kwargs...,
+    )
+    Tc = precision_of(P)
+    τII, Pf, EII, perturbation_C = convert_precision(Tc, (τII, Pf, EII, perturbation_C))
+    cp = _softened_cap(s, Tc, EII, perturbation_C)
+
+    Q = compute_Q(cp, τII, P - Pf)
+    return Q
+end
+
+### src/Plasticity/DruckerPragerCap.jl => dQdP
+@inline function ∂Q∂P(
+        s::DruckerPragerCap,
+        P;
+        τII = 0.0,
+        Pf = 0.0,
+        EII = 0.0,
+        perturbation_C = 1.0,
+        kwargs...,
+    )
+    Tc = precision_of(P)
+    τII, Pf, EII, perturbation_C = convert_precision(Tc, (τII, Pf, EII, perturbation_C))
+    cp = _softened_cap(s, Tc, EII, perturbation_C)
+    _, Ap = _Aτ_Ap(cp, τII, P - Pf)
+    return -Ap  # ∂Q/∂P = -Ap
+end
+
+### src/Plasticity/DruckerPragerCap.jl => dQdτII
+@inline function ∂Q∂τII(
+        s::DruckerPragerCap,
+        τII;
+        P = 0.0,
+        Pf = 0.0,
+        EII = 0.0,
+        perturbation_C = 1.0,
+        kwargs...,
+    )
+    Tc = precision_of(τII)
+    P, Pf, EII, perturbation_C = convert_precision(Tc, (P, Pf, EII, perturbation_C))
+    cp = _softened_cap(s, Tc, EII, perturbation_C)
+    Aτ, _ = _Aτ_Ap(cp, τII, P - Pf)
+    return Aτ
+end
+
+### src/Plasticity/DruckerPragerCap.jl => dFdτII
+@inline function ∂F∂τII(
+        s::DruckerPragerCap,
+        τII;
+        P = 0.0,
+        Pf = 0.0,
+        EII = 0.0,
+        perturbation_C = 1.0,
+        kwargs...,
+    )
+    Tc = precision_of(τII)
+    P, Pf, EII, perturbation_C = convert_precision(Tc, (P, Pf, EII, perturbation_C))
+    cp = _softened_cap(s, Tc, EII, perturbation_C)
+
+    T = promote_type(typeof(τII), typeof(P - Pf), typeof(cp.py))
+    if ismode2_yield(cp.py, cp.pd, cp.τd, τII, P - Pf)
+        return one(T)
+    else
+        Ry = hypot(τII, (P - Pf) - cp.py)
+        return iszero(_plain(Ry)) ? zero(T) : cp.a * τII * inv(Ry)
+    end
+end
+
+### src/Plasticity/DruckerPragerCap.jl => dFdP
+@inline function ∂F∂P(
+        s::DruckerPragerCap,
+        P;
+        τII = 0.0,
+        Pf = 0.0,
+        EII = 0.0,
+        perturbation_C = 1.0,
+        kwargs...,
+    )
+    Tc = precision_of(P)
+    τII, Pf, EII, perturbation_C = convert_precision(Tc, (τII, Pf, EII, perturbation_C))
+    cp = _softened_cap(s, Tc, EII, perturbation_C)
+
+    T = promote_type(typeof(τII), typeof(P - Pf), typeof(cp.py))
+    if ismode2_yield(cp.py, cp.pd, cp.τd, τII, (P - Pf))
+        return convert(T, -cp.k)
+    else
+        Ry = hypot(τII, (P - Pf) - cp.py)
+        return iszero(_plain(Ry)) ? zero(T) : cp.a * ((P - Pf) - cp.py) * inv(Ry)
+    end
+end
+
+### src/Plasticity/DruckerPragerCap.jl => flowComponent
+@inline function _flow_component(p::DruckerPragerCap, x, τII; P, Pf, EII, perturbation_C)
+    r = ∂Q∂τII(p, τII; P, Pf, EII, perturbation_C) * x / τII
+    iszero(_plain(τII)) || return r
+
+    Tc = precision_of(τII)
+    P, Pf, EII, perturbation_C = convert_precision(Tc, (P, Pf, EII, perturbation_C))
+    cp = _softened_cap(p, Tc, EII, perturbation_C)
+    ismode2_flowpotential(cp.pq, cp.pd, cp.τd, zero(Tc), P - Pf) && return zero(r)
+    return oftype(r, cp.b / (2 * (cp.pq - (P - Pf))) * x)
+end
+
+### src/Plasticity/DruckerPragerCap.jl => dQdτ2, dQdτ3
+for t in (:NTuple, :SVector)
+    @eval begin
+        # --- 3D (6-component Voigt) ---
+        # diagonal components: ∂Q/∂τij = Aτ * τij / τII
+        @inline function ∂Q∂τxx(p::DruckerPragerCap, τij::$(t){6, T}; P = 0.0, Pf = 0.0, EII = 0.0, perturbation_C = 1.0, kwargs...) where {T}
+            τII = second_invariant(τij)
+            return _flow_component(p, τij[1], τII; P, Pf, EII, perturbation_C)
+        end
+        @inline function ∂Q∂τyy(p::DruckerPragerCap, τij::$(t){6, T}; P = 0.0, Pf = 0.0, EII = 0.0, perturbation_C = 1.0, kwargs...) where {T}
+            τII = second_invariant(τij)
+            return _flow_component(p, τij[2], τII; P, Pf, EII, perturbation_C)
+        end
+        @inline function ∂Q∂τzz(p::DruckerPragerCap, τij::$(t){6, T}; P = 0.0, Pf = 0.0, EII = 0.0, perturbation_C = 1.0, kwargs...) where {T}
+            τII = second_invariant(τij)
+            return _flow_component(p, τij[3], τII; P, Pf, EII, perturbation_C)
+        end
+        # shear components: ∂Q/∂τij = 2Aτ * τij / τII
+        @inline function ∂Q∂τyz(p::DruckerPragerCap, τij::$(t){6, T}; P = 0.0, Pf = 0.0, EII = 0.0, perturbation_C = 1.0, kwargs...) where {T}
+            τII = second_invariant(τij)
+            return 2 * _flow_component(p, τij[4], τII; P, Pf, EII, perturbation_C)
+        end
+        @inline function ∂Q∂τxz(p::DruckerPragerCap, τij::$(t){6, T}; P = 0.0, Pf = 0.0, EII = 0.0, perturbation_C = 1.0, kwargs...) where {T}
+            τII = second_invariant(τij)
+            return 2 * _flow_component(p, τij[5], τII; P, Pf, EII, perturbation_C)
+        end
+        @inline function ∂Q∂τxy(p::DruckerPragerCap, τij::$(t){6, T}; P = 0.0, Pf = 0.0, EII = 0.0, perturbation_C = 1.0, kwargs...) where {T}
+            τII = second_invariant(τij)
+            return 2 * _flow_component(p, τij[6], τII; P, Pf, EII, perturbation_C)
+        end
+
+        # --- 2D (3-component Voigt) ---
+        # diagonal components of the physical tensor flow direction
+        @inline function ∂Q∂τxx(p::DruckerPragerCap, τij::$(t){3, T}; P = 0.0, Pf = 0.0, EII = 0.0, perturbation_C = 1.0, kwargs...) where {T}
+            τII = second_invariant(τij)
+            return _flow_component(p, τij[1], τII; P, Pf, EII, perturbation_C)
+        end
+        @inline function ∂Q∂τyy(p::DruckerPragerCap, τij::$(t){3, T}; P = 0.0, Pf = 0.0, EII = 0.0, perturbation_C = 1.0, kwargs...) where {T}
+            τII = second_invariant(τij)
+            return _flow_component(p, τij[2], τII; P, Pf, EII, perturbation_C)
+        end
+        # shear component: ∂Q/∂τij = 2Aτ * τij / τII
+        @inline function ∂Q∂τxy(p::DruckerPragerCap, τij::$(t){3, T}; P = 0.0, Pf = 0.0, EII = 0.0, perturbation_C = 1.0, kwargs...) where {T}
+            τII = second_invariant(τij)
+            return 2 * _flow_component(p, τij[3], τII; P, Pf, EII, perturbation_C)
+        end
+    end
+end
+
+### src/Plasticity/DruckerPragerCap.jl => plasticInvariant
+function compute_εII(p::DruckerPragerCap, λdot::_T, τII::_T, args::NamedTuple = NamedTuple()) where {_T}
+    state = merge(args, (; τII))
+    F = compute_yieldfunction(p, state)
+    εII = λdot * ∂Q∂τII(p, τII; state...)
+    return F > 0 ? εII : zero(εII)
+end
+
+### src/Plasticity/Plasticity.jl => dQdτ3
+@inline function ∂Q∂τ(p::AbstractPlasticity, τij::NTuple{6}; kwargs...)
+    return ∂Q∂τxx(p, τij; kwargs...), ∂Q∂τyy(p, τij; kwargs...), ∂Q∂τzz(p, τij; kwargs...), ∂Q∂τyz(p, τij; kwargs...), ∂Q∂τxz(p, τij; kwargs...), ∂Q∂τxy(p, τij; kwargs...)
+end
+
+### src/Plasticity/Plasticity.jl => dQdτ2
+@inline function ∂Q∂τ(p::AbstractPlasticity, τij::NTuple{3}; kwargs...)
+    return ∂Q∂τxx(p, τij; kwargs...), ∂Q∂τyy(p, τij; kwargs...), ∂Q∂τxy(p, τij; kwargs...)
+end
