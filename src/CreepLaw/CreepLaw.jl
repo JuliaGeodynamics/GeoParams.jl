@@ -280,11 +280,23 @@ end
 #-------------------------------------------------------------------------
 
 # ArrheniusType temperature dependent viscosity --------------------------
-"""
-    ArrheniusType()
+# The kernels of this and the following law return the result and its intermediates, for `evaluate_widening`.
+# Unitful states, and arrays given to the derivative of a linear law, are evaluated in their own precision.
+@inline _evaluate_kernel(kernel::F, a, x, args::Vararg{Any, N}) where {F, N} = evaluate_widening(kernel, a, x, args...)
+@inline _evaluate_kernel(kernel::F, a, x::Union{Quantity, AbstractArray}, args::Vararg{Any, N}) where {F, N} = first(kernel(a, x, args...))
 
-Defines an Arrhenius-type linear viscosity in the form of
-    \\eta = \\eta_{0} * \\exp\\left(\\frac{E_{\\eta}{T+T_{0}}-\\frac{E_{\\eta}{T_{\\eta}+T_{0}}\\right)
+"""
+    ArrheniusType(; η0 = 1.0NoUnits, E_η = 23.03NoUnits, T_O = 1.0NoUnits, T_η = 1.0NoUnits)
+
+Defines an Arrhenius-type linear viscosity,
+```math
+    \\eta(T) = \\eta_0 \\exp\\left(\\frac{E_\\eta}{T + T_O} - \\frac{E_\\eta}{T_\\eta + T_O}\\right),
+```
+where
+- ``\\eta_0`` is the viscosity at the reference temperature ``T_\\eta``
+- ``E_\\eta`` is the activation energy divided by the gas constant, in the unit of temperature
+- ``T_O`` is an offset added to the temperature
+- ``T_\\eta`` is the reference temperature.
 
 The (isotropic) linear viscous rheology is given by
 ```math
@@ -295,30 +307,62 @@ or
     \\dot{\\varepsilon}_{ij}  = \\frac{\\tau_{ij}}{2 \\eta }
 ```
 
-where ``\\eta_0`` is the reference viscosity [Pa*s] at reference strain rate ``\\dot{\\varepsilon}_0``[1/s], and ``n`` the power law exponent [].
+The defaults are dimensionless. For a dimensional law give all four parameters with units, for example
+`ArrheniusType(; η0 = 1e20Pa*s, E_η = 6e4K, T_O = 0K, T_η = 1273K)`.
+
+For ``E_\\eta > 0`` the viscosity decreases with temperature. The temperature is passed at runtime, e.g.
+`compute_εII(law, τII; T = 1500.0)`, and must satisfy ``T + T_O > 0``; its default is 1. The constructor throws an
+`ArgumentError` unless `η0` and `T_η + T_O` are positive and all parameters are finite.
 """
 @with_kw_noshow struct ArrheniusType{_T, U1, U2, U3} <: AbstractCreepLaw{_T}
-    η0::GeoUnit{_T, U1} = 1.0NoUnits      # Pre-exponential factor
-    E_η::GeoUnit{_T, U2} = 23.03NoUnits    # Activation energy (non-dimensional)
+    η0::GeoUnit{_T, U1} = 1.0NoUnits      # Viscosity at the reference temperature
+    E_η::GeoUnit{_T, U2} = 23.03NoUnits    # Activation energy divided by the gas constant
     T_O::GeoUnit{_T, U3} = 1.0NoUnits      # Offset temperature
-    T_η::GeoUnit{_T, U3} = 1.0NoUnits      # Reference temperature at which viscosity is unity
+    T_η::GeoUnit{_T, U3} = 1.0NoUnits      # Reference temperature at which the viscosity is η0
+
+    function ArrheniusType{_T, U1, U2, U3}(η0, E_η, T_O, T_η) where {_T, U1, U2, U3}
+        law = new{_T, U1, U2, U3}(η0, E_η, T_O, T_η)
+        check_positive_parameters(law, :η0)
+        check_finite_parameters(law, :E_η, :T_O, :T_η)
+        law.T_η.val + law.T_O.val > 0 ||
+            throw(ArgumentError("ArrheniusType requires T_η + T_O > 0; got T_η = $(UnitValue(law.T_η)), T_O = $(UnitValue(law.T_O))"))
+        return law
+    end
 end
 
 ArrheniusType(args...) = promote_construct(ArrheniusType, args...)
 
 function param_info(a::ArrheniusType) # info about the struct
     return MaterialParamsInfo(;
-        Equation = L"\tau_{ij} = 2 \eta_0 exp( E_η/(T + T_O) + E_η/(T_η + T_O))  \dot{\varepsilon}_{ij}",
+        Equation = L"\tau_{ij} = 2 \eta_0 \exp\left(\frac{E_\eta}{T + T_O} - \frac{E_\eta}{T_\eta + T_O}\right) \dot{\varepsilon}_{ij}",
     )
 end
 
+# Default temperature: 1, in the unit of the law if the state `x` has one
+@inline _unit_temperature(a::ArrheniusType, x) = one(precision(a))
+@inline _unit_temperature(a::ArrheniusType, x::Quantity) = one(precision(a)) * a.T_O.unit
+
+# A temperature with a unit is converted to that of the law: °C has an offset and cannot be added to T_O.
+@inline _law_temperature(a::ArrheniusType, T) = T
+@inline _law_temperature(a::ArrheniusType, T::Quantity) = uconvert(a.T_O.unit, T)
+
+# Viscosity and Arrhenius factor in the precision and units of the state `x`
+@inline function _arrhenius_viscosity(a::ArrheniusType, x, T)
+    Tc = precision_of(x)
+    T = _law_temperature(a, convert_precision(Tc, T))
+    @unpack_like x Tc η0, E_η, T_O, T_η = a
+    factor = exp(E_η / (T + T_O) - E_η / (T_η + T_O))
+    return η0 * factor, factor
+end
+
 # Calculation routines for linear viscous rheologies
-@inline function compute_εII(a::ArrheniusType, TauII; T = one(precision(a)), kwargs...)
-    Tc = precision_of(TauII)
-    T = convert_precision(Tc, T)
-    @unpack_val Tc η0, E_η, T_O, T_η = a
-    η = η0 * exp(E_η / (T + T_O) - E_η / (T_η + T_O))
-    return TauII / (2 * η)
+@inline function compute_εII(a::ArrheniusType, TauII; T = _unit_temperature(a, TauII), kwargs...)
+    return _evaluate_kernel(_εII, a, TauII, T)
+end
+
+@inline function _εII(a::ArrheniusType, TauII, T)
+    η, factor = _arrhenius_viscosity(a, TauII, T)
+    return TauII / (2 * η), (factor, 2 * η)
 end
 
 """
@@ -339,12 +383,13 @@ function compute_εII!(
     return nothing
 end
 
-@inline function dεII_dτII(a::ArrheniusType, TauII; T = one(precision(a)), kwargs...)
-    Tc = precision_of(TauII)
-    T = convert_precision(Tc, T)
-    @unpack_val Tc η0, E_η, T_O, T_η = a
-    η = η0 * exp(E_η / (T + T_O) - E_η / (T_η + T_O))
-    return inv(2 * η)
+@inline function dεII_dτII(a::ArrheniusType, TauII; T = _unit_temperature(a, TauII), kwargs...)
+    return _evaluate_kernel(_dεII_dτII, a, TauII, T)
+end
+
+@inline function _dεII_dτII(a::ArrheniusType, TauII, T)
+    η, factor = _arrhenius_viscosity(a, TauII, T)
+    return inv(2 * η), (factor, 2 * η)
 end
 
 """
@@ -352,14 +397,13 @@ end
 
 Returns second invariant of the stress tensor given a 2nd invariant of strain rate tensor
 """
-@inline function compute_τII(a::ArrheniusType, EpsII; T = one(precision(a)), kwargs...)
-    Tc = precision_of(EpsII)
-    T = convert_precision(Tc, T)
-    @unpack_val Tc η0, E_η, T_O, T_η = a
+@inline function compute_τII(a::ArrheniusType, EpsII; T = _unit_temperature(a, EpsII), kwargs...)
+    return _evaluate_kernel(_τII, a, EpsII, T)
+end
 
-    η = η0 * exp(E_η / (T + T_O) - E_η / (T_η + T_O))
-
-    return 2 * (η * EpsII)
+@inline function _τII(a::ArrheniusType, EpsII, T)
+    η, factor = _arrhenius_viscosity(a, EpsII, T)
+    return 2 * (η * EpsII), (factor, η)
 end
 
 function compute_τII!(
@@ -376,13 +420,13 @@ function compute_τII!(
     return nothing
 end
 
-@inline function dτII_dεII(a::ArrheniusType, EpsII; T = one(precision(a)), kwargs...)
-    Tc = precision_of(EpsII)
-    T = convert_precision(Tc, T)
-    @unpack_val Tc η0, E_η, T_O, T_η = a
-    η = η0 * exp(E_η / (T + T_O) - E_η / (T_η + T_O))
+@inline function dτII_dεII(a::ArrheniusType, EpsII; T = _unit_temperature(a, EpsII), kwargs...)
+    return _evaluate_kernel(_dτII_dεII, a, EpsII, T)
+end
 
-    return 2 * η
+@inline function _dτII_dεII(a::ArrheniusType, EpsII, T)
+    η, factor = _arrhenius_viscosity(a, EpsII, T)
+    return 2 * η, (factor, η)
 end
 
 # Print info
@@ -395,7 +439,7 @@ end
 
 # Powerlaw viscous rheology ----------------------------------------------
 """
-    PowerlawViscous(η0=1e18Pa*s, n=2.0NoUnits, ε0=1e-15/s)
+    PowerlawViscous(; η0 = 1e18Pa*s, n = 2.0NoUnits, ε0 = 1e-15/s)
 
 Defines a power law viscous creeplaw as:
 
@@ -403,34 +447,73 @@ Defines a power law viscous creeplaw as:
         \\tau_{II} = \\eta_0 \\dot{\\varepsilon}_0 \\left( \\frac{\\dot{\\varepsilon}_{II}}{\\dot{\\varepsilon}_0} \\right)^n
 ```
 where ``\\eta_0`` is the reference viscosity [Pa*s] and ``\\dot{\\varepsilon}_0`` the reference strain rate [1/s].
+
+The exponent ``n`` is that of the strain rate: the law is shear thinning for ``n < 1``. In
+[`DislocationCreep`](@ref) `n` is the exponent of the stress, the inverse of the one here. There is no factor 2 in the formula:
+the effective viscosity ``\\tau_{II} / (2 \\dot{\\varepsilon}_{II})`` at ``\\dot{\\varepsilon}_0`` is ``\\eta_0 / 2``.
+
+`compute_εII` and `compute_τII` are inverses of each other for a stress or strain rate that is not negative. The
+constructor throws an `ArgumentError` unless `η0`, `n` and `ε0` are positive and finite.
 """
 @with_kw_noshow struct PowerlawViscous{T, U1, U2, U3} <: AbstractCreepLaw{T}
     η0::GeoUnit{T, U1} = 1.0e18Pa * s       # reference viscosity
     n::GeoUnit{T, U2} = 2.0 * NoUnits     # powerlaw exponent
     ε0::GeoUnit{T, U3} = 1.0e-15 / s          # reference strainrate
+
+    function PowerlawViscous{T, U1, U2, U3}(η0, n, ε0) where {T, U1, U2, U3}
+        law = new{T, U1, U2, U3}(η0, n, ε0)
+        check_positive_parameters(law, :η0, :n, :ε0)
+        return law
+    end
 end
 PowerlawViscous(a...) = promote_construct(PowerlawViscous, a...)
+
+function param_info(a::PowerlawViscous) # info about the struct
+    return MaterialParamsInfo(;
+        Equation = L"\tau_{II} = \eta_0 \dot{\varepsilon}_0 \left(\frac{\dot{\varepsilon}_{II}}{\dot{\varepsilon}_0}\right)^n",
+    )
+end
 
 # Print info
 function show(io::IO, g::PowerlawViscous)
     return print(io, "Powerlaw viscosity: η0=$(g.η0.val), n=$(g.n.val), ε0=$(g.ε0.val) ")
 end
 
-# Calculation routines for linear viscous rheologies
-@inline function compute_εII(a::PowerlawViscous, TauII; kwargs...)
+# Calculation routines for power-law viscous rheologies
+@inline compute_εII(a::PowerlawViscous, TauII; kwargs...) = _evaluate_kernel(_εII, a, TauII)
+
+# The ratios are plain numbers for a unitful state too, also where its unit differs from that of the law.
+@inline function _εII(a::PowerlawViscous, TauII)
     Tc = precision_of(TauII)
-    @unpack_val Tc η0, n, ε0 = a
+    @unpack_like TauII Tc η0, n, ε0 = a
 
-    @pow EpsII = (TauII / (η0 * ε0))^(1 / n) * ε0
-
-    return EpsII
+    r = uconvert(NoUnits, TauII / (η0 * ε0))
+    p = @pow r^(1 / n)
+    return p * ε0, (r, p)
 end
 
-@inline function dεII_dτII(a::PowerlawViscous, TauII; kwargs...)
-    Tc = precision_of(TauII)
-    @unpack_val Tc η0, n, ε0 = a
+"""
+    compute_εII!(EpsII::AbstractArray, a::PowerlawViscous, TauII::AbstractArray)
+"""
+function compute_εII!(
+        EpsII::AbstractArray{_T, N}, a::PowerlawViscous, TauII::AbstractArray; kwargs...
+    ) where {N, _T}
+    for i in each_argument_index(EpsII, TauII)
+        EpsII[i] = compute_εII(a, convert_precision(_T, TauII[i]))
+    end
 
-    return @pow (TauII / (η0 * ε0))^((1 - n) / n) / (n * η0)
+    return nothing
+end
+
+@inline dεII_dτII(a::PowerlawViscous, TauII; kwargs...) = _evaluate_kernel(_dεII_dτII, a, TauII)
+
+@inline function _dεII_dτII(a::PowerlawViscous, TauII)
+    Tc = precision_of(TauII)
+    @unpack_like TauII Tc η0, n, ε0 = a
+
+    r = uconvert(NoUnits, TauII / (η0 * ε0))
+    p = @pow r^((1 - n) / n)
+    return p / (n * η0), (r, p)
 end
 
 """
@@ -438,20 +521,39 @@ end
 
 Returns second invariant of the stress tensor given a 2nd invariant of strain rate tensor
 """
-@inline function compute_τII(a::PowerlawViscous, EpsII; kwargs...)
+@inline compute_τII(a::PowerlawViscous, EpsII; kwargs...) = _evaluate_kernel(_τII, a, EpsII)
+
+@inline function _τII(a::PowerlawViscous, EpsII)
     Tc = precision_of(EpsII)
-    @unpack_val Tc η0, n, ε0 = a
+    @unpack_like EpsII Tc η0, n, ε0 = a
 
-    τII = @pow ε0 * η0 * (EpsII / ε0)^n
-
-    return τII
+    r = uconvert(NoUnits, EpsII / ε0)
+    p = @pow r^n
+    return ε0 * η0 * p, (r, p)
 end
 
-@inline function dτII_dεII(a::PowerlawViscous, EpsII; kwargs...)
-    Tc = precision_of(EpsII)
-    @unpack_val Tc η0, n, ε0 = a
+"""
+    compute_τII!(TauII::AbstractArray, a::PowerlawViscous, EpsII::AbstractArray)
+"""
+function compute_τII!(
+        TauII::AbstractArray{_T, N}, a::PowerlawViscous, EpsII::AbstractArray; kwargs...
+    ) where {N, _T}
+    for i in each_argument_index(TauII, EpsII)
+        TauII[i] = compute_τII(a, convert_precision(_T, EpsII[i]))
+    end
 
-    return @pow n * ε0 * η0 * EpsII^(n - 1) * (1 / ε0)^n
+    return nothing
+end
+
+@inline dτII_dεII(a::PowerlawViscous, EpsII; kwargs...) = _evaluate_kernel(_dτII_dεII, a, EpsII)
+
+@inline function _dτII_dεII(a::PowerlawViscous, EpsII)
+    Tc = precision_of(EpsII)
+    @unpack_like EpsII Tc η0, n, ε0 = a
+
+    r = uconvert(NoUnits, EpsII / ε0)
+    p = @pow r^(n - 1)
+    return n * η0 * p, (r, p)
 end
 #-------------------------------------------------------------------------
 
