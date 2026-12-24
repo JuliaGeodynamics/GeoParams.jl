@@ -248,6 +248,13 @@ permeability-powerlaw-bounds	Permeability	proven	GeoParamsSpec.Permeability.powe
 permeability-powerlaw-exponent	Permeability	proven	GeoParamsSpec.Permeability.powerLaw_rescale
 permeability-powerlaw-increasing	Permeability	proven	GeoParamsSpec.Permeability.powerLaw_strictMonoOn
 permeability-powerlaw-stored-porosity	Permeability	proven	GeoParamsSpec.Permeability.powerLaw_at_stored_porosity
+scaling-arrhenius-invariant	Scaling	proven	GeoParamsSpec.Scaling.arrhenius_scaling
+scaling-diffusion-covariant	Scaling	proven	GeoParamsSpec.Scaling.diffusion_scaling
+scaling-diffusion-divisors	Scaling	proven	GeoParamsSpec.Scaling.diffusion_eq
+scaling-dislocation-covariant	Scaling	proven	GeoParamsSpec.Scaling.dislocation_scaling
+scaling-dislocation-divisors	Scaling	proven	GeoParamsSpec.Scaling.dislocation_eq
+scaling-round-trip	Scaling	proven	GeoParamsSpec.Scaling.dimensionalize_nondimensionalize
+scaling-stress-from-mass	Scaling	proven	GeoParamsSpec.Scaling.characteristic_stress
 simpleviscous-arrhenius-rate-derivative	CreepLaw.SimpleViscous	proven	GeoParamsSpec.SimpleViscous.Arrhenius.hasDerivAt_εII
 simpleviscous-arrhenius-rate-inverts-stress	CreepLaw.SimpleViscous	proven	GeoParamsSpec.SimpleViscous.Arrhenius.εII_τII
 simpleviscous-arrhenius-reference-viscosity	CreepLaw.SimpleViscous	proven	GeoParamsSpec.SimpleViscous.Arrhenius.τII_reference
