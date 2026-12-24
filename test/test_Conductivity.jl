@@ -100,3 +100,52 @@ end
         @test FD.derivative(T -> k(law, T), T) ≈ (k(law, T + 1.0e-3) - k(law, T - 1.0e-3)) / 2.0e-3 rtol = 1.0e-6
     end
 end
+
+@testset "smoothed Moitra conductivity with its default heat capacity: derivative" begin
+    k(law, T) = compute_conductivity(law, (; T))
+    law = T_Conductivity_Moitra_smoothed()
+    for T in (300.0f0, 500.0f0)
+        dk = FD.derivative(T -> k(law, T), T)
+        @test dk isa Float32
+        @test dk ≈ FD.derivative(T -> k(T_Conductivity_Moitra(), T), Float64(T)) rtol = 1.0e-4
+    end
+end
+
+@testset "derivatives at the ends of a range and at a branch" begin
+    # A dual number with value 1 and a positive partial is not `<= 1`, so these laws compare plain values.
+    args = (; T = 1200.0, P = 1.0e8)
+    gas(X) = compute_conductivity(GasMixture_Conductivity(), (; args..., X_co2 = X))
+    magma(ϕ) = compute_conductivity(Maxwell_Conductivity(), (; args..., ϕ_gas = ϕ))
+    h = 1.0e-6
+    for f in (gas, magma)
+        @test FD.derivative(f, 1.0) ≈ (f(1.0) - f(1.0 - h)) / h rtol = 1.0e-4
+        @test FD.derivative(f, 0.0) ≈ (f(h) - f(0.0)) / h rtol = 1.0e-4
+        # the partial may have either sign
+        @test FD.derivative(x -> f(1 - x), 0.0) ≈ -FD.derivative(f, 1.0)
+        @test FD.derivative(x -> f(1 - x), 1.0) ≈ -FD.derivative(f, 0.0)
+        @test isnan(f(-h)) && isnan(f(1 + h)) && isnan(f(NaN))
+    end
+
+    # at the branch point, a dual number takes the branch of its value
+    law, T = T_Conductivity_Whittington(), 846.0
+    for slope in (1.0, -1.0)
+        T_dual = FD.Dual(T, slope)
+        @test FD.value(compute_conductivity(law, (; T = T_dual))) ≈ compute_conductivity(law, (; T))
+        @test FD.value(only(compute_conductivity(law, [T_dual]))) ≈ compute_conductivity(law, (; T))
+    end
+end
+
+@testset "TP_Conductivity: array calls promote P and T" begin
+    for law in (TP_Conductivity(), Set_TP_Conductivity("Mantle")), (P, T) in ((100.123456789, 500.0f0), (100.0f0, 500.123456789), (100.0f0, 500.0f0), (100, 500.0f0))
+        k = compute_conductivity(law, (; P, T))
+        @test only(@inferred compute_conductivity(law, [P], [T])) === k
+        k_u = only(compute_conductivity(law, [P * MPa], [T * K]))
+        @test ustrip(Watt / m / K, k_u) ≈ k && typeof(ustrip(k_u)) === typeof(k)
+    end
+end
+
+@testset "the default H2O density needs a pressure" begin
+    for law in (IAPWS_H2O_Conductivity(), GasMixture_Conductivity()), P in ((;), (; P = 0.0))
+        @test isnan(compute_conductivity(law, (; T = 1200.0, P...)))
+    end
+end

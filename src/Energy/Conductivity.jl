@@ -10,7 +10,7 @@ using ..Units
 using ..Units: _with_eltype
 using ..Density: AbstractDensity, ConstantDensity, HalbachChatterjee_Density, check_positive, compute_density
 using ..HeatCapacity: AbstractHeatCapacity, T_HeatCapacity_Moitra, T_HeatCapacity_Moitra_smoothed, compute_heatcapacity
-using GeoParams: AbstractMaterialParam, AbstractMaterialParamsStruct, @extractors, add_extractor_functions
+using GeoParams: AbstractMaterialParam, AbstractMaterialParamsStruct, @extractors, add_extractor_functions, _plain
 using ..MaterialParameters: MaterialParamsInfo
 import Base.show, GeoParams.param_info
 
@@ -31,6 +31,9 @@ export compute_conductivity, # calculation routines
     Set_TP_Conductivity                         # Routine to set pre-defined parameters
 
 include("../Computations.jl")
+
+# Comparisons of `_plain` values: a dual number equal to a bound compares by its partials, which would
+# select the branch, or the `NaN`, of the other side.
 
 # Constant Conductivity -------------------------------------------------------
 """
@@ -172,7 +175,7 @@ function (s::T_Conductivity_Whittington)(; T, kwargs...)
     Tc = precision_of(T)
     @unpack_like T Tc a0, a1, b0, b1, c0, c1, molmass, Tcutoff, rho, d, e, f, g = s
 
-    if T ≤ Tcutoff
+    if _plain(T) ≤ Tcutoff
         return (a0 + b0 * T - c0 / T^2) / molmass * (d / T - e) * rho
     else
         return (a1 + b1 * T - c1 / T^2) / molmass * (f - g * T) * rho
@@ -187,7 +190,7 @@ function (s::T_Conductivity_Whittington)(T::AbstractArray; kwargs...)
     # `map` lets the output element type follow the computation, so both the unitless
     # and the dimensional (Quantity array) paths return a correctly-typed array.
     return map(T) do Ti
-        if Ti <= Tcutoff
+        if _plain(Ti) <= Tcutoff
             a, b, c = a0, b0, c0
             κ = d / Ti - e
         else
@@ -314,6 +317,10 @@ where ``k`` is the conductivity [``W/K/m``], and ``a_k,b_k,c_k,d_k`` are paramet
 - ``c_k`` = 77K
 - ``d_k`` = 0/MPa
 
+Without units, `P` is in the unit of ``1/d_k``, which is MPa for the laws of [`Set_TP_Conductivity`](@ref), whereas the
+other conductivity laws read `P` in Pa. At 1 GPa and 1000 K the "Mantle" law gives 2.008 W/m/K, for `P = 1000.0` or, with
+units, `P = 1.0e9Pa`. `P = 1.0e9` would stand for ``10^9`` MPa. A nondimensionalized law takes a nondimensional `P`.
+
 The array call `compute_conductivity(s, P, T)` takes arrays `P` and `T` of the same size and returns an array of that
 size.
 """
@@ -438,7 +445,7 @@ end
 function (s::TP_Conductivity)(
         P::AbstractArray, T::AbstractArray; kwargs...
     )
-    Tc = precision_of(T)
+    Tc = precision_of((; P = zero(eltype(P)), T = zero(eltype(T))))
     @unpack_like zero(eltype(T)) Tc a, b, c, d = s   # an array of Quantities is not itself a Quantity
 
     size(T) == size(P) || error("Size of P and T arrays should be the same; got size(P) = $(size(P)), size(T) = $(size(T))")
@@ -472,7 +479,8 @@ with ``T`` in K and
 
 The density `ρ` and heat capacity `Cp` are laws evaluated with the same arguments, so ``k`` follows the material of
 the model while keeping the measured diffusivity. The defaults are the sample density and heat capacity of Moitra et
-al. (2018), with which ``k`` reproduces their Table 3 (298-1273 K). ``k`` jumps at ``T_g``;
+al. (2018), with which ``k`` reproduces their Table 3 (298-1273 K). ``k`` jumps at ``T_g``, with the defaults from 1.632
+to 1.965 W/m/K;
 [`T_Conductivity_Moitra_smoothed`](@ref GeoParams.MaterialParameters.Conductivity.T_Conductivity_Moitra_smoothed)
 replaces the jump by a smooth transition. Above 1273 K the melt branches are extrapolated. Moitra et al. (2018,
 p. 3627) attribute the rise of ``\\alpha`` above ``T_g`` to crystallization of the sample, so the melt branch is not
@@ -500,6 +508,7 @@ end
 function (s::T_Conductivity_Moitra)(; T, kwargs...)
     Tc = precision_of(T)
     @unpack_like T Tc a0, b0, a1, b1, Tg = s
+    # Compared like in `T_HeatCapacity_Moitra`, so that a dual number at Tg takes the same branch in both
     α = T < Tg ? a0 * T^(-41 // 100) + b0 * T : a1 + b1 * T
     return compute_density(s.ρ, (; T, kwargs...)) * compute_heatcapacity(s.Cp, (; T, kwargs...)) * α
 end
@@ -577,7 +586,8 @@ the critical-enhancement term ``\\bar\\lambda_2``:
 with ``\\bar T = T/T^*``, ``\\bar\\rho = \\rho/\\rho^*``, ``T^* = 647.096`` K, ``\\rho^* = 322`` kg/m³ and
 ``\\lambda^* = 10^{-3}`` W/m/K (eqs. 1, 3, 4). The dimensionless coefficients `L0` (``L_k``, Table 1) and `L1`
 (``L_{ij}``, Table 2, row ``i``, column ``j``) default to the values of IAPWS R15-11.
-The density is the law `ρ` evaluated with the same arguments (`P`, `T`).
+The density is the law `ρ` evaluated with the same arguments (`P`, `T`). The default density needs `P`: without it, or
+for ``P \\le 0``, the conductivity is `NaN`.
 
 IAPWS R15-11 validates the formulation (its eq. 14) up to 1173.15 K for ``P \\le`` 100 MPa, up to 874 K for
 100-250 MPa, and up to 573 K above 250 MPa; most of the range 600-1200 °C, 0.1-400 MPa is therefore an extrapolation
@@ -653,7 +663,8 @@ and series (eq. 9) arrangements of the two gases:
 ```
 The CO2 mole fraction of the gas `X_co2` is passed at runtime, as for the H2O-CO2 solubility laws; `kh2o` and
 `kco2` are conductivity laws evaluated with the remaining arguments (e.g. `T`). The result is `NaN` outside
-``0 \\le X_{CO_2} \\le 1``. The default `kh2o` depends on `P` and `T`; the default `kco2` = 0.071 W/m/K is the
+``0 \\le X_{CO_2} \\le 1``. The default `kh2o` depends on `P` and `T` and is `NaN` without `P`, and so is
+the conductivity of the mixture; the default `kco2` = 0.071 W/m/K is the
 conductivity of CO2 at 1000 K and low pressure. Over 600-1200 °C and 0.1-400 MPa the conductivity of CO2 ranges from
 0.06 to 0.15 W/m/K, so the default underestimates it by up to a factor of about 2 at high pressure.
 
@@ -674,7 +685,7 @@ end
 
 function (s::GasMixture_Conductivity)(; X_co2 = 0, kwargs...)
     kw, kc = compute_conductivity(s.kh2o, kwargs), compute_conductivity(s.kco2, kwargs)
-    0 <= X_co2 <= 1 || return kw * precision_of(kw)(NaN)
+    0 <= _plain(X_co2) <= 1 || return kw * precision_of(kw)(NaN)
     Xw = 1 - X_co2
     return (Xw * kw + X_co2 * kc + kw * kc / (Xw * kc + X_co2 * kw)) / 2
 end
@@ -719,7 +730,7 @@ end
 
 function (s::Maxwell_Conductivity)(; ϕ_gas = 0, kwargs...)
     k0 = compute_conductivity(s.kmatrix, kwargs)
-    0 <= ϕ_gas <= 1 || return k0 * precision_of(k0)(NaN)
+    0 <= _plain(ϕ_gas) <= 1 || return k0 * precision_of(k0)(NaN)
     iszero(ϕ_gas) && return k0
     kg = compute_conductivity(s.kgas, kwargs)
     a = (1 - ϕ_gas) * (2 * k0 + kg)
