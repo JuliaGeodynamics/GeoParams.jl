@@ -171,6 +171,8 @@ struct Melt_DensityX{T, T1, T2, T3, T4, T5, T6, U, U1, U2, U3, U4, U5} <: Abstra
             throw(ArgumentError("Melt_DensityX requires oxd_wt ≥ 0 with a positive sum; got oxd_wt = $oxd_wt"))
         all(x -> 0 < ustrip(UnitValue(convert(GeoUnit, x))) < Inf, MW) ||
             throw(ArgumentError("Melt_DensityX requires MW > 0; got MW = $MW"))
+        all(x -> 0 < ustrip(UnitValue(convert(GeoUnit, x))) < Inf, MV) ||
+            throw(ArgumentError("Melt_DensityX requires MV > 0; got MV = $MV"))
         sum_XMW, norm_MP = compute_XMW_norm_MP(oxd_wt, MW)
 
         MWU = ntuple(i -> convert(GeoUnit, MW[i]), Val(9))
@@ -238,10 +240,7 @@ function (s::Melt_DensityX)(; P::Number = 0.0e0, T::Number = 0.0e0, mH2O = s.oxd
     T, mH2O = convert_precision(Tc, T), convert_precision(Tc, mH2O)
     # mH2O overrides the struct's own frozen water content for this call; the
     # water-dependent aggregates (sum_XMW, norm_MP) are only recomputed when
-    # it actually differs, so the default path stays exactly as fast as
-    # before this kwarg existed. mH2O is accepted as given: GeoParams does
-    # not check it for consistency with any Solubility/other closure's
-    # dissolved water — that is the caller's/solver's responsibility.
+    # it actually differs, which keeps the default path fast.
     P0, ρ0, sum_XMW, sum_Vliq, MV, dVdT, Tref, norm_MP, dVdP = if P isa Quantity
         (; MV, dVdT, dVdP, Tref, norm_MP) = s
         @unpack_units Tc P0, ρ0, sum_XMW, sum_Vliq = s
@@ -267,7 +266,9 @@ function (s::Melt_DensityX)(; P::Number = 0.0e0, T::Number = 0.0e0, mH2O = s.oxd
     sum_Vliq = @muladd (MV[1] + (dVdT[1] * (T - Tref[1])) + (dVdP[1] * (P - P0))) * norm_MP[1]
     Base.@nexprs 8 i -> sum_Vliq += @muladd (MV[i + 1] + dVdT[i + 1] * (T - Tref[i + 1]) + dVdP[i + 1] * (P - P0)) * norm_MP[i + 1]
 
-    return sum_XMW / sum_Vliq
+    ρ = sum_XMW / sum_Vliq
+    # A negative water content is outside the domain, but normalizes to a finite density
+    return mH2O >= 0 ? ρ : ρ * oftype(ustrip(ρ), NaN)
 end
 
 ### src/Utils.jl => redlichKwong

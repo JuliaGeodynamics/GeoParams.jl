@@ -21,9 +21,9 @@ Specification of `IdealGas_Density`, `RedlichKwong_Density`, `HalbachChatterjee_
 The constructors reject the parameters outside `ValidScales`, `0 < Rs` and `ValidOxides` with an
 `ArgumentError`. They also reject parameters that are not finite; real numbers have none of these.
 
-Where Julia returns `NaN` for a pressure or temperature outside the domain of a gas law, the
-definitions return `0 / 0`: that is `NaN` in `Float` and a meaningless `0` in `ℝ`, so every theorem
-about these laws assumes a state inside the domain.
+Where Julia returns `NaN` for a pressure or temperature outside the domain of a gas law, or for a
+negative water content of `Melt_DensityX`, the definitions return `0 / 0`: that is `NaN` in `Float`
+and a meaningless `0` in `ℝ`, so every theorem about these laws assumes a state inside the domain.
 -/
 
 @[expose] public section
@@ -138,7 +138,8 @@ def withWater (w : Fin 9 → α) (mH2O : α) (i : Fin 9) : α := if i = 8 then 1
 
 /-- `Melt_DensityX(; oxd_wt = w, ...)(; P, T, mH2O)` -/
 def melt (o : Oxides α) (w : Fin 9 → α) (P T mH2O : α) : α :=
-  if isZero (mH2O - w 8 / 100) then meltDensity o w P T
+  if lt mH2O 0 then 0 / 0
+  else if isZero (mH2O - w 8 / 100) then meltDensity o w P T
   else meltDensity o (withWater w mH2O) P T
 
 /-- `Melt_DensityX(; oxd_wt = w, ...)(; P, T)`, with the default `mH2O = oxd_wt[9] / 100`. -/
@@ -175,8 +176,9 @@ open Filter Topology Set
 /-- `RedlichKwong_Density` and `HalbachChatterjee_Density` accept these reference scales. -/
 abbrev ValidScales (Tref Pref ρref : ℝ) : Prop := 0 < Tref ∧ 0 < Pref ∧ 0 < ρref
 
-/-- `Melt_DensityX` accepts these oxide contents and molar weights. -/
-abbrev ValidOxides (w MW : Fin 9 → ℝ) : Prop := (∀ i, 0 ≤ w i) ∧ 0 < sum9 w ∧ ∀ i, 0 < MW i
+/-- `Melt_DensityX` accepts these oxide contents, molar weights and partial molar volumes. -/
+abbrev ValidOxides (w : Fin 9 → ℝ) (o : Oxides ℝ) : Prop :=
+  (∀ i, 0 ≤ w i) ∧ 0 < sum9 w ∧ (∀ i, 0 < o.MW i) ∧ ∀ i, 0 < o.MV i
 
 /-! ### The cubic -/
 
@@ -637,9 +639,11 @@ theorem halbachChatterjee_ideal_limit_witness : ∃ Tref Pref ρref T : ℝ,
 
 /-- The docstring: "The fit's units enter through the reference quantities [...], so the law
 nondimensionalizes": dividing the scales, the pressure and the temperature by characteristic
-values divides the density by the characteristic density. -/
+values divides the density by the characteristic density. The bound on the pressure is that of
+`halbachChatterjee_state_equation`; it excludes the zero of `b(P)`, where the density diverges. -/
 theorem halbachChatterjee_homogeneous {Tref Pref ρref P T σT σP σρ : ℝ}
-    (hv : ValidScales Tref Pref ρref) (hP : 0 < P) (hT : 0 < T) (hσ : ValidScales σT σP σρ) :
+    (hv : ValidScales Tref Pref ρref) (hP : 0 < P) (hT : 0 < T) (_hP' : P / Pref ≤ 1400000)
+    (hσ : ValidScales σT σP σρ) :
     halbachChatterjee (Tref / σT) (Pref / σP) (ρref / σρ) (P / σP) (T / σT) =
       halbachChatterjee Tref Pref ρref P T / σρ := by
   obtain ⟨h1, h2, h3⟩ := hv
@@ -650,9 +654,9 @@ theorem halbachChatterjee_homogeneous {Tref Pref ρref P T σT σP σρ : ℝ}
   ring
 
 theorem halbachChatterjee_homogeneous_witness : ∃ Tref Pref ρref P T σT σP σρ : ℝ,
-    ValidScales Tref Pref ρref ∧ 0 < P ∧ 0 < T ∧ ValidScales σT σP σρ :=
+    ValidScales Tref Pref ρref ∧ 0 < P ∧ 0 < T ∧ P / Pref ≤ 1400000 ∧ ValidScales σT σP σρ :=
   ⟨1, 100000, 1000, 1e8, 1100, 1273, 1e7, 3000, ⟨by norm_num, by norm_num, by norm_num⟩,
-    by norm_num, by norm_num, by norm_num, by norm_num, by norm_num⟩
+    by norm_num, by norm_num, by norm_num, by norm_num, by norm_num, by norm_num⟩
 
 /-- Bounds on `hcZ` from the sign of the cubic, for coefficients known to lie in an interval. -/
 private theorem density_of_hcZ {p z1 z2 lo hi : ℝ} (hp : 0 < p) (h1 : z1 < hcZ 673 p)
@@ -674,11 +678,10 @@ private theorem density_of_hcZ {p z1 z2 lo hi : ℝ} (hp : 0 < p) (h1 : z1 < hcZ
   · refine lt_of_le_of_lt hhi ?_
     gcongr
 
-/-- The docstring warns: "the density jumps where the vapor-like root vanishes (at 673 K from 208 to
-481 kg/m³ between 27.7 and 27.8 MPa)". The two values hold to the quoted digits. -/
-theorem halbachChatterjee_jump :
-    |halbachChatterjee 1 100000 1000 (277 * 100000) 673 - 208| < (0.5 : ℝ) ∧
-      |halbachChatterjee 1 100000 1000 (278 * 100000) 673 - 481| < (0.5 : ℝ) := by
+private theorem density_at_ends :
+    (|halbachChatterjee 1 100000 1000 (277 * 100000) 673 - 208| < (0.5 : ℝ) ∧
+      |halbachChatterjee 1 100000 1000 (278 * 100000) 673 - 481| < (0.5 : ℝ)) ∧
+      0.3 < hcZ 673 (277 : ℝ) ∧ hcZ 673 (278 : ℝ) < 0.3 := by
   have hs1 : (25.942243 : ℝ) < √673 := Real.lt_sqrt_of_sq_lt (by norm_num)
   have hs2 : √673 < (25.942244 : ℝ) := (Real.sqrt_lt' (by norm_num)).2 (by norm_num)
   have hA : ∀ p : ℝ, hcA 673 p = hcAttraction 673 * p / (83.143 * 83.143 * (673 * 673)) / √673 := by
@@ -687,6 +690,7 @@ theorem halbachChatterjee_jump :
   have hfac : ∀ A B Z : ℝ, cubic (A - B - B * B) (A * B) Z =
       A * (Z - B) + (Z ^ 3 - Z ^ 2 - (B + B * B) * Z) := by
     intro A B Z; simp only [cubic]; ring
+  rw [and_and_and_comm]
   constructor
   · have a1 : (0.3993131 : ℝ) < hcA 673 277 := by
       rw [hA, lt_div_iff₀ hs0]; norm_num [hcAttraction]; nlinarith
@@ -709,6 +713,7 @@ theorem halbachChatterjee_jump :
       nlinarith [mul_nonneg ht ht]
     have h := density_of_hcZ (p := 277) (z1 := 0.42779) (z2 := 0.4297) (lo := 207.5) (hi := 208.5)
       (by norm_num) (by linarith) h2 (by norm_num) (by norm_num) (by norm_num) (by norm_num)
+    refine ⟨?_, by linarith⟩
     rw [abs_lt]; constructor <;> linarith [h.1, h.2]
   · have a1 : (0.4007547 : ℝ) < hcA 673 278 := by
       rw [hA, lt_div_iff₀ hs0]; norm_num [hcAttraction]; nlinarith
@@ -731,11 +736,70 @@ theorem halbachChatterjee_jump :
       nlinarith
     have h := density_of_hcZ (p := 278) (z1 := 0.18589) (z2 := 0.18626) (lo := 480.5) (hi := 481.5)
       (by norm_num) (by linarith) h2 (by norm_num) (by norm_num) (by norm_num) (by norm_num)
+    refine ⟨?_, by linarith⟩
     rw [abs_lt]; constructor <;> linarith [h.1, h.2]
+
+/-- Between 277 and 278 bar no root of the cubic at 673 K has the value 0.3: the vapor-like root
+stays above it and the liquid-like root below. -/
+private theorem hcZ_ne {p : ℝ} (hp : p ∈ Icc 277 278) : hcZ 673 p ≠ 0.3 := by
+  obtain ⟨p1, p2⟩ := hp
+  have hs2 : √673 < (25.942244 : ℝ) := (Real.sqrt_lt' (by norm_num)).2 (by norm_num)
+  have hs0 : 0 < √(673 : ℝ) := by positivity
+  have hA : (0.3993 : ℝ) < hcA 673 p := by
+    rw [hcA, hcR_real, Scalar.sqrt_real, ← div_div, lt_div_iff₀ hs0]
+    norm_num [hcAttraction]; nlinarith
+  have hb : hcCovolume p ≤ 15.6 := by
+    rw [hcCovolume, div_le_iff₀ (by positivity)]
+    nlinarith [mul_nonneg (sub_nonneg.2 p1) (sub_nonneg.2 p2), pow_pos (by linarith : 0 < p) 3]
+  have hB : hcB 673 p < 0.0776 := by
+    rw [hcB, hcR_real, div_lt_iff₀ (by norm_num)]; nlinarith
+  have hB0 : 0 < hcB 673 p := (hcB_lt_hcZ (by norm_num) (by linarith) (by linarith)).1
+  intro he
+  have h0 := (largestCubicRoot_spec (hcA 673 p - hcB 673 p - hcB 673 p * hcB 673 p)
+    (hcA 673 p * hcB 673 p)).1
+  rw [hcZ] at he
+  rw [he] at h0
+  simp only [cubic] at h0
+  nlinarith [mul_pos (sub_pos.2 hA) (sub_pos.2 hB), mul_pos hB0 (sub_pos.2 hB)]
+
+/-- The docstring warns: "the density jumps where the vapor-like root vanishes (at 673 K from 208 to
+481 kg/m³ between 27.7 and 27.8 MPa)". The two values hold to the quoted digits, and at some
+pressure between them the density, as a function of pressure, is discontinuous. -/
+theorem halbachChatterjee_jump :
+    |halbachChatterjee 1 100000 1000 (277 * 100000) 673 - 208| < (0.5 : ℝ) ∧
+      |halbachChatterjee 1 100000 1000 (278 * 100000) 673 - 481| < (0.5 : ℝ) ∧
+      ∃ P ∈ Icc (277 * 100000 : ℝ) (278 * 100000),
+        ¬ ContinuousAt (fun P => halbachChatterjee 1 100000 1000 P 673) P := by
+  obtain ⟨⟨h1, h2⟩, z1, z2⟩ := density_at_ends
+  refine ⟨h1, h2, ?_⟩
+  by_contra! hc
+  have hv : ValidScales 1 100000 1000 := ⟨by norm_num, by norm_num, by norm_num⟩
+  -- a continuous density would make the compressibility `Mp/(ρRT)` continuous
+  have hZ : ∀ p ∈ Icc (277 : ℝ) 278, hcZ 673 p =
+      1000 * (18.0153 * p) / (halbachChatterjee 1 100000 1000 (p * 100000) 673 * 83.143 * 673) := by
+    intro p hp
+    have hp0 : 0 < p := by linarith [hp.1]
+    have hz : 0 < hcZ 673 p := by
+      have := hcB_lt_hcZ (θ := 673) (by norm_num) hp0 (by linarith [hp.2])
+      exact this.1.trans this.2
+    rw [halbachChatterjee_eq hv (by positivity) (by norm_num), hcM_real, hcR_real, div_one,
+      mul_div_cancel_right₀ _ (by norm_num : (100000 : ℝ) ≠ 0)]
+    field_simp
+  have hcont : ContinuousOn (hcZ 673) (Icc (277 : ℝ) 278) := by
+    refine ContinuousOn.congr (fun p hp => ContinuousAt.continuousWithinAt ?_) hZ
+    have hp0 : 0 < p := by linarith [hp.1]
+    have hρ := halbachChatterjee_pos (P := p * 100000) (T := 673) hv (by positivity) (by norm_num)
+      (by rw [mul_div_cancel_right₀ _ (by norm_num : (100000 : ℝ) ≠ 0)]; linarith [hp.2])
+    have h := hc (p * 100000) ⟨by linarith [hp.1], by linarith [hp.2]⟩
+    have h' : ContinuousAt (fun p => halbachChatterjee 1 100000 1000 (p * 100000) 673) p :=
+      ContinuousAt.comp (f := fun p : ℝ => p * 100000) h (by fun_prop)
+    exact ContinuousAt.div (by fun_prop) (by fun_prop) (by positivity)
+  obtain ⟨p, hp, h⟩ := intermediate_value_Icc' (by norm_num) hcont ⟨z2.le, z1.le⟩
+  exact hcZ_ne hp h
 
 /-! ### `IdealGas_Density` -/
 
-/-- The docstring: "Unlike `RedlichKwong_Density` this is dimensionally homogeneous, so it
+/-- The docstring: "Like `RedlichKwong_Density` this is dimensionally homogeneous, so it
 nondimensionalizes cleanly", with the gas constant scaled by its own units. -/
 theorem idealGas_homogeneous {Rs P T σT σP σρ : ℝ} (hR : 0 < Rs) (hT : 0 < T)
     (hσ : ValidScales σT σP σρ) :
@@ -1040,9 +1104,9 @@ theorem redlichKwongFit_negative : redlichKwongFit 273.15 1 100000 1000 30000000
 private theorem sum9_eq (x : Fin 9 → ℝ) : sum9 x = ∑ i, x i := by
   simp [sum9, Fin.sum_univ_castSucc]
 
-private theorem meltDensity_eq {o : Oxides ℝ} {w : Fin 9 → ℝ} (hw : ValidOxides w o.MW) (P T : ℝ) :
+private theorem meltDensity_eq {o : Oxides ℝ} {w : Fin 9 → ℝ} (hw : ValidOxides w o) (P T : ℝ) :
     meltDensity o w P T = (∑ i, w i) / ∑ i, w i * (o.volume P T i / o.MW i) := by
-  obtain ⟨h0, hs, hM⟩ := hw
+  obtain ⟨h0, hs, hM, -⟩ := hw
   rw [sum9_eq] at hs
   have hS : 0 < ∑ i, w i / (∑ i, w i) * 100 / o.MW i := by
     obtain ⟨i, -, hi⟩ := Finset.exists_lt_of_sum_lt (s := Finset.univ) (f := fun _ => (0 : ℝ))
@@ -1071,9 +1135,9 @@ private theorem meltDensity_eq {o : Oxides ℝ} {w : Fin 9 → ℝ} (hw : ValidO
   · simp [h]
   · field_simp
 
-private theorem melt_eq (o : Oxides ℝ) (w : Fin 9 → ℝ) (P T m : ℝ) :
+private theorem melt_eq (o : Oxides ℝ) (w : Fin 9 → ℝ) (P T : ℝ) {m : ℝ} (hm : 0 ≤ m) :
     melt o w P T m = meltDensity o (withWater w m) P T := by
-  simp only [melt, Scalar.isZero_real, decide_eq_true_eq]
+  simp only [melt, Scalar.lt_real, Scalar.isZero_real, decide_eq_true_eq, not_lt.2 hm, ite_false]
   split_ifs with h
   · congr 1
     funext i
@@ -1093,8 +1157,9 @@ private theorem withWater_sum (w : Fin 9 → ℝ) (m : ℝ) (f : Fin 9 → ℝ) 
   · simp [withWater, Finset.ne_of_mem_erase hi]
   · simp [withWater]
 
-private theorem withWater_valid {w MW : Fin 9 → ℝ} {m : ℝ} (hv : ValidOxides w MW) (hm : 0 ≤ m)
-    (hd : 0 < ∑ i ∈ Finset.univ.erase 8, w i + 100 * m) : ValidOxides (withWater w m) MW := by
+private theorem withWater_valid {o : Oxides ℝ} {w : Fin 9 → ℝ} {m : ℝ} (hv : ValidOxides w o)
+    (hm : 0 ≤ m) (hd : 0 < ∑ i ∈ Finset.univ.erase 8, w i + 100 * m) :
+    ValidOxides (withWater w m) o := by
   refine ⟨fun i => ?_, ?_, hv.2.2⟩
   · simp only [withWater]; split_ifs
     · positivity
@@ -1104,21 +1169,21 @@ private theorem withWater_valid {w MW : Fin 9 → ℝ} {m : ℝ} (hv : ValidOxid
     rw [sum9_eq, this]; exact hd
 
 private theorem melt_eq_ratio {o : Oxides ℝ} {w : Fin 9 → ℝ} {P T m : ℝ}
-    (hv : ValidOxides w o.MW) (hm : 0 ≤ m) (hd : 0 < ∑ i ∈ Finset.univ.erase 8, w i + 100 * m) :
+    (hv : ValidOxides w o) (hm : 0 ≤ m) (hd : 0 < ∑ i ∈ Finset.univ.erase 8, w i + 100 * m) :
     melt o w P T m = (∑ i ∈ Finset.univ.erase 8, w i + 100 * m) /
       (∑ i ∈ Finset.univ.erase 8, w i * (o.volume P T i / o.MW i) +
         100 * m * (o.volume P T 8 / o.MW 8)) := by
   have h := withWater_sum w m (fun _ => 1)
   simp only [mul_one] at h
-  rw [melt_eq, meltDensity_eq (withWater_valid hv hm hd), withWater_sum, h]
+  rw [melt_eq _ _ _ _ hm, meltDensity_eq (withWater_valid hv hm hd), withWater_sum, h]
 
-/-- The docstring: "`100 * mH2O` takes the place of `oxd_wt[9]` before the oxides are normalized to
-100 %, so the melt has the water mass fraction `100mH2O / (sum(oxd_wt[1:8]) + 100mH2O)`". The
-specific volume of the melt is the mean of those of the oxides, `V/MW`, weighted by the mass
-fractions of such a melt. The call that recomputes the aggregates and the call that uses the stored
-ones, at `mH2O = oxd_wt[9] / 100`, both follow this. -/
+/-- The docstring: "`100 * mH2O` takes the place of `oxd_wt[9]`, in the units of the other contents,
+and the nine contents are then normalized by their sum", with a water mass fraction of
+`mH2O / (sum(oxd_wt[1:8]) / 100 + mH2O)`. The specific volume of the melt is the mean of those of
+the oxides, `V/MW`, weighted by the mass fractions of such a melt. The call that recomputes the
+aggregates and the call that uses the stored ones, at `mH2O = oxd_wt[9] / 100`, both follow this. -/
 theorem melt_specific_volume {o : Oxides ℝ} {w : Fin 9 → ℝ} {P T m : ℝ}
-    (hv : ValidOxides w o.MW) (hm : 0 ≤ m) (hd : 0 < ∑ i ∈ Finset.univ.erase 8, w i + 100 * m)
+    (hv : ValidOxides w o) (hm : 0 ≤ m) (hd : 0 < ∑ i ∈ Finset.univ.erase 8, w i + 100 * m)
     (hV : ∀ i, 0 < o.volume P T i) :
     let total := ∑ i ∈ Finset.univ.erase 8, w i + 100 * m
     0 < melt o w P T m ∧ 1 / melt o w P T m =
@@ -1134,8 +1199,8 @@ theorem melt_specific_volume {o : Oxides ℝ} {w : Fin 9 → ℝ} {P T m : ℝ}
     obtain ⟨i, -, hi⟩ := Finset.exists_lt_of_sum_lt (s := Finset.univ) (f := fun _ => (0 : ℝ))
       (g := withWater w m) (by simpa using hs)
     refine Finset.sum_pos' (fun i _ => ?_) ⟨i, Finset.mem_univ _, ?_⟩
-    · exact mul_nonneg (hw.1 i) (div_pos (hV i) (hw.2.2 i)).le
-    · exact mul_pos hi (div_pos (hV i) (hw.2.2 i))
+    · exact mul_nonneg (hw.1 i) (div_pos (hV i) (hw.2.2.1 i)).le
+    · exact mul_pos hi (div_pos (hV i) (hw.2.2.1 i))
   rw [melt_eq_ratio hv hm hd]
   refine ⟨div_pos hd hden, ?_⟩
   rw [one_div_div, add_div, Finset.sum_div]
@@ -1146,13 +1211,13 @@ theorem melt_specific_volume {o : Oxides ℝ} {w : Fin 9 → ℝ} {P T m : ℝ}
 /-- Invariant: the density of the melt lies between the smallest and the largest density `MW/V` of
 its oxides. -/
 theorem melt_between {o : Oxides ℝ} {w : Fin 9 → ℝ} {P T m lo hi : ℝ}
-    (hv : ValidOxides w o.MW) (hm : 0 ≤ m) (hd : 0 < ∑ i ∈ Finset.univ.erase 8, w i + 100 * m)
+    (hv : ValidOxides w o) (hm : 0 ≤ m) (hd : 0 < ∑ i ∈ Finset.univ.erase 8, w i + 100 * m)
     (hV : ∀ i, 0 < o.volume P T i) (hlo : ∀ i, lo ≤ o.MW i / o.volume P T i)
     (hhi : ∀ i, o.MW i / o.volume P T i ≤ hi) :
     lo ≤ melt o w P T m ∧ melt o w P T m ≤ hi := by
   have hw := withWater_valid hv hm hd
   have hpos := (melt_specific_volume hv hm hd hV).1
-  rw [melt_eq, meltDensity_eq hw] at hpos ⊢
+  rw [melt_eq _ _ _ _ hm, meltDensity_eq hw] at hpos ⊢
   have hs := hw.2.1
   rw [sum9_eq] at hs
   have hden : 0 < ∑ i, withWater w m i * (o.volume P T i / o.MW i) :=
@@ -1161,35 +1226,43 @@ theorem melt_between {o : Oxides ℝ} {w : Fin 9 → ℝ} {P T m lo hi : ℝ}
   constructor <;> refine Finset.sum_le_sum fun i _ => ?_
   · have h1 := (le_div_iff₀ (hV i)).1 (hlo i)
     have h2 : lo * (o.volume P T i / o.MW i) ≤ 1 := by
-      rw [← mul_div_assoc]; exact (div_le_one (hv.2.2 i)).2 h1
+      rw [← mul_div_assoc]; exact (div_le_one (hv.2.2.1 i)).2 h1
     calc _ = withWater w m i * (lo * (o.volume P T i / o.MW i)) := by ring
       _ ≤ withWater w m i * 1 := mul_le_mul_of_nonneg_left h2 (hw.1 i)
       _ = _ := mul_one _
   · have h1 := (div_le_iff₀ (hV i)).1 (hhi i)
     have h2 : 1 ≤ hi * (o.volume P T i / o.MW i) := by
-      rw [← mul_div_assoc]; exact (one_le_div (hv.2.2 i)).2 h1
+      rw [← mul_div_assoc]; exact (one_le_div (hv.2.2.1 i)).2 h1
     calc _ = withWater w m i * 1 := (mul_one _).symm
       _ ≤ withWater w m i * (hi * (o.volume P T i / o.MW i)) :=
         mul_le_mul_of_nonneg_left h2 (hw.1 i)
       _ = _ := by ring
 
 /-- The docstring: the oxide contents "are normalized to 100 %". Multiplying all nine by the same
-factor leaves the density unchanged when the water content is not overridden. -/
-theorem melt_normalized {o : Oxides ℝ} {w : Fin 9 → ℝ} {k : ℝ} (hv : ValidOxides w o.MW)
-    (hk : 0 < k) (P T : ℝ) :
+factor leaves the density unchanged when the water content is not overridden. The positive volume
+of the melt, `sum_Vliq` in Julia, restricts `P` and `T` to a physical range that no constructor can
+check: the volume of the default law falls to zero near 17 GPa at 1473 K, where the density is
+infinite, and is negative at higher pressure. -/
+theorem melt_normalized {o : Oxides ℝ} {w : Fin 9 → ℝ} {k P T : ℝ} (hv : ValidOxides w o)
+    (hk : 0 < k) (_hV : 0 < sum9 fun i => o.volume P T i * moleFraction w o.MW i) :
     meltDefaultWater o (fun i => k * w i) P T = meltDefaultWater o w P T := by
-  have hv' : ValidOxides (fun i => k * w i) o.MW := by
+  have hv' : ValidOxides (fun i => k * w i) o := by
     refine ⟨fun i => mul_nonneg hk.le (hv.1 i), ?_, hv.2.2⟩
     have := hv.2.1
     rw [sum9_eq] at this ⊢
     rw [← Finset.mul_sum]; positivity
-  have h : ∀ w : Fin 9 → ℝ, meltDefaultWater o w P T = meltDensity o w P T := fun w => by
-    simp [meltDefaultWater, melt]
-  rw [h, h, meltDensity_eq hv', meltDensity_eq hv]
+  have h : ∀ {w : Fin 9 → ℝ}, ValidOxides w o → meltDefaultWater o w P T = meltDensity o w P T :=
+    fun {w} hw => by
+      have : ¬ w 8 / 100 < 0 := not_lt.2 (div_nonneg (hw.1 8) (by norm_num))
+      simp [meltDefaultWater, melt, this]
+  rw [h hv', h hv, meltDensity_eq hv', meltDensity_eq hv]
   simp only [mul_assoc, ← Finset.mul_sum]
   exact mul_div_mul_left _ _ hk.ne'
 
 private theorem defaultOxides_MW_pos (i : Fin 9) : 0 < (defaultOxides : Oxides ℝ).MW i := by
+  fin_cases i <;> norm_num [defaultOxides]
+
+private theorem defaultOxides_MV_pos (i : Fin 9) : 0 < (defaultOxides : Oxides ℝ).MV i := by
   fin_cases i <;> norm_num [defaultOxides]
 
 private theorem default_volume {P T : ℝ} (hP : P ∈ Icc 0 3000000000)
@@ -1217,8 +1290,8 @@ theorem melt_default_water_strictAntiOn {w : Fin 9 → ℝ} {P T : ℝ} (hw : �
     (∀ m ≥ 0, 0 < melt defaultOxides w P T m) ∧
       StrictAntiOn (melt defaultOxides w P T) (Ici 0) := by
   obtain ⟨hV, hV8⟩ := default_volume hP hT
-  have hv : ValidOxides w (defaultOxides : Oxides ℝ).MW := by
-    refine ⟨hw, ?_, defaultOxides_MW_pos⟩
+  have hv : ValidOxides w (defaultOxides : Oxides ℝ) := by
+    refine ⟨hw, ?_, defaultOxides_MW_pos, defaultOxides_MV_pos⟩
     rw [sum9_eq, ← Finset.sum_erase_add _ _ (Finset.mem_univ (8 : Fin 9))]
     linarith [hw 8]
   have hdm : ∀ m : ℝ, 0 ≤ m → 0 < ∑ i ∈ Finset.univ.erase 8, w i + 100 * m := fun m hm => by
@@ -1257,18 +1330,18 @@ theorem melt_default_water_strictAntiOn_witness : ∃ (w : Fin 9 → ℝ) (P T :
   ⟨defaultComposition, 1e8, 1473.15, defaultComposition_nonneg, defaultComposition_dry,
     by norm_num, by norm_num⟩
 
-private theorem default_valid : ValidOxides defaultComposition (defaultOxides : Oxides ℝ).MW := by
-  refine ⟨defaultComposition_nonneg, ?_, defaultOxides_MW_pos⟩
+private theorem default_valid : ValidOxides defaultComposition (defaultOxides : Oxides ℝ) := by
+  refine ⟨defaultComposition_nonneg, ?_, defaultOxides_MW_pos, defaultOxides_MV_pos⟩
   norm_num [sum9, defaultComposition]
 
 theorem melt_specific_volume_witness : ∃ (o : Oxides ℝ) (w : Fin 9 → ℝ) (P T m : ℝ),
-    ValidOxides w o.MW ∧ 0 ≤ m ∧ 0 < ∑ i ∈ Finset.univ.erase 8, w i + 100 * m ∧
+    ValidOxides w o ∧ 0 ≤ m ∧ 0 < ∑ i ∈ Finset.univ.erase 8, w i + 100 * m ∧
       ∀ i, 0 < o.volume P T i :=
   ⟨defaultOxides, defaultComposition, 1e8, 1473.15, 0, default_valid, le_rfl,
     by simpa using defaultComposition_dry, (default_volume (by norm_num) (by norm_num)).1⟩
 
 theorem melt_between_witness : ∃ (o : Oxides ℝ) (w : Fin 9 → ℝ) (P T m lo hi : ℝ),
-    ValidOxides w o.MW ∧ 0 ≤ m ∧ 0 < ∑ i ∈ Finset.univ.erase 8, w i + 100 * m ∧
+    ValidOxides w o ∧ 0 ≤ m ∧ 0 < ∑ i ∈ Finset.univ.erase 8, w i + 100 * m ∧
       (∀ i, 0 < o.volume P T i) ∧ (∀ i, lo ≤ o.MW i / o.volume P T i) ∧
       ∀ i, o.MW i / o.volume P T i ≤ hi := by
   have hV := (default_volume (P := 1e8) (T := 1473.15) (by norm_num) (by norm_num)).1
@@ -1280,8 +1353,10 @@ theorem melt_between_witness : ∃ (o : Oxides ℝ) (w : Fin 9 → ℝ) (P T m l
     (defaultOxides : Oxides ℝ).volume 1e8 1473.15 i)
     (fun j _ => (div_pos (defaultOxides_MW_pos j) (hV j)).le) (Finset.mem_univ i)
 
-theorem melt_normalized_witness : ∃ (o : Oxides ℝ) (w : Fin 9 → ℝ) (k : ℝ),
-    ValidOxides w o.MW ∧ 0 < k := ⟨defaultOxides, defaultComposition, 2, default_valid, two_pos⟩
+theorem melt_normalized_witness : ∃ (o : Oxides ℝ) (w : Fin 9 → ℝ) (k P T : ℝ),
+    ValidOxides w o ∧ 0 < k ∧ 0 < sum9 fun i => o.volume P T i * moleFraction w o.MW i := by
+  refine ⟨defaultOxides, defaultComposition, 2, 1e8, 1473.15, default_valid, two_pos, ?_⟩
+  norm_num [sum9, moleFraction, Oxides.volume, defaultOxides, defaultComposition]
 
 end Real
 

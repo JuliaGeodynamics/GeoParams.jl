@@ -30,6 +30,7 @@ include("lean_golden/common.jl")
                 Tref = (1500.0 .+ 10.0 .* i) .* K,
                 P0 = 2.0e5Pa,
             ),
+            Melt_DensityX(; oxd_wt = (ntuple(_ -> 0.0, 8)..., 1.0)),
         ),
     )
     CD = GEO_units(; viscosity = 1.0e21, length = 100km, temperature = 800C, stress = 50MPa)
@@ -45,9 +46,10 @@ include("lean_golden/common.jl")
         else
             p = laws[Int(law)][Int(set)]
             P, T = x, y
-            water = law == 4 && z >= 0 ? (; mH2O = z) : (;)
+            water = law == 4 && z != -1 ? (; mH2O = z) : (;)   # -1: the stored content
             if isnan(value)
                 @test isnan(compute_density(p, (; P, T, water...)))
+                @test isnan(ustrip(kg / m^3, compute_density(p, (; P = P * Pa, T = T * K, water...))))
                 continue
             end
             @test compute_density(p, (; P, T, water...)) ≈ value rtol = RTOL

@@ -89,12 +89,12 @@ settled, add `(ruled: <decision>)` to its `Ruling` field. Do not delete items.
 - Reading B: `mH2O` is the mass fraction of water in the melt, and the other eight oxides share
   `1 - mH2O`.
 - Modeled: A, in `withWater` and `equationofstate-melt-specific-volume`
-- Why: the code does A. The docstring calls `mH2O` "melt water content, mass fraction", which is B.
+- Why: the code does A. The keyword's name, for a melt water content as a mass fraction, suggests B.
   They agree only if the dry contents add up to `100 (1 - mH2O)`. The default dry contents add up to
-  98.97, so `mH2O = 0.05` gives a melt with 4.81 % water. The docstring states the normalization.
+  98.97, so `mH2O = 0.05` gives a melt with 4.81 % water.
   Remedies: keep A, or divide the dry contents by their sum and multiply them by
   `100 (1 - mH2O)`, which changes the density of every call with `mH2O`.
-- Ruling: open
+- Ruling: (ruled: A. The docstring states the resulting water mass fraction.)
 
 ## Melt_DensityX: should the unused keywords be accepted?
 
@@ -106,7 +106,8 @@ settled, add `(ruled: <decision>)` to its `Ruling` field. Do not delete items.
 - Why: `Melt_DensityX(; sum_XMW = 1kg / mol)` returns the same densities as `Melt_DensityX()`
   without a message. The density does not read `ρ0`, `α`, `β` and `sum_Vliq` either; `get_α` reads
   `α`. Remedies: document the keywords as derived or unused, or reject them.
-- Ruling: open
+- Ruling: (ruled: A. The docstring names the derived keywords and the fields that the density does
+  not use.)
 
 ## Density laws: which units do parameters have when the state has none?
 
@@ -120,4 +121,5 @@ settled, add `(ruled: <decision>)` to its `Ruling` field. Do not delete items.
   `Pref = 1e5Pa`, and `IdealGas_Density(; Rs = 0.4615kJ / kg / K)` a thousand times the value for
   `Rs = 461.5J / kg / K`. Calls with unitful `P` and `T`, and nondimensionalized laws, are correct.
   Other laws built on `GeoUnit` share this.
-- Ruling: open
+- Ruling: open, tracked for a package-wide decision. The docstrings of the four laws of
+  `Density.EquationOfState` and `docs/src/man/nondimensionalize.md` state reading A.
