@@ -733,6 +733,10 @@ using ForwardDiff
         nd = nondimensionalize(DislocationCreep(; A = 1.0e-55Pa^-3.5 / s, n = 3.5), CD)
         nd32 = convert_precision(Float32, nd)
         @test_throws ["DislocationCreep.A", "outside the range of Float32"] dimensionalize(nd32, CD)
+        # each molar weight, about 1e-37, fits; the sum over their inverses does not
+        melt = convert_precision(Float32, Melt_DensityX())
+        @test_throws "Melt_DensityX cannot compute the mean molar weight in Float32" nondimensionalize(melt, SI_units())
+        @test isfinite(nondimensionalize(melt, CD).sum_XMW.val)
         # a law that is switched off stays so, and non-finite values are not the conversion's doing
         off = DislocationCreep(; A = 0.0Pa^-3.5 / s, n = 3.5)
         @test iszero(nondimensionalize(off, CD).A.val)
