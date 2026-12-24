@@ -538,6 +538,61 @@ import GeoParams: ntuple_idx
     # thermal softening should hold in ND as well
     @test τ_T2_ND < τ_T1_ND
 
+    @testset "Herschel-Bulkley inverse where ηT exceeds η0" begin
+        # with Q = 63772 K, ηT / η0 grows from 1e-4 at Tr to 1e66 at 300 K
+        for T in (300.0, 700.0, 900.0, 1000.0, 1273.0, 1800.0), τ in (1.0, 5.0e7, 1.0e8, 1.0e8 + 1, 2.0e8, 5.0e9)
+            ε = compute_εII(x1_Q, τ; T)
+            @test compute_τII(x1_Q, ε; T) ≈ τ rtol = 1.0e-12
+            @test dεII_dτII(x1_Q, τ; T) * dτII_dεII(x1_Q, ε; T) ≈ 1 rtol = 1.0e-6
+            ε32 = compute_εII(x1_Q, Float32(τ); T)
+            @test ε32 isa Float32
+            # compared in stress: next to the yield stress the strain rate is ill-conditioned
+            if ε > floatmin(Float32)
+                @test compute_τII(x1_Q, Float64(ε32); T) ≈ Float32(τ) rtol = 1.0e-5
+            else
+                @test 0 <= ε32 <= floatmin(Float32)
+            end
+        end
+        # ηT / η0 of order one and above, with the root next to x = εII / εr = 1
+        for r in (0.1, 1.0, 10.0, 100.0), n in (0.5, 1.0, 1.5, 3.0, 10.0), t in (0.1, 0.9, 1.0, 2.0, 50.0, 300.0)
+            hb = HerschelBulkley(; n, ηr = r * 1.0e24Pa * s)
+            ε = compute_εII(hb, t * 1.0e8; T = 1273.0)
+            @test compute_τII(hb, ε; T = 1273.0) ≈ t * 1.0e8 rtol = 1.0e-12
+            @test dεII_dτII(hb, t * 1.0e8; T = 1273.0) * dτII_dεII(hb, ε; T = 1273.0) ≈ 1 rtol = 1.0e-6
+        end
+    end
+
+    @testset "Herschel-Bulkley in Float32" begin
+        for ε in (1.0e-30, 1.0e-20, 1.0e-16, 1.0e-14, 1.0e-10), T in (900.0, 1273.0)
+            for f in (compute_τII, dτII_dεII, GeoParams.compute_hb_viscosity_εII)
+                y = f(x1_Q, Float32(ε); T = Float32(T))
+                @test y isa Float32
+                @test y ≈ f(x1_Q, Float64(Float32(ε)); T) rtol = 1.0e-4
+            end
+        end
+    end
+
+    @testset "Herschel-Bulkley with units" begin
+        ε, τ = 1.0e-14, 2.0e8
+        @test compute_εII(x1_Q, 200MPa; T = 1273K) ≈ compute_εII(x1_Q, τ; T = 1273.0) / s rtol = 1.0e-12
+        @test compute_τII(x1_Q, uconvert(yr^-1, ε / s); T = 1273K) ≈ compute_τII(x1_Q, ε; T = 1273.0) * Pa rtol = 1.0e-12
+        @test compute_τII(x1_Q, ε / s; T = 1000C) ≈ compute_τII(x1_Q, ε; T = 1273.15) * Pa rtol = 1.0e-12
+        @test compute_εII(x1_Q, τ; T = 1000C) ≈ compute_εII(x1_Q, τ; T = 1273.15) rtol = 1.0e-12
+        @test dεII_dτII(x1_Q, 200MPa; T = 1273K) ≈ dεII_dτII(x1_Q, τ; T = 1273.0) / (Pa * s) rtol = 1.0e-12
+        @test dτII_dεII(x1_Q, ε / s; T = 1273K) ≈ dτII_dεII(x1_Q, ε; T = 1273.0) * Pa * s rtol = 1.0e-12
+    end
+
+    @testset "Herschel-Bulkley invalid parameters" begin
+        for n in (0, -1, Inf, NaN)
+            @test_throws "requires a finite n > 0" HerschelBulkley(; n)
+        end
+        @test_throws "requires a finite η0 > 0" HerschelBulkley(η0 = 0Pa * s)
+        @test_throws "requires a finite τ0 > 0" HerschelBulkley(τ0 = 0Pa)
+        @test_throws "requires a finite ηr > 0" HerschelBulkley(ηr = -1Pa * s)
+        @test_throws "requires a finite Tr > 0" HerschelBulkley(Tr = 0K)
+        @test_throws "requires a finite Q" HerschelBulkley(Q = Inf * K)
+    end
+
     # fig = Figure(size = (800, 600))
     # ax = Axis(fig[1, 1], xlabel = "T [C]", ylabel = "log10(η [Pas])")
     # lines!(ax, ustrip.(T) .- 273.15, log10.(ustrip.(η_MORB)), label = "MORB, εII=1e-5/s")
