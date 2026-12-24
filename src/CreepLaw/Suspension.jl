@@ -67,7 +67,8 @@ describe their suspensions as Herschel–Bulkley fluids; this law is their consi
 - Mueller, S., Llewellin, E. W., & Mader, H. M. (2010). The rheology of suspensions of solid particles. Proceedings of the Royal Society A, 466(2116), 1201–1228. https://doi.org/10.1098/rspa.2009.0445
 """
 function Mueller2010_Crystals(; aspect_ratio)
-    aspect_ratio >= 1 || throw(ArgumentError("Mueller2010_Crystals: aspect_ratio must be at least 1, got $aspect_ratio"))
+    1 <= aspect_ratio < Inf ||
+        throw(ArgumentError("Mueller2010_Crystals: aspect_ratio must be at least 1 and finite, got $aspect_ratio"))
     return Roscoe1952_Crystals(2 / (0.321 * aspect_ratio + 3.02), 2)
 end
 

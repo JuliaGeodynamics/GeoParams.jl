@@ -485,11 +485,24 @@ end
         end
     end
     @test iszero(compute_εII(Suspension(LinearViscous(); crystals = Roscoe1952_Crystals(ϕ_max = 1)), 1.0e5; ϕ_x = 1, ϕ_gas = 0))
+    # `nothing` has no maximum packing: the strain rate is that of the melt law
+    for bubbles in (nothing, IshiiZuber1979_Bubbles(), Mader2013_Bubbles())
+        ε = compute_εII(Suspension(LinearViscous(); bubbles), 1.0e5; ϕ_x = 1.0, ϕ_gas = 0.0)
+        @test ε ≈ compute_εII(LinearViscous(), 1.0e5)
+    end
 end
 
 @testset "Suspension: parameters out of range after conversion" begin
     @test_throws "ϕ_max must lie in (0, 1], got 0.0" Roscoe1952_Crystals{Float32}(1.0e-50, 2)
     @test_throws "n must be positive and finite, got Inf" Roscoe1952_Crystals{Float32}(0.5, 1.0e50)
+    @test_throws "ϕ_max must lie in (0, 1], got 0.0" Roscoe1952_Crystals{Float32}(1.0e-50, 2.5)
+    # the smallest positive number, and the ends of the range after rounding
+    @test Roscoe1952_Crystals{Float32}(nextfloat(0.0f0), 2.5).ϕ_max === nextfloat(0.0f0)
+    @test Roscoe1952_Crystals{Float32}(1 + 1.0e-9, 2.5).ϕ_max === 1.0f0
+    @test_throws "ϕ_max must lie in (0, 1]" Roscoe1952_Crystals{Float32}(nextfloat(1.0f0), 2.5)
+    for crystals in (Mueller2010_Crystals, Vona2011_Crystals), aspect_ratio in (Inf, NaN, 0.5)
+        @test_throws "aspect_ratio must be at least 1 and finite" crystals(; aspect_ratio)
+    end
     @test Roscoe1952_Crystals{Float32}(0.5, 2) === Roscoe1952_Crystals(0.5f0, 2.0f0)
     # integers join the precision of the other parameters
     @test_throws "n must be positive and finite" Roscoe1952_Crystals(Float16(0.5), 10^6)

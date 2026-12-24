@@ -17,7 +17,8 @@ Roscoe1952_Crystals(; ϕ_max = 1 / 1.35, n = 2.5) = Roscoe1952_Crystals(ϕ_max, 
 end
 ### src/CreepLaw/Suspension.jl => muellerPacking
 function Mueller2010_Crystals(; aspect_ratio)
-    aspect_ratio >= 1 || throw(ArgumentError("Mueller2010_Crystals: aspect_ratio must be at least 1, got $aspect_ratio"))
+    1 <= aspect_ratio < Inf ||
+        throw(ArgumentError("Mueller2010_Crystals: aspect_ratio must be at least 1 and finite, got $aspect_ratio"))
     return Roscoe1952_Crystals(2 / (0.321 * aspect_ratio + 3.02), 2)
 end
 ### src/CreepLaw/Suspension.jl => ishiiZuber
