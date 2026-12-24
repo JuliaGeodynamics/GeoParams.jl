@@ -746,9 +746,9 @@ function (param::SmoothMelting)(; T, kwargs...)
 
     ϕ = param.p(; T, kwargs...)     # Melt fraction computed in usual manner
 
-    H_s = inv(1 + exp(-2 * k_sol * (T - T_s - (2 / k_sol))))
+    H_s = sigmoid_fraction(-2 * k_sol * (T - T_s - (2 / k_sol)))
 
-    H_l = 1 - inv(1 + exp(-2 * k_liq * (T - T_l + (2 / k_liq))))
+    H_l = 1 - sigmoid_fraction(-2 * k_liq * (T - T_l + (2 / k_liq)))
 
     # Apply heaviside smoothening above liquidus & below solidus
     ϕ = ϕ * H_s * H_l + 1 - H_l
@@ -762,11 +762,9 @@ function compute_dϕdT(param::SmoothMelting; T, kwargs...)
 
     @unpack_val Tc T_s, T_l = param.p
 
-    # Heaviside functions σ(x) = 1/(1 + exp(-x)) and their derivatives σ' = σ(1 - σ):
-    # exp overflows far from the transition (below ~1040 K in Float32), so σ' must
-    # not be differentiated through exp, where it becomes Inf/Inf = NaN.
-    H_s = inv(1 + exp(-2 * k_sol * (T - T_s - (2 / k_sol))))
-    σ_l = inv(1 + exp(-2 * k_liq * (T - T_l + (2 / k_liq))))
+    # Heaviside functions σ(x) = 1/(1 + exp(-x)) and their derivatives σ' = σ(1 - σ)
+    H_s = sigmoid_fraction(-2 * k_sol * (T - T_s - (2 / k_sol)))
+    σ_l = sigmoid_fraction(-2 * k_liq * (T - T_l + (2 / k_liq)))
     H_l = 1 - σ_l
     dHs_dT = 2 * k_sol * H_s * (1 - H_s)
     dHl_dT = -2 * k_liq * σ_l * H_l

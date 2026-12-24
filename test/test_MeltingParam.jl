@@ -509,6 +509,35 @@ using LaTeXStrings
         end
     end
 
+    # The exponents of the smoothed steps reach 2k |T - T_s|, about 300 at 200 K for k = 0.2/K: exp
+    # overflows there in Float32, and in Float64 for the sharper steps.
+    @testset "SmoothMelting is finite far from the solidus and liquidus" begin
+        derivative = GeoParams.ForwardDiff.derivative
+        coefficients(p::MeltingParam_4thOrder) = map(NumValue, (p.f, p.e, p.d, p.c, p.b))
+        coefficients(p::MeltingParam_5thOrder) = map(NumValue, (p.f, p.e, p.d, p.c, p.b, p.a))
+        for curve in (MeltingParam_4thOrder(), MeltingParam_5thOrder()), k in (0.2, 1.0, 10.0)
+            p = SmoothMelting(; p = curve, k_sol = k / K, k_liq = k / K)
+            f(T) = compute_meltfraction(p, (; T))
+            df(T) = compute_dϕdT(p, (; T))
+            # The polynomial loses digits where its large terms cancel: its error is about eps times
+            # the sum of their magnitudes. The steps, of slope at most k / 2, pass it on to dϕ/dT.
+            c = abs.(coefficients(curve))
+            dc = ntuple(i -> i * c[i + 1], length(c) - 1)
+            atol(T, F) = eps(F) * evalpoly(T, c)
+            datol(T, F) = eps(F) * (evalpoly(T, dc) + 2k * evalpoly(T, c))
+            # Each test lists the temperatures that fail; a NaN fails every comparison.
+            Ts = 200.0:1.0:2500.0
+            @test (@inferred compute_meltfraction(p, (; T = 300.0f0))) isa Float32
+            @test (@inferred compute_dϕdT(p, (; T = 300.0f0))) isa Float32
+            @test filter(T -> !(abs(f(Float32(T)) - f(T)) <= atol(T, Float32)), Ts) == []
+            @test filter(T -> !(abs(df(Float32(T)) - df(T)) <= datol(T, Float32)), Ts) == []
+            for F in (Float32, Float64)
+                @test filter(T -> !(abs(derivative(f, T) - df(T)) <= datol(T, F)), F.(Ts)) == []
+                @test filter(T -> !isfinite(derivative(df, T)), F.(Ts)) == []
+            end
+        end
+    end
+
     # The docstring of MeltingParam_5thOrder documents the decrease.
     @testset "refuted: meltfraction-poly5-monotone" begin
         p = MeltingParam_5thOrder()
