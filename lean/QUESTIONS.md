@@ -324,3 +324,18 @@ settled, add `(ruled: <decision>)` to its `Ruling` field. Do not delete items.
   compressible material and `E` is that of an incompressible one.
 - Ruling: (ruled: B. Any two parameters determine the others, `ν = 1/2` only for
   `Kb = Inf`, and an inconsistent set throws an `ArgumentError`.)
+
+## DruckerPragerCap: is a law with `Ψ = 0` volumetric?
+
+- Julia: `src/Plasticity/DruckerPragerCap.jl`, `isvolumetric(s::DruckerPragerCap)`
+- Reading A: `isvolumetric` tells whether the stored dilation angle is nonzero, as for
+  `DruckerPrager`. The plastic volume change on the cap is left out where it is `false`.
+- Reading B: `isvolumetric` tells whether plastic flow can change the volume. The cap always
+  does, and so does a law whose `softening_Ψ` leads away from `Ψ = 0`.
+- Modeled: neither
+- Why: `isvolumetric(DruckerPragerCap())` is `false`, but
+  `∂Q∂P(DruckerPragerCap(), 1.0e6; τII = 2.0e7)` is `-0.313`, and `CompositeRheology` uses
+  `isvolumetric` to choose between its deviatoric and its volumetric plastic solution. An existing
+  test asserts `false`. B, returning `true`, sends every composite with a cap to the volumetric
+  solution, which needs a compressible elastic element.
+- Ruling: open
