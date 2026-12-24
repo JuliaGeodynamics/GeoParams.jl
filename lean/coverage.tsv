@@ -54,7 +54,7 @@ src/Tables.jl	excluded: no constitutive law
 src/TensorAlgebra/TensorAlgebra.jl	modeled	TensorAlgebra; not modeled: matrix forms, averaging of staggered stresses
 src/Traits/density.jl	excluded: no constitutive law	
 src/Traits/rheology.jl	excluded: no constitutive law	
-src/Units.jl	modeled	Scaling; not modeled: dimensionalize
+src/Units.jl	modeled	Scaling
 src/Utils.jl	modeled	Composite, CreepLaw.Peierls, CreepLaw.VolumeBoundaryDiffusion, Density.EquationOfState, Elasticity, Permeability, Softening; only nreduce, fastpow, pow_check and the parameter checks, the other helpers hold no constitutive law
 src/Viscosity/Viscosity.jl	excluded: not yet modeled	
 src/ZirconAge/ZirconAges.jl	excluded: zircon ages	

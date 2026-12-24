@@ -291,3 +291,17 @@ settled, add `(ruled: <decision>)` to its `Ruling` field. Do not delete items.
   compressible material and `E` is that of an incompressible one.
 - Ruling: (ruled: B. Any two parameters determine the others, `ν = 1/2` only for
   `Kb = Inf`, and an inconsistent set throws an `ArgumentError`.)
+
+## Units: what should `nondimensionalize` do with `NO_units()`?
+
+- Julia: `src/Units.jl`, `NO_units` and `_characteristic_value`
+- Reading A: the characteristic values are plain numbers, so only plain numbers can be scaled and a
+  dimensional parameter is a user error that deserves an `ArgumentError`.
+- Reading B: the characteristic values are taken in SI units, so
+  `nondimensionalize(10.0Pa, NO_units())` is `10.0`.
+- Modeled: neither; `Scaling.Units` stands for the values of `GEO_units` and `SI_units`
+- Why: `nondimensionalize(10.0Pa, NO_units())`, `nondimensionalize(PT_Density(), NO_units())` and
+  `dimensionalize(2.0, Pa, NO_units())` all throw `FieldError: type Int64 has no field val`, because
+  `upreferred` of a plain number has no `val`. The docstring, "all quantities are treated as plain
+  numbers", does not say what happens to a parameter with units.
+- Ruling: open
