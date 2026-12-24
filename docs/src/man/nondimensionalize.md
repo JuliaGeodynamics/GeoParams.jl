@@ -24,6 +24,8 @@ NO_units
 
 # (Non)-dimensionalize parameters
 Once characteristic values have been defined, you can use them to non-dimensionalize or dimensionalize any parameter.
+
+A dimensional material law called with plain numbers uses the stored parameter values as given, without converting their units. Its parameters must then be in SI units, or the law must be nondimensionalized. For example, `IdealGas_Density(; Rs = 0.4615kJ/kg/K)(; P = 1e8, T = 1000.0)` returns 1000 times the density for `Rs = 461.5J/kg/K`; both agree if `P = 1e8Pa` and `T = 1000.0K` carry units, or after nondimensionalization.
 ```@docs
 nondimensionalize
 dimensionalize

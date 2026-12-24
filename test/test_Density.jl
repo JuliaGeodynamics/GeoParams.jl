@@ -619,6 +619,30 @@ import ForwardDiff.derivative
     @test_throws "Melt_DensityX requires oxd_wt ≥ 0" Melt_DensityX(oxd_wt = (50.0, 0, 0, 0, 0, 0, 0, 0, -5.0))
     @test_throws "Melt_DensityX requires oxd_wt ≥ 0" Melt_DensityX(oxd_wt = (NaN, 0, 0, 0, 0, 0, 0, 0, 1.0))
     @test_throws "Melt_DensityX requires MW > 0" Melt_DensityX(MW = ntuple(_ -> 0.0, 9) .* (kg / mol))
+    # with zero molar volumes and derivatives the density would be infinite at every state
+    @test_throws "Melt_DensityX requires MV > 0" Melt_DensityX(
+        MV = ntuple(_ -> 0.0, 9) .* (m^3 / mol), dVdT = ntuple(_ -> 0.0, 9) .* (m^3 / (mol * K)),
+        dVdP = ntuple(_ -> 0.0, 9) .* (m^3 / (mol * Pa))
+    )
+    for v in (-1.0e-5, NaN, Inf)
+        @test_throws "Melt_DensityX requires MV > 0" Melt_DensityX(MV = (ntuple(_ -> 2.0e-5, 8)..., v) .* (m^3 / mol))
+    end
+
+    # a negative water content has no density
+    let args = (; P = 1.0e8, T = 1473.15), args_Q = (; P = 1.0e8Pa, T = 1473.15K)
+        for mH2O in (-0.05, -0.99, -1.0e-12, NaN)
+            @test isnan(compute_density(x_D, (; args..., mH2O)))
+            @test isnan(compute_density(x_ND, (; P = 1.0, T = 1.0, mH2O)))
+            @test isnan(ustrip(kg / m^3, compute_density(x_D, (; args_Q..., mH2O))))
+        end
+        @test compute_density(x_D, (; args..., mH2O = -0.0)) == compute_density(x_D, (; args..., mH2O = 0.0))
+        @test @inferred(compute_density(x_D, (; P = 1.0f8, T = 1473.15f0, mH2O = -0.05f0))) === NaN32
+        @test isnan(derivative(P -> compute_density(x_D, (; args..., P, mH2O = -0.05)), 1.0e8))
+        # without water nothing is left of a pure-water composition
+        water = Melt_DensityX(oxd_wt = (ntuple(_ -> 0.0, 8)..., 1.0))
+        @test isfinite(compute_density(water, args))
+        @test isnan(compute_density(water, (; args..., mH2O = 0.0)))
+    end
 
     rheologies = (
         SetMaterialParams(;
