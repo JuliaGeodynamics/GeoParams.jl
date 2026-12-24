@@ -22,6 +22,7 @@
         )
         check_angles(s)
         check_tensile_strength(s)
+        check_softened_dilation(s)
         return s
     end
 end
@@ -37,8 +38,8 @@ function check_tensile_strength(s::DruckerPragerCap)
     above_apex(NumValue(s.sinϕ), NumValue(s.cosϕ)) ||
         throw(ArgumentError("DruckerPragerCap requires C cos(ϕ) + pT sin(ϕ) ≥ 0, a tensile strength not below the apex of the shear branch; got C = $(UnitValue(s.C)), pT = $(UnitValue(s.pT)), ϕ = $(UnitValue(s.ϕ))"))
     ϕ = NumValue(s.ϕ)
-    ϕmax = max_friction_angle(s.softening_ϕ, ϕ)
-    ϕmax == ϕ || (ϕmax < 90 && above_apex(sincosd(ϕmax)...)) ||
+    ϕmax = last(softened_range(s.softening_ϕ, ϕ))
+    ϕmax == ϕ || above_apex(sincosd(ϕmax)...) ||
         throw(ArgumentError("DruckerPragerCap requires C cos(ϕ) + pT sin(ϕ) ≥ 0 at every friction angle that softening_ϕ gives; got C = $(UnitValue(s.C)), pT = $(UnitValue(s.pT)), and ϕ up to $ϕmax"))
     return nothing
 end
@@ -91,10 +92,12 @@ end
     return (; k, kq, c, a, b, py, Ry, pd, τd, pq, Rf, pdf, sdf, normvRf)
 end
 
-### src/Plasticity/DruckerPragerCap.jl => ValidCap
-max_friction_angle(softening::Union{LinearSoftening, NonLinearSoftening, DecaySoftening}, ϕ) =
-    max(ϕ, softening(zero(ϕ), ϕ), softening(oftype(ϕ, Inf), ϕ))
-max_friction_angle(::AbstractSoftening, ϕ) = ϕ
+### src/Plasticity/Plasticity.jl => ValidCap
+function softened_range(softening::Union{LinearSoftening, NonLinearSoftening, DecaySoftening}, x)
+    x₀, x∞ = softening(zero(x), x), softening(oftype(x, Inf), x)
+    return min(x, x₀, x∞), max(x, x₀, x∞)
+end
+softened_range(::AbstractSoftening, x) = (x, x)
 
 ### src/Plasticity/Plasticity.jl => ValidCap
 function check_angles(p::AbstractPlasticity)
@@ -103,8 +106,15 @@ function check_angles(p::AbstractPlasticity)
         throw(ArgumentError("$(nameof(typeof(p))) requires a friction angle 0 ≤ ϕ < 90 in degrees; got ϕ = $ϕ"))
     isfinite(Ψ) ||
         throw(ArgumentError("$(nameof(typeof(p))) requires a finite dilation angle Ψ; got Ψ = $Ψ"))
+    check_precomputed(p, :sinϕ, sind(ϕ), ϕ)
+    check_precomputed(p, :cosϕ, cosd(ϕ), ϕ)
+    check_precomputed(p, :sinΨ, sind(Ψ), Ψ)
+    check_precomputed(p, :cosΨ, cosd(Ψ), Ψ)
+    ϕmin, ϕmax = softened_range(p.softening_ϕ, ϕ)
+    0 ≤ ϕmin && ϕmax < 90 ||
+        throw(ArgumentError("$(nameof(typeof(p))) requires 0 ≤ ϕ < 90 at every friction angle that softening_ϕ gives; got ϕ between $ϕmin and $ϕmax"))
     return nothing
 end
 
 ### src/Plasticity/DruckerPragerCap.jl => ismode2Yield
-@inline ismode2_yield(py, pd, τd, τII, P) = τII * (py - pd) ≥ τd * (py - P)
+@inline ismode2_yield(py, pd, τd, τII, P) = _plain(τII * (py - pd)) ≥ _plain(τd * (py - P))

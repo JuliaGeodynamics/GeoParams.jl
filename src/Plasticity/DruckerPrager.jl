@@ -27,7 +27,11 @@ Plasticity is activated when ``F(\\tau_{II}^{trial})`` (the yield function compu
 ```
 where ``\\dot{\\lambda}`` is a (scalar) that is nonzero and chosen such that the resulting stress gives ``F(\\tau_{II}^{final})=0``, and ``\\sigma_{ij}=-P + \\tau_{ij}`` denotes the total stress tensor.
 
-The constructor throws an `ArgumentError` unless ``0 ≤ ϕ < 90`` and `Ψ` is finite.
+The constructor throws an `ArgumentError` unless ``0 ≤ ϕ < 90``, `Ψ` is finite and `C` is not `NaN`. If
+`softening_ϕ` is a [`LinearSoftening`](@ref), [`NonLinearSoftening`](@ref) or [`DecaySoftening`](@ref), the friction
+angles that it gives at any accumulated strain must lie in the same range; the range of other softening laws is not
+known to the constructor. The fields `sinϕ`, `cosϕ`, `sinΨ` and `cosΨ` are computed from the angles, and giving other
+values throws an `ArgumentError`.
 
 # Example
 ```jldoctest
@@ -51,6 +55,7 @@ Drucker-Prager plasticity with: C = 1.0e7 Pa, ϕ = 30.0ᵒ, Ψ = 0.0ᵒ
         ) where {T, U, U1, S1 <: AbstractSoftening, S2 <: AbstractSoftening}
         s = new{T, U, U1, S1, S2}(softening_ϕ, softening_C, ϕ, Ψ, sinϕ, cosϕ, sinΨ, cosΨ, C)
         check_angles(s)
+        check_cohesion(s)
         return s
     end
 end
@@ -65,7 +70,7 @@ end
 
 function param_info(s::DruckerPrager) # info about the struct
     return MaterialParamsInfo(;
-        Equation = L"F = \\tau_{II} - \\cos(ϕ)C - \\sin(ϕ)(P-P_f); Q=\\tau_{II} - \\sin(Ψ)(P-P_f)",
+        Equation = L"F = \tau_{II} - \cos(ϕ)C - \sin(ϕ)(P-P_f); Q=\tau_{II} - \sin(Ψ)(P-P_f)",
     )
 end
 
@@ -231,7 +236,8 @@ end
     Compute the plastic multiplier λ for a Drucker-Prager yield surface. `F` is the trial yield surface,
     `ηve` is the visco-elastic effective viscosity (i.e. `(1/G/dt + 1/η)⁻¹`), `ηvp` is a regularization term,
     `K` is the elastic bulk modulus, h is the harderning, and `τij`` is the stress tensor in Voigt notation.
-    Without dilation (`Ψ = 0`), `K` may be infinite, as for incompressible elasticity. At zero stress the flow
+    Without dilation (`Ψ = 0`), `K` may be infinite, as for incompressible elasticity. With dilation, an infinite `K`
+    gives `λ = 0` for `dt > 0` and `NaN` for `dt = 0`, where the product `K dt` has no limit. At zero stress the flow
     direction `∂Q∂τ` is zero and hardening does not contribute.
     Equations from Duretz et al. 2019 G3
 """

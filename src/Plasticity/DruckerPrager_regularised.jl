@@ -8,7 +8,7 @@ Sets parameters for regularized Drucker-Prager plasticity, where the yield stres
 ```math
     \\sigma_{y} = (P-P_f)\\sin(ϕ) + C\\cos(ϕ) + 2 \\eta_{vp} \\dot{\\varepsilon}^{pl}_{II}
 ```
-with ``\\phi`` being the friction angle (in degrees), ``C`` cohesion, ``P`` dynamic pressure, ``P_f`` the fluid pressure (both positive under compression), ``\\eta_{vp}`` the regularization viscosity and ``\\dot{\\varepsilon}^{pl}_{II}`` the invariant of the plastic strain rate.
+with ``\\phi`` being the friction angle (in degrees), ``C`` cohesion, ``P`` dynamic pressure, ``P_f`` the fluid pressure (both positive under compression), ``\\eta_{vp}`` the regularization viscosity and ``\\dot{\\varepsilon}^{pl}_{II} = \\dot{\\lambda}/2`` the invariant of the plastic strain rate.
 
 *Yielding* occurs when the second invariant of the deviatoric stress tensor, ``\\tau_{II}=(0.5\\tau_{ij}\\tau_{ij})^{0.5}`` touches the yield stress.
 This can be computed with the yield function ``F`` and the plastic flow potential ``Q``, which are respectively given by
@@ -26,7 +26,11 @@ Plasticity is activated when ``F(\\tau_{II}^{trial})`` (the yield function compu
 ```
 where ``\\dot{\\lambda}`` is a (scalar) that is nonzero and chosen such that the resulting stress gives ``F(\\tau_{II}^{final})=0``, and ``\\sigma_{ij}=-P + \\tau_{ij}`` denotes the total stress tensor.
 
-The constructor throws an `ArgumentError` unless ``0 ≤ ϕ < 90`` and `Ψ` is finite.
+The constructor throws an `ArgumentError` unless ``0 ≤ ϕ < 90``, `Ψ` is finite, `C` is not `NaN`, and `η_vp` is finite
+and not negative. If `softening_ϕ` is a [`LinearSoftening`](@ref), [`NonLinearSoftening`](@ref) or
+[`DecaySoftening`](@ref), the friction angles that it gives at any accumulated strain must lie in the same range; the
+range of other softening laws is not known to the constructor. The fields `sinϕ`, `cosϕ`, `sinΨ` and `cosΨ` are computed
+from the angles, and giving other values throws an `ArgumentError`.
 
 # Example
 ```jldoctest
@@ -51,6 +55,8 @@ Regularized Drucker-Prager plasticity with: C = 1.0e7 Pa, ϕ = 30.0ᵒ, Ψ = 0.0
         ) where {T, U, U1, U2, S1 <: AbstractSoftening, S2 <: AbstractSoftening}
         s = new{T, U, U1, U2, S1, S2}(softening_ϕ, softening_C, ϕ, Ψ, sinϕ, cosϕ, sinΨ, cosΨ, C, η_vp)
         check_angles(s)
+        check_cohesion(s)
+        require_nonnegative(s, :η_vp)
         return s
     end
 end
@@ -65,7 +71,7 @@ end
 
 function param_info(s::DruckerPrager_regularised) # info about the struct
     return MaterialParamsInfo(;
-        Equation = L"F = \\tau_{II} - \\cos(ϕ)C - \\sin(ϕ)(P-P_f) - 2η_vpε̇II_pl ; Q=\\tau_{II} - \\sin(Ψ)(P-P_f)",
+        Equation = L"F = \tau_{II} - \cos(ϕ)C - \sin(ϕ)(P-P_f) - 2\eta_{vp}\dot{\varepsilon}^{pl}_{II}; Q=\tau_{II} - \sin(Ψ)(P-P_f)",
     )
 end
 
@@ -143,28 +149,28 @@ function compute_yieldfunction(
 end
 
 """
-    compute_yieldfunction!(F::AbstractArray{_T,N}, s::DruckerPrager_regularised{_T}; P::AbstractArray{_T,N}, τII::AbstractArray{_T,N}, Pf=zero(P)::AbstractArray{_T,N}, λ=zero(P)::AbstractArray{_T,N}, kwargs...)
+    compute_yieldfunction!(F, s::DruckerPrager_regularised; P, τII, Pf=0, λ=0, EII=0, perturbation_C=1, kwargs...)
 
 Computes the plastic yield function `F` for Drucker-Prager plasticity in an in-place manner.
 Required input arrays are pressure `P` and the second invariant of the deviatoric stress tensor `τII` at every point.
-You can optionally provide arrays with fluid pressure `Pf`, plastic multiplier `λ` and accumulated plastic strain `EII`
-as well. The factor `perturbation_C` on the cohesion is a number or an array.
+The fluid pressure `Pf`, the plastic multiplier `λ`, the accumulated plastic strain `EII` and the factor
+`perturbation_C` on the cohesion are optional, each a number or an array.
 """
 function compute_yieldfunction!(
         F::AbstractArray,
         s::DruckerPrager_regularised;
         P::AbstractArray,
         τII::AbstractArray,
-        Pf = zero(P),
-        λ = zero(P),
-        EII = zero(P),
+        Pf = zero(eltype(P)),
+        λ = zero(eltype(P)),
+        EII = zero(eltype(P)),
         perturbation_C = one(eltype(P)),
         kwargs...,
     )
-    for i in eachindex(F)
+    for i in each_argument_index(F, P, τII, Pf, λ, EII, perturbation_C)
         F[i] = compute_yieldfunction(
             s;
-            P = P[i], τII = τII[i], Pf = Pf[i], λ = λ[i], EII = EII[i],
+            P = P[i], τII = τII[i], Pf = argument_at(Pf, i), λ = argument_at(λ, i), EII = argument_at(EII, i),
             perturbation_C = argument_at(perturbation_C, i),
         )
     end
@@ -180,7 +186,7 @@ end
 # Derivatives of yield function
 @inline ∂F∂τII(p::DruckerPrager_regularised, τII::_T; kwargs...) where {_T} = _T(1)
 @inline ∂F∂P(p::DruckerPrager_regularised, P::_T; kwargs...) where {_T} = -convert_precision(precision_of(P), NumValue(p.sinϕ))
-@inline ∂F∂λ(p::DruckerPrager_regularised, τII::_T; P = zero(_T), kwargs...) where {_T} = -2 * NumValue(p.η_vp) * ∂Q∂τII(p, τII, P = P)
+@inline ∂F∂λ(p::DruckerPrager_regularised, τII::_T; P = zero(_T), kwargs...) where {_T} = -2 * convert_precision(precision_of(τII), NumValue(p.η_vp)) * ∂Q∂τII(p, τII, P = P)
 
 # Derivatives w.r.t stress tensor
 
