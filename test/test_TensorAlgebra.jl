@@ -71,6 +71,18 @@ end
     ]
 end
 
+@testset "Unsupported tensor sizes" begin
+    for A in (zeros(2, 3), zeros(4, 4), @SMatrix(zeros(4, 4)))
+        @test_throws ArgumentError tensor2voigt(A)
+        @test_throws "2×2 or 3×3 tensor; got size $(size(A))" tensor2voigt(A)
+    end
+    for A in (zeros(4), @SVector(zeros(2)))
+        @test_throws ArgumentError voigt2tensor(A)
+        @test_throws "3 or 6 components; got $(length(A))" voigt2tensor(A)
+    end
+    @test @inferred(tensor2voigt([1.0 2.0; 2.0 3.0])) == [1.0, 3.0, 2.0]
+end
+
 @testset "Tensor algebra" begin
     # J2 TENSOR INVARIANT: 2D TESTS
     τ_xx, τ_yy, τ_xy = 1.0, 2.0, 3.0

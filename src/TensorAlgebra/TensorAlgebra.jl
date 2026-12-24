@@ -12,7 +12,11 @@ import Base: (:)
     elseif size(A) == (3, 3)
         return [A[1, 1], A[2, 2], A[3, 3], A[2, 3], A[1, 3], A[1, 2]]
     end
+    return throw_tensor_size(size(A))
 end
+
+@noinline throw_tensor_size(sz) = throw(ArgumentError(lazy"tensor2voigt requires a 2×2 or 3×3 tensor; got size $sz"))
+@noinline throw_voigt_length(n) = throw(ArgumentError(lazy"voigt2tensor requires a vector of 3 or 6 components; got $n"))
 
 # convert from Voigt to tensor notation
 @inline voigt2tensor_2x2(A) = @SMatrix [A[1] A[3]; A[3] A[2]]
@@ -28,6 +32,7 @@ end
     elseif length(A) == 6
         return voigt2tensor_3x3(A)
     end
+    return throw_voigt_length(length(A))
 end
 
 # tensor averages in staggered grids
