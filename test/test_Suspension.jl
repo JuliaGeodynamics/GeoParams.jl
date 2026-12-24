@@ -435,10 +435,63 @@ end
     @test isnan(compute_εII(law, Inf; args...))
 end
 
-@testset "Suspension: exceptions to zero strain rate at maximum packing" begin
-    crystals = Roscoe1952_Crystals(ϕ_max = 1)
-    @test isnan(compute_εII(Suspension(LinearViscous(); crystals), 1.0e6; ϕ_x = 1.0, ϕ_gas = 0.0))
+@testset "Suspension: exception to zero strain rate at maximum packing" begin
     packed = Suspension(PowerlawViscous(; n = 2.0); crystals = Roscoe1952_Crystals(ϕ_max = 0.6))
     @test compute_εII(packed, 0.0; ϕ_x = 0.6, ϕ_gas = 0.0) == 0
     @test isnan(dεII_dτII(packed, 0.0; ϕ_x = 0.6, ϕ_gas = 0.0))
+end
+
+@testset "Suspension: fractions that sum to 1" begin
+    laws = (nothing, IshiiZuber1979_Bubbles(), Mader2013_Bubbles())
+    sus = map(bubbles -> Suspension(LinearViscous(η = 1.0e5Pa * s); bubbles), laws)
+    f = GeoParams.MaterialParameters.ConstitutiveRelationships.bubble_fraction
+    for F in (Float32, Float64), i in 0:1000
+        ϕ_x, ϕ_gas = F(i) / 1000, F(1000 - i) / 1000
+        ϕ = (; ϕ_x, ϕ_gas)
+        @test compute_relative_viscosity(sus[1]; ϕ...) === one(F)
+        @test compute_τII(sus[1], F(0.5); ϕ...) ≈ 1.0e5
+        ε = map(a -> (@inferred compute_εII(a, F(1.0e5); ϕ...)), sus[2:3])
+        i == 1000 && (@test all(ε .≈ 0.5); continue)
+        # rounding below the limit leaves a small amount of melt, where the deformable bubbles have several strain rates
+        ϕ_b, tol = f(ϕ_x, ϕ_gas), 4 * eps(F) / F(1 - i / 1000)
+        @test 1 - tol <= ϕ_b <= 1
+        @test 0 <= ε[1] <= tol && ε[2] >= 0
+        ϕ_b == 1 && @test compute_relative_viscosity(sus[2]; ϕ...) == Inf && iszero(ε[1]) && iszero(ε[2])
+    end
+    @test compute_relative_viscosity(sus[2]; ϕ_x = 0.9, ϕ_gas = 0.1) == Inf
+    @test compute_εII(sus[2], 1.0e5; ϕ_x = 0.9, ϕ_gas = 0.1) == 0
+    for F in (Float32, Float64)
+        @test f(F(0.5), F(0.5) + 4 * eps(F) / 2) == 1
+        # beyond the allowance
+        @test isnan(compute_relative_viscosity(sus[1]; ϕ_x = F(0.5), ϕ_gas = F(0.5) + 5 * eps(F)))
+        @test isnan(compute_εII(sus[2], F(1); ϕ_x = one(F), ϕ_gas = 5 * eps(F)))
+        @test f(one(F), 2 * eps(F)) == 1
+        @test isnan(compute_εII(sus[2], F(1); ϕ_x = 1 + eps(F), ϕ_gas = zero(F)))
+        @test isnan(compute_εII(sus[2], F(1); ϕ_x = zero(F), ϕ_gas = -eps(F)))
+    end
+    # the slope 1 / (1 - ϕ_x) at the limit
+    @test f(0.9, 0.1) == 1 && 0.1 / (1 - 0.9) > 1
+    @test ForwardDiff.derivative(ϕ -> f(0.9, ϕ), 0.1) ≈ 10
+    @test ForwardDiff.derivative(ϕ -> f(ϕ, 0.1), 0.9) ≈ 10
+end
+
+@testset "Suspension: crystals without melt" begin
+    for bubbles in (nothing, IshiiZuber1979_Bubbles(), Mader2013_Bubbles()), F in (Float32, Float64)
+        sus = Suspension(LinearViscous(); crystals = Roscoe1952_Crystals(ϕ_max = 1), bubbles)
+        for t in F.((-1.0e5, 0.0, 1.0e5))
+            @test iszero(@inferred compute_εII(sus, t; ϕ_x = one(F), ϕ_gas = zero(F)))
+            @test iszero(dεII_dτII(sus, t; ϕ_x = one(F), ϕ_gas = zero(F)))
+            @test iszero(ForwardDiff.derivative(ϕ_x -> compute_εII(sus, t; ϕ_x, ϕ_gas = zero(F)), one(F)))
+        end
+    end
+    @test iszero(compute_εII(Suspension(LinearViscous(); crystals = Roscoe1952_Crystals(ϕ_max = 1)), 1.0e5; ϕ_x = 1, ϕ_gas = 0))
+end
+
+@testset "Suspension: parameters out of range after conversion" begin
+    @test_throws "ϕ_max must lie in (0, 1], got 0.0" Roscoe1952_Crystals{Float32}(1.0e-50, 2)
+    @test_throws "n must be positive and finite, got Inf" Roscoe1952_Crystals{Float32}(0.5, 1.0e50)
+    @test Roscoe1952_Crystals{Float32}(0.5, 2) === Roscoe1952_Crystals(0.5f0, 2.0f0)
+    # integers join the precision of the other parameters
+    @test_throws "n must be positive and finite" Roscoe1952_Crystals(Float16(0.5), 10^6)
+    @test_throws "a must be non-negative and finite" Vona2011_Crystals(Float16(0.5), 10^6, Float16(1) / s)
 end

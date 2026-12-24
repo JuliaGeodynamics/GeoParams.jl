@@ -1,5 +1,7 @@
 ### src/CreepLaw/Suspension.jl => Law
+    # The checks apply to the converted values, which rounding can move out of range.
     function Roscoe1952_Crystals{T}(ϕ_max, n) where {T}
+        ϕ_max, n = convert(T, ϕ_max), convert(T, n)
         0 < ϕ_max <= 1 || throw(ArgumentError("Roscoe1952_Crystals: ϕ_max must lie in (0, 1], got $ϕ_max"))
         (n > 0 && isfinite(n)) || throw(ArgumentError("Roscoe1952_Crystals: n must be positive and finite, got $n"))
         return new{T}(ϕ_max, n)
@@ -33,10 +35,10 @@ end
 ### src/CreepLaw/Suspension.jl => Law
     function Mader2013_Bubbles(r, Γ)
         rU, ΓU = convert(GeoUnit, r), convert(GeoUnit, Γ)
-        (rU.val > 0 && isfinite(rU.val)) || throw(ArgumentError("bubble radius r must be positive and finite, got $r"))
-        (ΓU.val > 0 && isfinite(ΓU.val)) || throw(ArgumentError("surface tension Γ must be positive and finite, got $Γ"))
         T = float(promote_type(typeof(rU.val), typeof(ΓU.val)))
         rU, ΓU = GeoUnit(T(rU.val), rU.unit, rU.isdimensional), GeoUnit(T(ΓU.val), ΓU.unit, ΓU.isdimensional)
+        (rU.val > 0 && isfinite(rU.val)) || throw(ArgumentError("bubble radius r must be positive and finite, got $r"))
+        (ΓU.val > 0 && isfinite(ΓU.val)) || throw(ArgumentError("surface tension Γ must be positive and finite, got $Γ"))
         return new{T, typeof(rU.unit), typeof(ΓU.unit)}(rU, ΓU)
     end
 ### src/CreepLaw/Suspension.jl => Law
@@ -54,13 +56,13 @@ Mader2013_Bubbles(; r = 1.0e-4m, Γ = 0.3J / m^2) = Mader2013_Bubbles(r, Γ)
 end
 ### src/CreepLaw/Suspension.jl => Law
     function Vona2011_Crystals(ϕ_max, a, γ̇0)
+        γU = convert(GeoUnit, γ̇0)
+        T = float(promote_type(typeof(ϕ_max), typeof(a), typeof(γU.val)))
+        ϕ_max, a, γU = T(ϕ_max), T(a), GeoUnit(T(γU.val), γU.unit, γU.isdimensional)
         0 < ϕ_max <= 1 || throw(ArgumentError("Vona2011_Crystals: ϕ_max must lie in (0, 1], got $ϕ_max"))
         (a >= 0 && isfinite(a)) || throw(ArgumentError("Vona2011_Crystals: a must be non-negative and finite, got $a"))
-        γU = convert(GeoUnit, γ̇0)
         (γU.val > 0 && isfinite(γU.val)) ||
             throw(ArgumentError("Vona2011_Crystals: the reference shear rate γ̇0 must be positive and finite, got $γ̇0"))
-        T = float(promote_type(typeof(ϕ_max), typeof(a), typeof(γU.val)))
-        γU = GeoUnit(T(γU.val), γU.unit, γU.isdimensional)
         return new{T, typeof(γU.unit)}(ϕ_max, a, γU)
     end
 ### src/CreepLaw/Suspension.jl => Law
@@ -127,14 +129,24 @@ end
             throw(ArgumentError("Suspension: rate-dependent bubbles must depend on the capillary number, got $bubbles"))
         return new{T, typeof(law), typeof(crystals), typeof(bubbles)}(law, crystals, bubbles)
     end
+### src/CreepLaw/Suspension.jl => bubbleFraction
+@inline function bubble_fraction(ϕ_x, ϕ_gas)
+    ϕ_x, ϕ_gas = promote(float(ϕ_x), float(ϕ_gas))
+    ϕ_b = ϕ_gas / (1 - ϕ_x)
+    melt, gas = 1 - _plain(ϕ_x), _plain(ϕ_gas)
+    iszero(melt) && iszero(gas) && return zero(ϕ_b)
+    0 <= melt < gas <= melt + 4 * eps(typeof(gas)) || return ϕ_b
+    return iszero(melt) ? one(ϕ_b) : ϕ_b - (_plain(ϕ_b) - 1)
+end
+
 ### src/CreepLaw/Suspension.jl => ηrConst
 @inline function compute_relative_viscosity(a::Suspension; ϕ_x, ϕ_gas, kwargs...)
-    return compute_relative_viscosity(a.crystals, ϕ_x) * compute_relative_viscosity(a.bubbles, ϕ_gas / (1 - ϕ_x))
+    return compute_relative_viscosity(a.crystals, ϕ_x) * compute_relative_viscosity(a.bubbles, bubble_fraction(ϕ_x, ϕ_gas))
 end
 ### src/CreepLaw/Suspension.jl => ηr, ηrSlope
 @inline function relative_viscosity_and_slope(a::Suspension, EpsII, ϕ_x, ϕ_gas, slope; kwargs...)
     ηrx, sx = relative_viscosity_and_slope(a.crystals, ϕ_x, 2 * EpsII)
-    ηrg, sg = bubble_viscosity_and_slope(a.bubbles, a.law, sqrt(ηrx / (1 - ϕ_x)) * EpsII, ϕ_gas / (1 - ϕ_x), slope; kwargs...)
+    ηrg, sg = bubble_viscosity_and_slope(a.bubbles, a.law, sqrt(ηrx / (1 - ϕ_x)) * EpsII, bubble_fraction(ϕ_x, ϕ_gas), slope; kwargs...)
     return ηrx * ηrg, sx + sg * (1 + sx / 2)
 end
 ### src/CreepLaw/Suspension.jl => bubbleη, bubbleSlope
@@ -167,7 +179,7 @@ end
 ### src/CreepLaw/Suspension.jl => fluidity
 @inline function relative_fluidity(a::Suspension, ::Type{Tc}, ϕ_x, ϕ_gas) where {Tc}
     ϕx, ϕg = convert_precision(Tc, ϕ_x), convert_precision(Tc, ϕ_gas)
-    return relative_fluidity(a.crystals, ϕx) * relative_fluidity(a.bubbles, ϕg / (1 - ϕx))
+    return relative_fluidity(a.crystals, ϕx) * relative_fluidity(a.bubbles, bubble_fraction(ϕx, ϕg))
 end
 ### src/CreepLaw/Suspension.jl => εII
 @inline function compute_εII(a::Suspension, TauII; ϕ_x, ϕ_gas, kwargs...)
