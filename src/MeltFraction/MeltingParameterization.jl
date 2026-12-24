@@ -8,7 +8,7 @@ using Parameters, LaTeXStrings, Unitful, ForwardDiff, MuladdMacro
 using SpecialFunctions: erfc
 using ..Units
 using GeoParams:
-    AbstractMaterialParam, AbstractPhaseDiagramsStruct, AbstractMaterialParamsStruct
+    AbstractMaterialParam, AbstractPhaseDiagramsStruct, AbstractMaterialParamsStruct, _plain, _isnormal
 import Base.show, GeoParams.param_info
 using ..MaterialParameters: MaterialParamsInfo
 using Setfield # allows modifying fields in immutable struct
@@ -34,6 +34,85 @@ export compute_meltfraction,
 
 include("../Computations.jl")
 
+# Parameter checks, called on the new law by the inner constructors so that every way of building
+# or copying a law passes through them.
+
+function check_finite(p, names::Vararg{Symbol})
+    for name in names
+        v = getfield(p, name)
+        isfinite(NumValue(v)) ||
+            throw(ArgumentError("$(nameof(typeof(p))) requires a finite $name; got $name = $(UnitValue(v))"))
+    end
+    return nothing
+end
+
+# `dimensionalize` replaces one field at a time, so a law may briefly hold one dimensional and one
+# nondimensional temperature. These cannot be compared; the check runs once both are converted.
+function check_solidus_below_liquidus(p)
+    check_finite(p, :T_s, :T_l)
+    T_s, T_l = p.T_s, p.T_l
+    isdimensional(T_s) == isdimensional(T_l) || return nothing
+    NumValue(T_s) < NumValue(T_l) ||
+        throw(ArgumentError("$(nameof(typeof(p))) requires a solidus below the liquidus, T_s < T_l; got T_s = $(UnitValue(T_s)), T_l = $(UnitValue(T_l))"))
+    return nothing
+end
+
+function check_positive(p, name::Symbol, v::GeoUnit)
+    check_finite(p, name)
+    NumValue(v) > 0 ||
+        throw(ArgumentError("$(nameof(typeof(p))) requires $name > 0; got $name = $(UnitValue(v))"))
+    return nothing
+end
+
+function check_nonzero(p, name::Symbol, v::GeoUnit)
+    check_finite(p, name)
+    iszero(NumValue(v)) &&
+        throw(ArgumentError("$(nameof(typeof(p))) divides by $name and requires $name ≠ 0; got $name = $(UnitValue(v))"))
+    return nothing
+end
+
+function check_invertible(p, name::Symbol, v::GeoUnit)
+    _isnormal(NumValue(v)) ||
+        throw(ArgumentError("$(nameof(typeof(p))) requires $name ≥ $(floatmin(_plain(NumValue(v)))), below which 1 / $name overflows; got $name = $(UnitValue(v))"))
+    return nothing
+end
+
+# `law(Tc, p, T)`, a formula evaluated in precision `Tc`, at the precision of `T`. Parameters stored in
+# a wider precision can lose the property that the constructor checked when they are narrowed: for
+# example, `T_l - T_s` or `b` becomes zero. If the result is then not finite, the formula is evaluated
+# in the stored precision and only its result is narrowed. For laws stored in the precision of `T` the
+# test is resolved at compile time.
+@inline function evaluate_narrowed(law::F, p::AbstractMeltingParam{S}, T) where {F, S}
+    Tc = precision_of(T)
+    Tp = promote_type(Tc, precision_of(zero(S)))
+    y = law(Tc, p, T)
+    (Tp === Tc || _allfinite(y)) && return y
+    return Units.widen_precision(Tc, law(Tp, p, Units.widen_precision(Tp, T)))
+end
+
+@inline _allfinite(x) = isfinite(x)
+@inline _allfinite(x::ForwardDiff.Dual) = _allfinite(ForwardDiff.value(x)) && all(_allfinite, ForwardDiff.partials(x))
+
+# 1 / (1 + exp(θ)) and the magnitude of its derivative with respect to θ. Only exponentials of
+# nonpositive numbers appear: exp(θ) overflows for large θ (above 88 in Float32), and the
+# derivative, also the one automatic differentiation forms, would then be Inf * 0 = NaN.
+@inline function sigmoid_fraction(θ)
+    e = exp(θ > 0 ? -θ : θ)
+    return (θ > 0 ? e : one(e)) / (1 + e)
+end
+
+@inline function sigmoid_slope(θ)
+    e = exp(θ > 0 ? -θ : θ)
+    return e / (1 + e)^2
+end
+
+# ϕ confined to [0, 1]. The plain value is compared because a dual number whose value rounds to 0 or
+# 1 must keep its derivative; comparisons of dual numbers, as in `clamp`, break such ties by it.
+@inline function confine_fraction(ϕ)
+    v = _plain(ϕ)
+    return v > 1 ? one(ϕ) : v < 0 ? zero(ϕ) : ϕ
+end
+
 # Caricchi  -------------------------------------------------------
 """
     MeltingParam_Caricchi()
@@ -52,6 +131,12 @@ b=23K,  a=800K , c=273.15K
 ```
 Which gives a reasonable fit to experimental data of granodioritic composition (Piwinskii and Wyllie, 1968):
 
+With `apply_bounds = true` (the default) ``\\phi_{melt}`` is confined to ``[0, 1]``. The formula never leaves
+this range, so `apply_bounds = false` gives the same values.
+
+The constructor throws an `ArgumentError` if `b` is zero or if a parameter is not finite. A negative `b` is
+accepted and reverses the curve: ``\\phi_{melt}`` then decreases with temperature.
+
 ![MeltParam_Carrichi](./assets/img/MeltingParam_Caricchi.png)
 
 References
@@ -63,6 +148,13 @@ References
     b::GeoUnit{T, U} = 23.0K
     c::GeoUnit{T, U} = 273.15K # shift from C to K
     apply_bounds::Bool = true
+
+    function MeltingParam_Caricchi{T, U}(a, b, c, apply_bounds) where {T, U}
+        p = new{T, U}(a, b, c, apply_bounds)
+        check_finite(p, :a, :c)
+        check_nonzero(p, :b, p.b)
+        return p
+    end
 end
 MeltingParam_Caricchi(args...) = promote_construct(MeltingParam_Caricchi, args...)
 
@@ -73,22 +165,33 @@ function param_info(s::MeltingParam_Caricchi) # info about the struct
 end
 
 # Calculation routines
-function (p::MeltingParam_Caricchi)(; T, kwargs...)
-    Tc = precision_of(T)
+@inline function fraction_formula(::Type{Tc}, p::MeltingParam_Caricchi, T) where {Tc}
     @unpack_val Tc a, b, c = p
     θ = (a - (T - c)) / b
-    return 1 / (1 + exp(θ))
+    ϕ = sigmoid_fraction(θ)
+    if p.apply_bounds
+        ϕ = confine_fraction(ϕ)
+    end
+    return ϕ
 end
 
-function compute_dϕdT(p::MeltingParam_Caricchi; T, kwargs...)
-    Tc = precision_of(T)
+(p::MeltingParam_Caricchi)(; T, kwargs...) = evaluate_narrowed(fraction_formula, p, T)
+
+@inline function slope_formula(::Type{Tc}, p::MeltingParam_Caricchi, T) where {Tc}
     @unpack_val Tc a, b, c = p
 
-    _b = inv(b)
-    dϕdT = exp((a + c - T) * _b) / (b * ((1 + exp((a + c - T) * _b))^2))
+    θ = (a - (T - c)) / b
+    dϕdT = sigmoid_slope(θ) / b
+
+    ϕ = sigmoid_fraction(θ)
+    if p.apply_bounds && (_plain(ϕ) < 0 || _plain(ϕ) > 1)
+        dϕdT = zero(dϕdT)
+    end
 
     return dϕdT
 end
+
+compute_dϕdT(p::MeltingParam_Caricchi; T, kwargs...) = evaluate_narrowed(slope_formula, p, T)
 
 # Print info
 function show(io::IO, g::MeltingParam_Caricchi)
@@ -123,6 +226,15 @@ Data for rhyolite are:
 a=3043.0,  b=-10552.0, c=12204.9, d = -4709.0
 ```
 
+With `apply_bounds = true` (the default) ``\\phi_{melt}`` is confined to ``[0, 1]``. The formula never leaves
+this range, so `apply_bounds = false` gives the same values.
+
+``\\theta`` is capped at 200, which changes ``\\phi_{melt}`` by at most ``e^{-200}``. Where the cap is
+active ``\\phi_{melt}`` is constant and `compute_dϕdT` returns 0.
+
+The constructor throws an `ArgumentError` if the temperature scale `Tchar`, by default 1000 K, is zero or if a
+parameter is not finite.
+
 ![MeltingParam_Smooth3rdOrder](./assets/img/MeltingParam_Melnik.png)
 Red: Rhyolite, Blue: Basalt
 
@@ -137,6 +249,13 @@ References
     T0::GeoUnit{T, U1} = 273.15K
     Tchar::GeoUnit{T, U1} = 1000K # normalization
     apply_bounds::Bool = true
+
+    function MeltingParam_Smooth3rdOrder{T, U, U1}(a, b, c, d, T0, Tchar, apply_bounds) where {T, U, U1}
+        p = new{T, U, U1}(a, b, c, d, T0, Tchar, apply_bounds)
+        check_finite(p, :a, :b, :c, :d, :T0)
+        check_nonzero(p, :Tchar, p.Tchar)
+        return p
+    end
 end
 function MeltingParam_Smooth3rdOrder(args...)
     return MeltingParam_Smooth3rdOrder(convert.(GeoUnit, args)...)
@@ -147,31 +266,42 @@ function param_info(s::MeltingParam_Smooth3rdOrder) # info about the struct
 end
 
 # Calculation routines
-function (p::MeltingParam_Smooth3rdOrder)(; T, kwargs...)
-    Tc = precision_of(T)
+@inline function fraction_formula(::Type{Tc}, p::MeltingParam_Smooth3rdOrder, T) where {Tc}
     @unpack_val Tc a, b, c, d, Tchar, T0 = p
     x = (T - T0) / Tchar
 
     θ = min(evalpoly(x, (a, b, c, d)), Tc(200.0))
 
-    ϕ = inv(1 + exp(θ))
+    ϕ = sigmoid_fraction(θ)
+    if p.apply_bounds
+        ϕ = confine_fraction(ϕ)
+    end
     return ϕ
 end
 
-function compute_dϕdT(p::MeltingParam_Smooth3rdOrder; T, kwargs...)
-    Tc = precision_of(T)
+(p::MeltingParam_Smooth3rdOrder)(; T, kwargs...) = evaluate_narrowed(fraction_formula, p, T)
+
+@inline function slope_formula(::Type{Tc}, p::MeltingParam_Smooth3rdOrder, T) where {Tc}
     @unpack_val Tc a, b, c, d, Tchar, T0 = p
 
     x = (T - T0) / Tchar
-    θ = min(evalpoly(x, (a, b, c, d)), Tc(200.0))
+    θ_uncapped = evalpoly(x, (a, b, c, d))
+    θ = min(θ_uncapped, Tc(200.0))
 
-    dϕdT =
-        -exp(θ) *
-        (1 / (1 + exp(θ))^2) *
-        (b / Tchar + (3d * x^2) / Tchar + (2(T - T0) * c) / (Tchar^2))
+    # Where the cap is active ϕ is constant. Where the slope underflows to zero, dθ/dT may overflow
+    # and must not multiply it.
+    slope = sigmoid_slope(θ)
+    dϕdT = θ_uncapped > Tc(200.0) || slope <= 0 ? zero(slope) : -slope * (evalpoly(x, (b, 2c, 3d)) / Tchar)
+
+    ϕ = sigmoid_fraction(θ)
+    if p.apply_bounds && (_plain(ϕ) < 0 || _plain(ϕ) > 1)
+        dϕdT = zero(dϕdT)
+    end
 
     return dϕdT
 end
+
+compute_dϕdT(p::MeltingParam_Smooth3rdOrder; T, kwargs...) = evaluate_narrowed(slope_formula, p, T)
 
 # Print info
 function show(io::IO, g::MeltingParam_Smooth3rdOrder)
@@ -187,13 +317,18 @@ Uses a 5th order polynomial to describe the melt fraction `phi` between solidus 
 ```math
     \\phi = a T^5 + b T^4 + c T^3 + d T^2 + e T + f  \\textrm{   for   } T_s ≤ T ≤ T_l
 ```
+With `apply_bounds = true` (the default)
 ```math
     \\phi = 1  \\textrm{   if   } T>T_l
 ```
 ```math
     \\phi = 0  \\textrm{   if   } T<T_s
 ```
-Temperature `T` is in Kelvin.
+and `compute_dϕdT` is 0 outside ``[T_s, T_l]``. With `apply_bounds = false` the polynomial is used at every
+temperature, and ``\\phi`` may leave ``[0, 1]``.
+
+Temperature `T` is in Kelvin. The constructor throws an `ArgumentError` unless `T_s < T_l` and all parameters
+are finite.
 
 ![MeltingParam_5thOrder](./assets/img/MeltingParam_5thorder.png)
 
@@ -216,6 +351,13 @@ The default values are for a composite liquid-line-of-descent:
     T_s::GeoUnit{T, U} = 963.15K
     T_l::GeoUnit{T, U} = 1388.2K
     apply_bounds::Bool = true
+
+    function MeltingParam_5thOrder{T, U, U1, U2, U3, U4, U5, U6}(a, b, c, d, e, f, T_s, T_l, apply_bounds) where {T, U, U1, U2, U3, U4, U5, U6}
+        p = new{T, U, U1, U2, U3, U4, U5, U6}(a, b, c, d, e, f, T_s, T_l, apply_bounds)
+        check_finite(p, :a, :b, :c, :d, :e, :f)
+        check_solidus_below_liquidus(p)
+        return p
+    end
 end
 MeltingParam_5thOrder(args...) = promote_construct(MeltingParam_5thOrder, args...)
 
@@ -224,8 +366,7 @@ function param_info(s::MeltingParam_5thOrder) # info about the struct
 end
 
 # Calculation routines
-function (p::MeltingParam_5thOrder)(; T, kwargs...)
-    Tc = precision_of(T)
+@inline function fraction_formula(::Type{Tc}, p::MeltingParam_5thOrder, T) where {Tc}
     @unpack_val Tc a, b, c, d, e, f, T_s, T_l = p
 
     coeffs = f, e, d, c, b, a
@@ -241,8 +382,9 @@ function (p::MeltingParam_5thOrder)(; T, kwargs...)
     return ϕ
 end
 
-function compute_dϕdT(p::MeltingParam_5thOrder; T, kwargs...)
-    Tc = precision_of(T)
+(p::MeltingParam_5thOrder)(; T, kwargs...) = evaluate_narrowed(fraction_formula, p, T)
+
+@inline function slope_formula(::Type{Tc}, p::MeltingParam_5thOrder, T) where {Tc}
     @unpack_val Tc a, b, c, d, e, T_s, T_l = p
 
     coeffs = e, 2 * d, 3 * c, 4 * b, 5 * a
@@ -254,6 +396,8 @@ function compute_dϕdT(p::MeltingParam_5thOrder; T, kwargs...)
 
     return dϕdT
 end
+
+compute_dϕdT(p::MeltingParam_5thOrder; T, kwargs...) = evaluate_narrowed(slope_formula, p, T)
 
 # Print info
 function show(io::IO, g::MeltingParam_5thOrder)
@@ -272,13 +416,18 @@ Uses a 4th order polynomial to describe the melt fraction `phi` between solidus 
 ```math
     \\phi = b T^4 + c T^3 + d T^2 + e T + f  \\textrm{   for   } T_s ≤ T ≤ T_l
 ```
+With `apply_bounds = true` (the default)
 ```math
-    \\phi = 1 \\textrm{   if   } T>T_l
+    \\phi = 1  \\textrm{   if   } T>T_l
 ```
 ```math
     \\phi = 0  \\textrm{   if   } T<T_s
 ```
-Temperature `T` is in Kelvin.
+and `compute_dϕdT` is 0 outside ``[T_s, T_l]``. With `apply_bounds = false` the polynomial is used at every
+temperature, and ``\\phi`` may leave ``[0, 1]``.
+
+Temperature `T` is in Kelvin. The constructor throws an `ArgumentError` unless `T_s < T_l` and all parameters
+are finite.
 
 ![MeltingParam_4thOrder](./assets/img/MeltingParam_4thorder.png)
 
@@ -298,6 +447,13 @@ The default values are for Tonalite experiments from Marxer and Ulmer (2019):
     T_s::GeoUnit{T, U} = 963.15K
     T_l::GeoUnit{T, U} = 1270.15K
     apply_bounds::Bool = true
+
+    function MeltingParam_4thOrder{T, U, U2, U3, U4, U5, U6}(b, c, d, e, f, T_s, T_l, apply_bounds) where {T, U, U2, U3, U4, U5, U6}
+        p = new{T, U, U2, U3, U4, U5, U6}(b, c, d, e, f, T_s, T_l, apply_bounds)
+        check_finite(p, :b, :c, :d, :e, :f)
+        check_solidus_below_liquidus(p)
+        return p
+    end
 end
 MeltingParam_4thOrder(args...) = promote_construct(MeltingParam_4thOrder, args...)
 
@@ -306,8 +462,7 @@ function param_info(s::MeltingParam_4thOrder) # info about the struct
 end
 
 # Calculation routines
-function (p::MeltingParam_4thOrder)(; T, kwargs...)
-    Tc = precision_of(T)
+@inline function fraction_formula(::Type{Tc}, p::MeltingParam_4thOrder, T) where {Tc}
     @unpack_val Tc b, c, d, e, f, T_s, T_l = p
 
     coeffs = f, e, d, c, b
@@ -323,8 +478,9 @@ function (p::MeltingParam_4thOrder)(; T, kwargs...)
     return ϕ
 end
 
-function compute_dϕdT(p::MeltingParam_4thOrder; T, kwargs...)
-    Tc = precision_of(T)
+(p::MeltingParam_4thOrder)(; T, kwargs...) = evaluate_narrowed(fraction_formula, p, T)
+
+@inline function slope_formula(::Type{Tc}, p::MeltingParam_4thOrder, T) where {Tc}
     @unpack_val Tc b, c, d, e, T_s, T_l = p
 
     coeffs = e, 2 * d, 3 * c, 4 * b
@@ -334,6 +490,8 @@ function compute_dϕdT(p::MeltingParam_4thOrder; T, kwargs...)
     end
     return dϕdT
 end
+
+compute_dϕdT(p::MeltingParam_4thOrder; T, kwargs...) = evaluate_narrowed(slope_formula, p, T)
 
 function compute_dϕdT!(
         dϕdT::AbstractArray, p::MeltingParam_4thOrder; T::AbstractArray, kwargs...
@@ -362,13 +520,17 @@ Quadratic melt fraction parameterisation where melt fraction ``\\phi`` depends o
 ```math
     \\phi = 1.0 - \\left( \\frac{T_l - T}{T_l - T_s} \\right)^2
 ```
+With `apply_bounds = true` (the default)
 ```math
     \\phi = 1.0 \\textrm{ if } T>T_l
 ```
 ```math
     \\phi = 0.0 \\textrm{ if } T<T_s
 ```
-Temperature `T` is in Kelvin.
+and `compute_dϕdT` is 0 outside ``[T_s, T_l]``. With `apply_bounds = false` the parabola is used at every
+temperature: ``\\phi`` is negative below ``T_s`` and decreases again above ``T_l``.
+
+Temperature `T` is in Kelvin. The constructor throws an `ArgumentError` unless `T_s < T_l` and both are finite.
 
 ![MeltingParam_Quadratic](./assets/img/MeltingParam_Quadratic.png)
 
@@ -379,6 +541,12 @@ This was used, among others, in Tierney et al. (2016) Geology
     T_s::GeoUnit{T, U} = 963.15K
     T_l::GeoUnit{T, U} = 1273.15K
     apply_bounds::Bool = true
+
+    function MeltingParam_Quadratic{T, U}(T_s, T_l, apply_bounds) where {T, U}
+        p = new{T, U}(T_s, T_l, apply_bounds)
+        check_solidus_below_liquidus(p)
+        return p
+    end
 end
 MeltingParam_Quadratic(args...) = promote_construct(MeltingParam_Quadratic, args...)
 
@@ -387,8 +555,7 @@ function param_info(s::MeltingParam_Quadratic) # info about the struct
 end
 
 # Calculation routines
-function (p::MeltingParam_Quadratic)(; T, kwargs...)
-    Tc = precision_of(T)
+@inline function fraction_formula(::Type{Tc}, p::MeltingParam_Quadratic, T) where {Tc}
     @unpack_val Tc T_s, T_l = p
 
     ϕ = 1 - ((T_l - T) / (T_l - T_s))^2
@@ -402,8 +569,9 @@ function (p::MeltingParam_Quadratic)(; T, kwargs...)
     return ϕ
 end
 
-function compute_dϕdT(p::MeltingParam_Quadratic; T, kwargs...)
-    Tc = precision_of(T)
+(p::MeltingParam_Quadratic)(; T, kwargs...) = evaluate_narrowed(fraction_formula, p, T)
+
+@inline function slope_formula(::Type{Tc}, p::MeltingParam_Quadratic, T) where {Tc}
     @unpack_val Tc T_s, T_l = p
 
     dϕdT = (2T_l - 2T) / ((T_l - T_s)^2)
@@ -412,6 +580,8 @@ function compute_dϕdT(p::MeltingParam_Quadratic; T, kwargs...)
     end
     return dϕdT
 end
+
+compute_dϕdT(p::MeltingParam_Quadratic; T, kwargs...) = evaluate_narrowed(slope_formula, p, T)
 
 # Print info
 function show(io::IO, g::MeltingParam_Quadratic)
@@ -438,14 +608,23 @@ Here, the fraction of molten and assimilated host rocks ``\\phi`` depends on the
 ```math
     \\phi = 1 - a \\left( e^{k(1-X)} - 1 \\right)  \\textrm{ if } X > 0.5
 ```
-The choice of ``k`` gives ``\\phi(1 - X) = 1 - \\phi(X)``, so ``\\phi = 0`` at ``T_s``, ``1/2`` at ``X = 1/2`` and ``1`` at ``T_l``, with ``\\phi`` and ``d\\phi/dT`` continuous for any ``a > 0``.
+The choice of ``k`` gives ``\\phi(1 - X) = 1 - \\phi(X)``, so ``\\phi = 0`` at ``T_s``, ``1/2`` at ``X = 1/2`` and ``1`` at ``T_l``, with ``\\phi`` continuous, and ``d\\phi/dT`` continuous between ``T_s`` and ``T_l``, for any ``a > 0``.
+
+With `apply_bounds = true` (the default)
 ```math
     \\phi = 1.0 \\textrm{ if } T>T_l
 ```
 ```math
     \\phi = 0.0 \\textrm{ if } T<T_s
 ```
-Temperature `T` is in Kelvin.
+and `compute_dϕdT` is 0 outside ``[T_s, T_l]`` and jumps to ``k a / (T_l - T_s)`` at both ends. With
+`apply_bounds = false` the two exponentials are used at every temperature: ``\\phi`` is negative below ``T_s`` and
+exceeds 1 above ``T_l``.
+
+Temperature `T` is in Kelvin. The constructor throws an `ArgumentError` unless `T_s < T_l` and `a > 0`, all
+parameters are finite, and `a` is at least `floatmin` of its number type (2.2e-308 in `Float64`), below which
+``1/a`` overflows. For every such `a` the rounding error of ``\\phi`` is a small multiple of ``1 + k`` times the
+machine precision.
 
 ![MeltingParam_Assimilation](./assets/img/MeltingParam_Assimilation.png)
 
@@ -465,6 +644,14 @@ References
     T_l::GeoUnit{T, U} = 1173.15K
     a::GeoUnit{T, U1} = 0.005NoUnits
     apply_bounds::Bool = true
+
+    function MeltingParam_Assimilation{T, U, U1}(T_s, T_l, a, apply_bounds) where {T, U, U1}
+        p = new{T, U, U1}(T_s, T_l, a, apply_bounds)
+        check_solidus_below_liquidus(p)
+        check_positive(p, :a, p.a)
+        check_invertible(p, :a, p.a)
+        return p
+    end
 end
 MeltingParam_Assimilation(args...) = promote_construct(MeltingParam_Assimilation, args...)
 
@@ -474,18 +661,21 @@ function param_info(s::MeltingParam_Assimilation) # info about the struct
     )
 end
 
+# k = 2 log(1 + 1/(2a)). `log1p` keeps k accurate for large a, where it approaches 1/a; `inv(a) / 2`
+# is finite for every normal a, whereas 2a overflows near the largest.
+@inline assimilation_rate(a) = 2 * log1p(inv(a) / 2)
+
 # Calculation routines
-function (p::MeltingParam_Assimilation)(; T, kwargs...)
-    Tc = precision_of(T)
+@inline function fraction_formula(::Type{Tc}, p::MeltingParam_Assimilation, T) where {Tc}
     @unpack_val Tc T_s, T_l, a = p
 
     X = (T - T_s) / (T_l - T_s)
-    k = 2 * log(1 + 1 / (2a))
+    k = assimilation_rate(a)
 
     if X <= 0.5
-        ϕ = a * (exp(k * X) - 1)
+        ϕ = a * expm1(k * X)
     else
-        ϕ = 1 - a * (exp(k * (1 - X)) - 1)
+        ϕ = 1 - a * expm1(k * (1 - X))
     end
     if p.apply_bounds
         if T > T_l
@@ -497,12 +687,13 @@ function (p::MeltingParam_Assimilation)(; T, kwargs...)
     return ϕ
 end
 
-function compute_dϕdT(p::MeltingParam_Assimilation; T, kwargs...)
-    Tc = precision_of(T)
+(p::MeltingParam_Assimilation)(; T, kwargs...) = evaluate_narrowed(fraction_formula, p, T)
+
+@inline function slope_formula(::Type{Tc}, p::MeltingParam_Assimilation, T) where {Tc}
     @unpack_val Tc T_s, T_l, a = p
 
     X = (T - T_s) / (T_l - T_s)
-    k = 2 * log(1 + 1 / (2a))
+    k = assimilation_rate(a)
     dϕdT = k * a * exp(k * min(X, 1 - X)) / (T_l - T_s)
 
     if p.apply_bounds && (T > T_l || T < T_s)
@@ -510,6 +701,8 @@ function compute_dϕdT(p::MeltingParam_Assimilation; T, kwargs...)
     end
     return dϕdT
 end
+
+compute_dϕdT(p::MeltingParam_Assimilation; T, kwargs...) = evaluate_narrowed(slope_formula, p, T)
 
 # Print info
 function show(io::IO, g::MeltingParam_Assimilation)
@@ -569,9 +762,19 @@ and liquidus:
 ```
 The resulting melt fraction ``\\phi`` is computed from the original melt fraction ``\\phi_0`` (computed using one of the methods above) as:
 ```math
-    \\phi =  \\phi_0 H_{sol} H_{liq} + 1.0 - H_{liq}
+    \\phi =  \\phi_0(T^*) H_{sol} H_{liq} + 1.0 - H_{liq}
 ```
-The width of the smoothening zones is controlled by ``k_{sol}, k_{liq}`` (larger values = sharper boundary).
+Here ``T^*`` is ``T`` confined to ``[T_{sol}, T_{liq}]``, because ``\\phi_0`` leaves ``[0, 1]`` beyond these temperatures. With
+``w = 1/(2k)``, or ``(T_{liq} - T_{sol})/2`` if that is smaller,
+```math
+    T^* = T_{sol} + \\frac{(T - T_{sol} + w_{sol})^2}{4 w_{sol}} \\textrm{   for   } |T - T_{sol}| < w_{sol}
+```
+and likewise around ``T_{liq}``; between the two zones ``T^* = T``. A ``\\phi_0`` outside ``[0, 1]`` between ``T_{sol}`` and
+``T_{liq}`` is set to the nearer bound. Hence ``0 ≤ \\phi ≤ 1`` at every temperature, and ``d\\phi/dT`` is continuous
+as long as ``\\phi_0`` itself needs no bound between ``T_{sol}`` and ``T_{liq}``, as with the default laws.
+
+The width of the smoothening zones is controlled by ``k_{sol}, k_{liq}`` (larger values = sharper boundary);
+the constructor throws an `ArgumentError` unless both are positive.
 
 This is important, as jumps in the derivative ``dϕ/dT`` can cause numerical instabilities in latent heat computations, which is prevented with this smoothening.
 
@@ -604,7 +807,16 @@ struct SmoothMelting{P, T, U} <: AbstractMeltingParam{T}
     p::P
     k_sol::GeoUnit{T, U}
     k_liq::GeoUnit{T, U}
+
+    function SmoothMelting{P, T, U}(p, k_sol, k_liq) where {P, T, U}
+        param = new{P, T, U}(p, k_sol, k_liq)
+        check_positive(param, :k_sol, param.k_sol)
+        check_positive(param, :k_liq, param.k_liq)
+        return param
+    end
 end
+SmoothMelting(p::P, k_sol::GeoUnit{T, U}, k_liq::GeoUnit{T, U}) where {P, T, U} =
+    SmoothMelting{P, T, U}(p, k_sol, k_liq)
 
 # Set default values:
 function SmoothMelting(; p = MeltingParam_4thOrder(), k_sol = 0.2 / K, k_liq = 0.2 / K)
@@ -618,20 +830,46 @@ end
 
 SmoothMelting(p::AbstractMeltingParam) = SmoothMelting(; p = p)
 
+# max(x, b) with its kink at x = b replaced by a parabola over |x - b| < w, and its derivative with
+# respect to x. The result is never below b.
+@inline function smooth_max(x, b, w)
+    d = x - b
+    return d >= w ? x + zero(b) : d <= -w ? b + zero(x) : b + (d + w)^2 / 4w
+end
+
+@inline function smooth_max_slope(x, b, w)
+    d = x - b
+    return d >= w ? one(d) : d <= -w ? zero(d) : (d + w) / 2w
+end
+
+# Temperature at which `SmoothMelting` evaluates its inner law, and its derivative with respect to T.
+# It stays in [T_s, T_l] because the inner law leaves [0, 1] beyond them, where the smoothed steps
+# still give it weight. The half-widths of the ramps are the decay lengths 1/2k of the steps, capped
+# so that the ramps do not overlap.
+@inline function confine_temperature(T, T_s, T_l, k_sol, k_liq)
+    w_max = (T_l - T_s) / 2
+    w_s, w_l = min(1 / 2k_sol, w_max), min(1 / 2k_liq, w_max)
+    T_low = smooth_max(T, T_s, w_s)
+    T_in = -smooth_max(-T_low, -T_l, w_l)
+    return T_in, smooth_max_slope(T, T_s, w_s) * smooth_max_slope(-T_low, -T_l, w_l)
+end
+
 # Calculation routines
 function (param::SmoothMelting)(; T, kwargs...)
     Tc = precision_of(T)
     @unpack_val Tc k_sol, k_liq = param
     @unpack_val Tc T_s, T_l = param.p
 
-    ϕ = param.p(; T, kwargs...)     # Melt fraction computed in usual manner
+    T_in, _ = confine_temperature(T, T_s, T_l, k_sol, k_liq)
+    ϕ = confine_fraction(param.p(; T = T_in, kwargs...))
 
-    H_s = inv(1 + exp(-2 * k_sol * (T - T_s - (2 / k_sol))))
+    H_s = sigmoid_fraction(-2 * k_sol * (T - T_s - (2 / k_sol)))
 
-    H_l = 1 - inv(1 + exp(-2 * k_liq * (T - T_l + (2 / k_liq))))
+    H_l = 1 - sigmoid_fraction(-2 * k_liq * (T - T_l + (2 / k_liq)))
 
-    # Apply heaviside smoothening above liquidus & below solidus
-    ϕ = ϕ * H_s * H_l + 1 - H_l
+    # Apply heaviside smoothening above liquidus & below solidus: ϕ * H_s * H_l + 1 - H_l, in a form
+    # that rounding cannot take out of [0, 1]
+    ϕ = 1 - H_l * (1 - ϕ * H_s)
 
     return ϕ
 end
@@ -642,21 +880,23 @@ function compute_dϕdT(param::SmoothMelting; T, kwargs...)
 
     @unpack_val Tc T_s, T_l = param.p
 
-    # Heaviside functions σ(x) = 1/(1 + exp(-x)) and their derivatives σ' = σ(1 - σ):
-    # exp overflows far from the transition (below ~1040 K in Float32), so σ' must
-    # not be differentiated through exp, where it becomes Inf/Inf = NaN.
-    H_s = inv(1 + exp(-2 * k_sol * (T - T_s - (2 / k_sol))))
-    σ_l = inv(1 + exp(-2 * k_liq * (T - T_l + (2 / k_liq))))
+    # Heaviside functions σ(x) = 1/(1 + exp(-x)) and their derivatives σ' = σ(1 - σ)
+    H_s = sigmoid_fraction(-2 * k_sol * (T - T_s - (2 / k_sol)))
+    σ_l = sigmoid_fraction(-2 * k_liq * (T - T_l + (2 / k_liq)))
     H_l = 1 - σ_l
     dHs_dT = 2 * k_sol * H_s * (1 - H_s)
     dHl_dT = -2 * k_liq * σ_l * H_l
 
     # melt fraction & derivative
-    dϕdT = compute_dϕdT(param.p; T, kwargs...)
-    ϕ = param.p(; T, kwargs...)
+    T_in, dT_in = confine_temperature(T, T_s, T_l, k_sol, k_liq)
+    dϕdT = compute_dϕdT(param.p; T = T_in, kwargs...) * dT_in
+    ϕ = param.p(; T = T_in, kwargs...)
+    if _plain(ϕ) < 0 || _plain(ϕ) > 1
+        ϕ, dϕdT = confine_fraction(ϕ), zero(dϕdT)
+    end
 
     # The derivative of the function
-    # ϕ = ϕ(T)*H_s(T)*H_l(T)  + 1.0 - H_l
+    # ϕ = ϕ(T_in(T))*H_s(T)*H_l(T)  + 1.0 - H_l
     # versus T is
     dϕdT_tot = dϕdT * H_s * H_l + ϕ * dHs_dT * H_l + ϕ * H_s * dHl_dT - dHl_dT
 
@@ -688,21 +928,29 @@ water and CO2 contents and pressure:
 ```
 with ``T_C = (T - T_0)/T_{ref}`` (numerically °C) and each of ``a, b, c`` a
 quadratic polynomial in ``x = 100\\,m_{H_2O}``, ``y = 100\\,m_{CO_2}`` (dissolved
-mass fractions, in wt%) and ``z = P/P_{ref}`` (numerically MPa). Dissolved water
-depresses the liquidus, so more water shifts the curve to lower temperature. The
-returned quantity is the **melt fraction** ``\\phi``; the exsolved-gas fraction
-``\\varepsilon_g`` is a solver state and is not subtracted here.
+mass fractions, in wt%) and ``z = P/P_{ref}`` (numerically MPa). ``\\varepsilon_x``
+is confined to ``[0, 1]``. The returned quantity is the **melt fraction**
+``\\phi``; the exsolved-gas fraction ``\\varepsilon_g`` is a solver state and is not
+subtracted here.
+
+Dissolved water lowers the center `c` of the curve only up to about 4 wt% at 0 MPa,
+4.9 wt% at 200 MPa and 5.8 wt% at 400 MPa (without CO2); more water raises `c` again.
 
 The fit is calibrated only over crystal fractions from 0 up to ~0.5-0.6 (the
-"eruptible" range these box models track); `2a` is the crystal fraction at the
-cold end of the fit and is bounded to `[0.5, 1]` by construction, so `ϕ` has a
-positive floor `1 - 2a` rather than reaching 0 — this is intentional, not a
-missing clamp.
+"eruptible" range these box models track). `2a` is the crystal fraction at the
+cold end of the fit and is not bounded: without CO2 it ranges from 0.07 to 1.04
+over 0-1000 MPa and 0-8 wt% H2O. Where `2a < 1`, ``\\phi`` levels off at `1 - 2a`
+on cooling instead of reaching 0; where `2a > 1`, the bound sets ``\\phi = 0`` on
+the cold tail. Near 1 wt% CO2 and 8 wt% H2O at 0 MPa `a` is slightly negative, and
+the bound sets ``\\phi = 1``. `compute_dϕdT` is 0 where a bound applies.
+
+The coefficients are those of the cited reference, and the fit holds only over the
+pressures and H2O and CO2 contents of its calibration; no warning is raised outside them.
 
 The dimensionless polynomial coefficients are stored as plain `NTuple`s; only the
 reference scales `T0`, `Tref`, `Pref` are `GeoUnit`s, so the parameterisation
 nondimensionalizes. Dissolved contents `mH2O`, `mCO2` are dimensionless and pass
-through `args`.
+through `args`. The constructor throws an `ArgumentError` if `Tref` or `Pref` is zero.
 
 ![MeltingParam_Volatile](./assets/img/MeltingParam_Volatile.png)
 
@@ -730,7 +978,10 @@ struct MeltingParam_Volatile{T, U1, U2} <: AbstractMeltingParam{T}
         T = typeof(PrefU).types[1]
         U1 = typeof(T0U).types[2]
         U2 = typeof(PrefU).types[2]
-        return new{T, U1, U2}(T.(a_coeffs), T.(b_coeffs), T.(c_coeffs), T0U, TrefU, PrefU)
+        p = new{T, U1, U2}(T.(a_coeffs), T.(b_coeffs), T.(c_coeffs), T0U, TrefU, PrefU)
+        check_nonzero(p, :Tref, p.Tref)
+        check_nonzero(p, :Pref, p.Pref)
+        return p
     end
     MeltingParam_Volatile(a_coeffs, b_coeffs, c_coeffs, T0, Tref, Pref) =
         MeltingParam_Volatile(; a_coeffs, b_coeffs, c_coeffs, T0, Tref, Pref)
@@ -760,7 +1011,8 @@ end
     b = _volatile_poly(convert_precision(Tc, p.b_coeffs), x, y, z)
     c = _volatile_poly(convert_precision(Tc, p.c_coeffs), x, y, z)
     εx = a * erfc(b * (TC - c))
-    return 1 - εx
+    # The amplitude 2a of the fit ranges beyond [0, 1], so the crystal fraction needs both bounds.
+    return 1 - clamp(εx, zero(εx), oneunit(εx))
 end
 
 @inline function compute_dϕdT(p::MeltingParam_Volatile; T, P = 0.0e0, mH2O = 0.0e0, mCO2 = 0.0e0, kwargs...)
@@ -793,9 +1045,11 @@ instead of through `erfc`. `ϕ = 1 - ε_x` (`ε_g` is added by the solver, not
 here).
 
 A linear model has no saturation, so `ε_x` leaves `[0,1]` outside a narrow
-temperature window (~100-200 K wide; at 200 MPa: 1337-1443 K dry, 1221-1436 K
-at 1 wt% H2O, 1010-1417 K at 2 wt%). `compute_meltfraction` clamps `ε_x` to
-`[0,1]` there instead of returning it as computed:
+temperature window, whose width `1/|a|` depends mostly on the water content (at
+200 MPa: 1337-1443 K dry, 1221-1436 K at 1 wt% H2O, 1010-1417 K at 2 wt%).
+Water lowers the window only up to about 2.5 wt% at this pressure; more water
+raises and narrows it again (1246-1421 K at 4 wt%). `compute_meltfraction` clamps
+`ε_x` to `[0,1]` there instead of returning it as computed:
 
 - colder than the window, the fit predicts ``\\varepsilon_x > 1``, clamped to
   ``1`` (``\\phi=0``, fully solid);
@@ -804,7 +1058,10 @@ at 1 wt% H2O, 1010-1417 K at 2 wt%). `compute_meltfraction` clamps `ε_x` to
 
 Both clamps are the physically sensible reading, but the value is still an
 extrapolation past the fit's calibration, not a measurement — no warning is
-raised when this triggers.
+raised when this triggers. The coefficients are those of the cited reference, and
+the fit holds only over the pressures and H2O and CO2 contents of its calibration.
+
+The constructor throws an `ArgumentError` if `Tref` or `Pref` is zero.
 
 # References
 - Scholz, K., Townsend, M., Huber, C., Troch, J., Bachmann, O., Coonin, A.N. (2023), Investigating the impact of an exsolved H2O-CO2 phase on magma chamber growth and longevity: A thermomechanical model, G-cubed 24, e2023GC011151, https://doi.org/10.1029/2023GC011151 (Eq. 14-16, mafic crystallinity-temperature curve)
@@ -828,7 +1085,10 @@ struct MeltingParam_MaficVolatile{T, U1, U2} <: AbstractMeltingParam{T}
         T = typeof(PrefU).types[1]
         U1 = typeof(T0U).types[2]
         U2 = typeof(PrefU).types[2]
-        return new{T, U1, U2}(T.(a_coeffs), T.(b_coeffs), T0U, TrefU, PrefU)
+        p = new{T, U1, U2}(T.(a_coeffs), T.(b_coeffs), T0U, TrefU, PrefU)
+        check_nonzero(p, :Tref, p.Tref)
+        check_nonzero(p, :Pref, p.Pref)
+        return p
     end
     MeltingParam_MaficVolatile(a_coeffs, b_coeffs, T0, Tref, Pref) =
         MeltingParam_MaficVolatile(; a_coeffs, b_coeffs, T0, Tref, Pref)

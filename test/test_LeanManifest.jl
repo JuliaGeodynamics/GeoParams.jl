@@ -75,16 +75,20 @@ const REGISTRY = rows(readtext("lean", "registry.tsv"))[2:end]
         append!(problems, "missing: " .* setdiff(expected, listed))
         append!(problems, "unknown: " .* setdiff(listed, expected))
         allunique(listed) || push!(problems, "duplicate rows")
+        modeled = Set{Tuple{String, String}}()
         for (file, status, detail) in table
             if status == "modeled"
                 for m in split(first(split(detail, ';')), ',')
                     m = strip(m)
+                    push!(modeled, (file, m))
                     m in MODULES && any(b -> b[1] == file, pin_blocks(m)) || push!(problems, "$file: $m does not pin it")
                 end
             elseif !startswith(status, "excluded: ")
                 push!(problems, "$file: bad status $status")
             end
         end
+        pinned = Set((path, m) for m in MODULES for (path, _) in pin_blocks(m))
+        append!(problems, ["$file: pinned by $m, but not in a modeled row" for (file, m) in setdiff(pinned, modeled)])
         @test problems == String[]
     end
 

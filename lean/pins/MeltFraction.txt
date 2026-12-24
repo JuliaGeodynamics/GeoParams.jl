@@ -1,23 +1,122 @@
-### src/MeltFraction/MeltingParameterization.jl => caricchi
-function (p::MeltingParam_Caricchi)(; T, kwargs...)
-    Tc = precision_of(T)
-    @unpack_val Tc a, b, c = p
-    θ = (a - (T - c)) / b
-    return 1 / (1 + exp(θ))
+### src/MeltFraction/MeltingParameterization.jl => ValidCaricchi, ValidSmooth3, ValidInterval, ValidAssimilation
+function check_finite(p, names::Vararg{Symbol})
+    for name in names
+        v = getfield(p, name)
+        isfinite(NumValue(v)) ||
+            throw(ArgumentError("$(nameof(typeof(p))) requires a finite $name; got $name = $(UnitValue(v))"))
+    end
+    return nothing
 end
 
-### src/MeltFraction/MeltingParameterization.jl => caricchi_dϕdT
-function compute_dϕdT(p::MeltingParam_Caricchi; T, kwargs...)
+### src/MeltFraction/MeltingParameterization.jl => ValidCaricchi, ValidSmooth3
+function check_nonzero(p, name::Symbol, v::GeoUnit)
+    check_finite(p, name)
+    iszero(NumValue(v)) &&
+        throw(ArgumentError("$(nameof(typeof(p))) divides by $name and requires $name ≠ 0; got $name = $(UnitValue(v))"))
+    return nothing
+end
+
+### src/MeltFraction/MeltingParameterization.jl => ValidInterval, ValidAssimilation
+function check_solidus_below_liquidus(p)
+    check_finite(p, :T_s, :T_l)
+    T_s, T_l = p.T_s, p.T_l
+    isdimensional(T_s) == isdimensional(T_l) || return nothing
+    NumValue(T_s) < NumValue(T_l) ||
+        throw(ArgumentError("$(nameof(typeof(p))) requires a solidus below the liquidus, T_s < T_l; got T_s = $(UnitValue(T_s)), T_l = $(UnitValue(T_l))"))
+    return nothing
+end
+
+### src/MeltFraction/MeltingParameterization.jl => ValidAssimilation
+function check_positive(p, name::Symbol, v::GeoUnit)
+    check_finite(p, name)
+    NumValue(v) > 0 ||
+        throw(ArgumentError("$(nameof(typeof(p))) requires $name > 0; got $name = $(UnitValue(v))"))
+    return nothing
+end
+
+### src/MeltFraction/MeltingParameterization.jl => ValidAssimilation
+function check_invertible(p, name::Symbol, v::GeoUnit)
+    _isnormal(NumValue(v)) ||
+        throw(ArgumentError("$(nameof(typeof(p))) requires $name ≥ $(floatmin(_plain(NumValue(v)))), below which 1 / $name overflows; got $name = $(UnitValue(v))"))
+    return nothing
+end
+
+### src/MeltFraction/MeltingParameterization.jl => caricchiLaw, caricchiLaw_dϕdT, smooth3Law, smooth3Law_dϕdT, quadratic, quadratic_dϕdT, poly4, poly4_dϕdT, poly5, poly5_dϕdT, assimilation, assimilation_dϕdT
+@inline function evaluate_narrowed(law::F, p::AbstractMeltingParam{S}, T) where {F, S}
     Tc = precision_of(T)
+    Tp = promote_type(Tc, precision_of(zero(S)))
+    y = law(Tc, p, T)
+    (Tp === Tc || _allfinite(y)) && return y
+    return Units.widen_precision(Tc, law(Tp, p, Units.widen_precision(Tp, T)))
+end
+
+@inline _allfinite(x) = isfinite(x)
+@inline _allfinite(x::ForwardDiff.Dual) = _allfinite(ForwardDiff.value(x)) && all(_allfinite, ForwardDiff.partials(x))
+
+### src/MeltFraction/MeltingParameterization.jl => sigmoidFraction
+@inline function sigmoid_fraction(θ)
+    e = exp(θ > 0 ? -θ : θ)
+    return (θ > 0 ? e : one(e)) / (1 + e)
+end
+
+### src/MeltFraction/MeltingParameterization.jl => sigmoidSlope
+@inline function sigmoid_slope(θ)
+    e = exp(θ > 0 ? -θ : θ)
+    return e / (1 + e)^2
+end
+
+### src/MeltFraction/MeltingParameterization.jl => confined
+@inline function confine_fraction(ϕ)
+    v = _plain(ϕ)
+    return v > 1 ? one(ϕ) : v < 0 ? zero(ϕ) : ϕ
+end
+
+### src/MeltFraction/MeltingParameterization.jl => ValidCaricchi
+@with_kw_noshow struct MeltingParam_Caricchi{T, U} <: AbstractMeltingParam{T}
+    a::GeoUnit{T, U} = 800.0K
+    b::GeoUnit{T, U} = 23.0K
+    c::GeoUnit{T, U} = 273.15K # shift from C to K
+    apply_bounds::Bool = true
+
+    function MeltingParam_Caricchi{T, U}(a, b, c, apply_bounds) where {T, U}
+        p = new{T, U}(a, b, c, apply_bounds)
+        check_finite(p, :a, :c)
+        check_nonzero(p, :b, p.b)
+        return p
+    end
+end
+
+### src/MeltFraction/MeltingParameterization.jl => caricchi, caricchiLaw, confined
+@inline function fraction_formula(::Type{Tc}, p::MeltingParam_Caricchi, T) where {Tc}
+    @unpack_val Tc a, b, c = p
+    θ = (a - (T - c)) / b
+    ϕ = sigmoid_fraction(θ)
+    if p.apply_bounds
+        ϕ = confine_fraction(ϕ)
+    end
+    return ϕ
+end
+
+(p::MeltingParam_Caricchi)(; T, kwargs...) = evaluate_narrowed(fraction_formula, p, T)
+
+### src/MeltFraction/MeltingParameterization.jl => caricchi_dϕdT, caricchiLaw_dϕdT, confinedD
+@inline function slope_formula(::Type{Tc}, p::MeltingParam_Caricchi, T) where {Tc}
     @unpack_val Tc a, b, c = p
 
-    _b = inv(b)
-    dϕdT = exp((a + c - T) * _b) / (b * ((1 + exp((a + c - T) * _b))^2))
+    θ = (a - (T - c)) / b
+    dϕdT = sigmoid_slope(θ) / b
+
+    ϕ = sigmoid_fraction(θ)
+    if p.apply_bounds && (_plain(ϕ) < 0 || _plain(ϕ) > 1)
+        dϕdT = zero(dϕdT)
+    end
 
     return dϕdT
 end
 
-### src/MeltFraction/MeltingParameterization.jl => smooth3
+compute_dϕdT(p::MeltingParam_Caricchi; T, kwargs...) = evaluate_narrowed(slope_formula, p, T)
+
+### src/MeltFraction/MeltingParameterization.jl => smooth3Basalt, ValidSmooth3
 @with_kw_noshow struct MeltingParam_Smooth3rdOrder{T, U, U1} <: AbstractMeltingParam{T}
     a::GeoUnit{T, U} = 517.9NoUnits
     b::GeoUnit{T, U} = -1619.0NoUnits
@@ -26,39 +125,75 @@ end
     T0::GeoUnit{T, U1} = 273.15K
     Tchar::GeoUnit{T, U1} = 1000K # normalization
     apply_bounds::Bool = true
+
+    function MeltingParam_Smooth3rdOrder{T, U, U1}(a, b, c, d, T0, Tchar, apply_bounds) where {T, U, U1}
+        p = new{T, U, U1}(a, b, c, d, T0, Tchar, apply_bounds)
+        check_finite(p, :a, :b, :c, :d, :T0)
+        check_nonzero(p, :Tchar, p.Tchar)
+        return p
+    end
 end
 
-### src/MeltFraction/MeltingParameterization.jl => smooth3, smooth3θ, poly3
-function (p::MeltingParam_Smooth3rdOrder)(; T, kwargs...)
-    Tc = precision_of(T)
+### src/MeltFraction/MeltingParameterization.jl => smooth3Rhyolite
+Data for rhyolite are:
+```math
+a=3043.0,  b=-10552.0, c=12204.9, d = -4709.0
+```
+
+### src/MeltFraction/MeltingParameterization.jl => smooth3, smooth3Law, smooth3θ, poly3, confined
+@inline function fraction_formula(::Type{Tc}, p::MeltingParam_Smooth3rdOrder, T) where {Tc}
     @unpack_val Tc a, b, c, d, Tchar, T0 = p
     x = (T - T0) / Tchar
 
     θ = min(evalpoly(x, (a, b, c, d)), Tc(200.0))
 
-    ϕ = inv(1 + exp(θ))
+    ϕ = sigmoid_fraction(θ)
+    if p.apply_bounds
+        ϕ = confine_fraction(ϕ)
+    end
     return ϕ
 end
 
-### src/MeltFraction/MeltingParameterization.jl => smooth3_dϕdT, smooth3θ, poly3
-function compute_dϕdT(p::MeltingParam_Smooth3rdOrder; T, kwargs...)
-    Tc = precision_of(T)
+(p::MeltingParam_Smooth3rdOrder)(; T, kwargs...) = evaluate_narrowed(fraction_formula, p, T)
+
+### src/MeltFraction/MeltingParameterization.jl => smooth3_dϕdT, smooth3Law_dϕdT, smooth3θ, poly3, confinedD
+@inline function slope_formula(::Type{Tc}, p::MeltingParam_Smooth3rdOrder, T) where {Tc}
     @unpack_val Tc a, b, c, d, Tchar, T0 = p
 
     x = (T - T0) / Tchar
-    θ = min(evalpoly(x, (a, b, c, d)), Tc(200.0))
+    θ_uncapped = evalpoly(x, (a, b, c, d))
+    θ = min(θ_uncapped, Tc(200.0))
 
-    dϕdT =
-        -exp(θ) *
-        (1 / (1 + exp(θ))^2) *
-        (b / Tchar + (3d * x^2) / Tchar + (2(T - T0) * c) / (Tchar^2))
+    # Where the cap is active ϕ is constant. Where the slope underflows to zero, dθ/dT may overflow
+    # and must not multiply it.
+    slope = sigmoid_slope(θ)
+    dϕdT = θ_uncapped > Tc(200.0) || slope <= 0 ? zero(slope) : -slope * (evalpoly(x, (b, 2c, 3d)) / Tchar)
+
+    ϕ = sigmoid_fraction(θ)
+    if p.apply_bounds && (_plain(ϕ) < 0 || _plain(ϕ) > 1)
+        dϕdT = zero(dϕdT)
+    end
 
     return dϕdT
 end
 
+compute_dϕdT(p::MeltingParam_Smooth3rdOrder; T, kwargs...) = evaluate_narrowed(slope_formula, p, T)
+
+### src/MeltFraction/MeltingParameterization.jl => ValidInterval
+@with_kw_noshow struct MeltingParam_Quadratic{T, U} <: AbstractMeltingParam{T}
+    T_s::GeoUnit{T, U} = 963.15K
+    T_l::GeoUnit{T, U} = 1273.15K
+    apply_bounds::Bool = true
+
+    function MeltingParam_Quadratic{T, U}(T_s, T_l, apply_bounds) where {T, U}
+        p = new{T, U}(T_s, T_l, apply_bounds)
+        check_solidus_below_liquidus(p)
+        return p
+    end
+end
+
 ### src/MeltFraction/MeltingParameterization.jl => quadratic, bounded
-function (p::MeltingParam_Quadratic)(; T, kwargs...)
-    Tc = precision_of(T)
+@inline function fraction_formula(::Type{Tc}, p::MeltingParam_Quadratic, T) where {Tc}
     @unpack_val Tc T_s, T_l = p
 
     ϕ = 1 - ((T_l - T) / (T_l - T_s))^2
@@ -72,9 +207,10 @@ function (p::MeltingParam_Quadratic)(; T, kwargs...)
     return ϕ
 end
 
+(p::MeltingParam_Quadratic)(; T, kwargs...) = evaluate_narrowed(fraction_formula, p, T)
+
 ### src/MeltFraction/MeltingParameterization.jl => quadratic_dϕdT, boundedD
-function compute_dϕdT(p::MeltingParam_Quadratic; T, kwargs...)
-    Tc = precision_of(T)
+@inline function slope_formula(::Type{Tc}, p::MeltingParam_Quadratic, T) where {Tc}
     @unpack_val Tc T_s, T_l = p
 
     dϕdT = (2T_l - 2T) / ((T_l - T_s)^2)
@@ -84,9 +220,29 @@ function compute_dϕdT(p::MeltingParam_Quadratic; T, kwargs...)
     return dϕdT
 end
 
-### src/MeltFraction/MeltingParameterization.jl => poly4, bounded
-function (p::MeltingParam_4thOrder)(; T, kwargs...)
-    Tc = precision_of(T)
+compute_dϕdT(p::MeltingParam_Quadratic; T, kwargs...) = evaluate_narrowed(slope_formula, p, T)
+
+### src/MeltFraction/MeltingParameterization.jl => poly4Default, ValidInterval
+@with_kw_noshow struct MeltingParam_4thOrder{T, U, U2, U3, U4, U5, U6} <: AbstractMeltingParam{T}
+    b::GeoUnit{T, U2} = -7.594512597174117e-10 / K^4
+    c::GeoUnit{T, U3} = 3.469192091489447e-6 / K^3
+    d::GeoUnit{T, U4} = -0.00592352980926 / K^2
+    e::GeoUnit{T, U5} = 4.482855645604745 / K
+    f::GeoUnit{T, U6} = -1.268730161921053e+3 * NoUnits
+    T_s::GeoUnit{T, U} = 963.15K
+    T_l::GeoUnit{T, U} = 1270.15K
+    apply_bounds::Bool = true
+
+    function MeltingParam_4thOrder{T, U, U2, U3, U4, U5, U6}(b, c, d, e, f, T_s, T_l, apply_bounds) where {T, U, U2, U3, U4, U5, U6}
+        p = new{T, U, U2, U3, U4, U5, U6}(b, c, d, e, f, T_s, T_l, apply_bounds)
+        check_finite(p, :b, :c, :d, :e, :f)
+        check_solidus_below_liquidus(p)
+        return p
+    end
+end
+
+### src/MeltFraction/MeltingParameterization.jl => poly4, boundedSolidusFirst
+@inline function fraction_formula(::Type{Tc}, p::MeltingParam_4thOrder, T) where {Tc}
     @unpack_val Tc b, c, d, e, f, T_s, T_l = p
 
     coeffs = f, e, d, c, b
@@ -102,9 +258,10 @@ function (p::MeltingParam_4thOrder)(; T, kwargs...)
     return ϕ
 end
 
+(p::MeltingParam_4thOrder)(; T, kwargs...) = evaluate_narrowed(fraction_formula, p, T)
+
 ### src/MeltFraction/MeltingParameterization.jl => poly4_dϕdT, boundedD
-function compute_dϕdT(p::MeltingParam_4thOrder; T, kwargs...)
-    Tc = precision_of(T)
+@inline function slope_formula(::Type{Tc}, p::MeltingParam_4thOrder, T) where {Tc}
     @unpack_val Tc b, c, d, e, T_s, T_l = p
 
     coeffs = e, 2 * d, 3 * c, 4 * b
@@ -115,7 +272,9 @@ function compute_dϕdT(p::MeltingParam_4thOrder; T, kwargs...)
     return dϕdT
 end
 
-### src/MeltFraction/MeltingParameterization.jl => poly5Default
+compute_dϕdT(p::MeltingParam_4thOrder; T, kwargs...) = evaluate_narrowed(slope_formula, p, T)
+
+### src/MeltFraction/MeltingParameterization.jl => poly5Default, poly5Default_dϕdT, ValidInterval
 @with_kw_noshow struct MeltingParam_5thOrder{T, U, U1, U2, U3, U4, U5, U6} <:
     AbstractMeltingParam{T}
     a::GeoUnit{T, U1} = 2.083291971482524e-12 / K^5
@@ -127,11 +286,17 @@ end
     T_s::GeoUnit{T, U} = 963.15K
     T_l::GeoUnit{T, U} = 1388.2K
     apply_bounds::Bool = true
+
+    function MeltingParam_5thOrder{T, U, U1, U2, U3, U4, U5, U6}(a, b, c, d, e, f, T_s, T_l, apply_bounds) where {T, U, U1, U2, U3, U4, U5, U6}
+        p = new{T, U, U1, U2, U3, U4, U5, U6}(a, b, c, d, e, f, T_s, T_l, apply_bounds)
+        check_finite(p, :a, :b, :c, :d, :e, :f)
+        check_solidus_below_liquidus(p)
+        return p
+    end
 end
 
-### src/MeltFraction/MeltingParameterization.jl => poly5, bounded
-function (p::MeltingParam_5thOrder)(; T, kwargs...)
-    Tc = precision_of(T)
+### src/MeltFraction/MeltingParameterization.jl => poly5, boundedSolidusFirst
+@inline function fraction_formula(::Type{Tc}, p::MeltingParam_5thOrder, T) where {Tc}
     @unpack_val Tc a, b, c, d, e, f, T_s, T_l = p
 
     coeffs = f, e, d, c, b, a
@@ -147,9 +312,10 @@ function (p::MeltingParam_5thOrder)(; T, kwargs...)
     return ϕ
 end
 
+(p::MeltingParam_5thOrder)(; T, kwargs...) = evaluate_narrowed(fraction_formula, p, T)
+
 ### src/MeltFraction/MeltingParameterization.jl => poly5_dϕdT, boundedD
-function compute_dϕdT(p::MeltingParam_5thOrder; T, kwargs...)
-    Tc = precision_of(T)
+@inline function slope_formula(::Type{Tc}, p::MeltingParam_5thOrder, T) where {Tc}
     @unpack_val Tc a, b, c, d, e, T_s, T_l = p
 
     coeffs = e, 2 * d, 3 * c, 4 * b, 5 * a
@@ -162,18 +328,38 @@ function compute_dϕdT(p::MeltingParam_5thOrder; T, kwargs...)
     return dϕdT
 end
 
+compute_dϕdT(p::MeltingParam_5thOrder; T, kwargs...) = evaluate_narrowed(slope_formula, p, T)
+
+### src/MeltFraction/MeltingParameterization.jl => ValidAssimilation
+@with_kw_noshow struct MeltingParam_Assimilation{T, U, U1} <: AbstractMeltingParam{T}
+    T_s::GeoUnit{T, U} = 973.15K
+    T_l::GeoUnit{T, U} = 1173.15K
+    a::GeoUnit{T, U1} = 0.005NoUnits
+    apply_bounds::Bool = true
+
+    function MeltingParam_Assimilation{T, U, U1}(T_s, T_l, a, apply_bounds) where {T, U, U1}
+        p = new{T, U, U1}(T_s, T_l, a, apply_bounds)
+        check_solidus_below_liquidus(p)
+        check_positive(p, :a, p.a)
+        check_invertible(p, :a, p.a)
+        return p
+    end
+end
+
+### src/MeltFraction/MeltingParameterization.jl => assimK
+@inline assimilation_rate(a) = 2 * log1p(inv(a) / 2)
+
 ### src/MeltFraction/MeltingParameterization.jl => assimilation, assimK, bounded
-function (p::MeltingParam_Assimilation)(; T, kwargs...)
-    Tc = precision_of(T)
+@inline function fraction_formula(::Type{Tc}, p::MeltingParam_Assimilation, T) where {Tc}
     @unpack_val Tc T_s, T_l, a = p
 
     X = (T - T_s) / (T_l - T_s)
-    k = 2 * log(1 + 1 / (2a))
+    k = assimilation_rate(a)
 
     if X <= 0.5
-        ϕ = a * (exp(k * X) - 1)
+        ϕ = a * expm1(k * X)
     else
-        ϕ = 1 - a * (exp(k * (1 - X)) - 1)
+        ϕ = 1 - a * expm1(k * (1 - X))
     end
     if p.apply_bounds
         if T > T_l
@@ -185,13 +371,14 @@ function (p::MeltingParam_Assimilation)(; T, kwargs...)
     return ϕ
 end
 
+(p::MeltingParam_Assimilation)(; T, kwargs...) = evaluate_narrowed(fraction_formula, p, T)
+
 ### src/MeltFraction/MeltingParameterization.jl => assimilation_dϕdT, assimK, boundedD
-function compute_dϕdT(p::MeltingParam_Assimilation; T, kwargs...)
-    Tc = precision_of(T)
+@inline function slope_formula(::Type{Tc}, p::MeltingParam_Assimilation, T) where {Tc}
     @unpack_val Tc T_s, T_l, a = p
 
     X = (T - T_s) / (T_l - T_s)
-    k = 2 * log(1 + 1 / (2a))
+    k = assimilation_rate(a)
     dϕdT = k * a * exp(k * min(X, 1 - X)) / (T_l - T_s)
 
     if p.apply_bounds && (T > T_l || T < T_s)
@@ -199,3 +386,5 @@ function compute_dϕdT(p::MeltingParam_Assimilation; T, kwargs...)
     end
     return dϕdT
 end
+
+compute_dϕdT(p::MeltingParam_Assimilation; T, kwargs...) = evaluate_narrowed(slope_formula, p, T)

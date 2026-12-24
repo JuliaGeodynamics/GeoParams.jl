@@ -18,6 +18,10 @@ class Scalar (α : Type) extends Add α, Sub α, Mul α, Div α, Neg α, Inv α,
   rpow : α → α → α
   sqrt : α → α
   log : α → α
+  /-- `log(1 + x)`, accurate for small `x`. -/
+  log1p : α → α
+  /-- `exp(x) - 1`, accurate for small `x`. -/
+  expm1 : α → α
   sin : α → α
   cos : α → α
   acos : α → α
@@ -44,6 +48,8 @@ noncomputable instance instScalarReal : Scalar ℝ where
   rpow := (· ^ ·)
   sqrt := Real.sqrt
   log := Real.log
+  log1p x := Real.log (1 + x)
+  expm1 x := Real.exp x - 1
   sin := Real.sin
   cos := Real.cos
   acos := Real.arccos
@@ -73,11 +79,25 @@ theorem cbrt_real_pow (x : ℝ) : (cbrt x : ℝ) ^ 3 = x := by
   · exact h x (not_lt.1 hx)
 
 @[simp] theorem log_real : (log : ℝ → ℝ) = Real.log := rfl
+@[simp] theorem log1p_real (x : ℝ) : log1p x = Real.log (1 + x) := rfl
+@[simp] theorem expm1_real (x : ℝ) : expm1 x = Real.exp x - 1 := rfl
 @[simp] theorem isZero_real (x : ℝ) : isZero x = decide (x = 0) := rfl
 @[simp] theorem lt_real (x y : ℝ) : lt x y = decide (x < y) := rfl
 @[simp] theorem le_real (x y : ℝ) : le x y = decide (x ≤ y) := rfl
 
 end Scalar
+
+/-- `log(1 + x)`. The rounding error of `u = 1 + x` cancels in `x / (u - 1)`. -/
+def Float.log1p (x : Float) : Float :=
+  let u := 1.0 + x
+  if u == 1.0 then x else Float.log u * (x / (u - 1.0))
+
+/-- `exp(x) - 1`. The rounding error of `u = exp x` cancels in `(u - 1) / log u`. -/
+def Float.expm1 (x : Float) : Float :=
+  let u := Float.exp x
+  if u == 1.0 then x
+  else if x < -1.0 || x > 1.0 then u - 1.0
+  else (u - 1.0) * (x / Float.log u)
 
 instance : Scalar Float where
   toAdd := inferInstance
@@ -93,6 +113,8 @@ instance : Scalar Float where
   rpow := Float.pow
   sqrt := Float.sqrt
   log := Float.log
+  log1p := Float.log1p
+  expm1 := Float.expm1
   sin := Float.sin
   cos := Float.cos
   acos := Float.acos

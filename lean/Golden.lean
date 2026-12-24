@@ -158,34 +158,50 @@ def druckerPrager3DCSV : String :=
         dq.2.2.2.2.2, DruckerPrager.plasticStrain3 xx yy zz yz xz xy 1.0]]
     return rows
 
-/-- Model codes: 1 Caricchi, 2 Smooth3rdOrder, 3 Quadratic, 4 4thOrder,
-5 5thOrder, 6 Assimilation; parameters are the GeoParams defaults. -/
-def melt (model T : Float) : Float × Float :=
+/-- Melt fraction and derivative for the models 1 Caricchi, 2 Smooth3rdOrder, 3 Quadratic,
+4 4thOrder, 5 5thOrder, 6 Assimilation. Parameter set 1 holds the GeoParams defaults; the
+others are listed in `test/test_LeanConformance.jl`. -/
+def meltLaws : List (Float × Float × (Bool → Float → Float × Float)) :=
   open MeltFraction in
-  match model with
-  | 1.0 => (caricchi 800.0 23.0 273.15 T, caricchi_dϕdT 800.0 23.0 273.15 T)
-  | 2.0 => (smooth3 517.9 (-1619.0) 1699.0 (-597.4) 273.15 1000.0 T,
-      smooth3_dϕdT 517.9 (-1619.0) 1699.0 (-597.4) 273.15 1000.0 T)
-  | 3.0 => (quadratic 963.15 1273.15 T, quadratic_dϕdT 963.15 1273.15 T)
-  | 4.0 => (poly4 (-7.594512597174117e-10) 3.469192091489447e-6 (-0.00592352980926)
-        4.482855645604745 (-1.268730161921053e+3) 963.15 1270.15 T,
-      poly4_dϕdT (-7.594512597174117e-10) 3.469192091489447e-6 (-0.00592352980926)
-        4.482855645604745 963.15 1270.15 T)
-  | 5.0 => (poly5 2.083291971482524e-12 (-1.239502833666574e-8) 2.938887604687626e-5
-        (-0.034711533077108) 20.425403874539178 (-4.790664658179178e+3) 963.15 1388.2 T,
-      poly5_dϕdT 2.083291971482524e-12 (-1.239502833666574e-8) 2.938887604687626e-5
-        (-0.034711533077108) 20.425403874539178 963.15 1388.2 T)
-  | _ => (assimilation 973.15 1173.15 0.005 T, assimilation_dϕdT 973.15 1173.15 0.005 T)
+  let caricchi a b c := fun ab T => (caricchiLaw ab a b c T, caricchiLaw_dϕdT ab a b c T)
+  let smooth3 a b c d T0 Tchar := fun ab T =>
+    (smooth3Law ab a b c d T0 Tchar T, smooth3Law_dϕdT ab a b c d T0 Tchar T)
+  let quad Ts Tl := fun ab T => (quadratic ab Ts Tl T, quadratic_dϕdT ab Ts Tl T)
+  let fourth b c d e f Ts Tl := fun ab T =>
+    (poly4 ab b c d e f Ts Tl T, poly4_dϕdT ab b c d e Ts Tl T)
+  let fifth a b c d e f Ts Tl := fun ab T =>
+    (poly5 ab a b c d e f Ts Tl T, poly5_dϕdT ab a b c d e Ts Tl T)
+  let assim Ts Tl a := fun ab T => (assimilation ab Ts Tl a T, assimilation_dϕdT ab Ts Tl a T)
+  [(1.0, 1.0, caricchi 800.0 23.0 273.15),
+    (1.0, 2.0, caricchi 900.0 40.0 273.0),
+    (1.0, 3.0, caricchi 800.0 (-23.0) 273.15),
+    (2.0, 1.0, smooth3 517.9 (-1619.0) 1699.0 (-597.4) 273.15 1000.0),
+    (2.0, 2.0, smooth3 3043.0 (-10552.0) 12204.9 (-4709.0) 273.15 1000.0),
+    (2.0, 3.0, smooth3 517.9 (-1619.0) 1699.0 (-597.4) 300.0 1100.0),
+    (3.0, 1.0, quad 963.15 1273.15),
+    (3.0, 2.0, quad 1000.0 1500.0),
+    (4.0, 1.0, fourth (-7.594512597174117e-10) 3.469192091489447e-6 (-0.00592352980926)
+      4.482855645604745 (-1.268730161921053e+3) 963.15 1270.15),
+    (4.0, 2.0, fourth 1e-12 (-2e-9) 1e-6 2e-3 (-2.0) 900.0 1400.0),
+    (5.0, 1.0, fifth 2.083291971482524e-12 (-1.239502833666574e-8) 2.938887604687626e-5
+      (-0.034711533077108) 20.425403874539178 (-4.790664658179178e+3) 963.15 1388.2),
+    (5.0, 2.0, fifth 1e-16 1e-12 (-2e-9) 1e-6 2e-3 (-2.0) 900.0 1400.0),
+    (6.0, 1.0, assim 973.15 1173.15 0.005),
+    (6.0, 2.0, assim 900.0 1300.0 0.1),
+    (6.0, 3.0, assim 973.15 1173.15 1e15),
+    (6.0, 4.0, assim 973.15 1173.15 1e-12)]
 
 def meltCSV : String :=
-  csv ["model", "T", "phi", "dphidT"] <| Id.run do
+  csv ["model", "set", "bounds", "T", "phi", "dphidT"] <| Id.run do
     let mut rows := []
     let special := [963.15, 973.15, 1073.15, 1173.15, 1270.15, 1273.15, 1300.0, 1330.0, 1388.2]
-    let grid := (List.range 61).map fun i => 500.0 + 25.0 * i.toFloat
-    for model in [1.0, 2.0, 3.0, 4.0, 5.0, 6.0] do
-      for T in grid ++ special do
-        let (ϕ, dϕ) := melt model T
-        rows := rows ++ [[model, T, ϕ, dϕ]]
+    let fine := (List.range 61).map fun i => 500.0 + 25.0 * i.toFloat
+    let coarse := (List.range 31).map fun i => 500.0 + 50.0 * i.toFloat
+    for (model, set, law) in meltLaws do
+      for (bounds, ab) in [(1.0, true), (0.0, false)] do
+        for T in (if set == 1.0 then fine else coarse) ++ special do
+          let (ϕ, dϕ) := law ab T
+          rows := rows ++ [[model, set, bounds, T, ϕ, dϕ]]
     return rows
 
 def elasticityCSV : String :=

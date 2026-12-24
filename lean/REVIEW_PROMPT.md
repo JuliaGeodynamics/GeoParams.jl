@@ -47,7 +47,9 @@ Answer every question below for each entry, with the Julia source open.
    docstring, or an ordinary physical range? Quote it. Is none a restatement of
    the conclusion? The audit does not see hypotheses inside definitions or sets
    (`StrictMonoOn`, `Set.Icc`): are those sets non-empty and premises
-   satisfiable?
+   satisfiable? A parameter or flag fixed at one value inside a `def` is a hidden
+   hypothesis whenever the constructor accepts other values for which the claim
+   fails.
 3. **Content.** Would the statement fail for a plausible wrong formula? Name one.
 4. **Generality.** Does it quantify over parameters and state, unless it is about
    the defaults?
@@ -56,7 +58,10 @@ Answer every question below for each entry, with the Julia source open.
    or throws?
 6. **Refuted entries**, instead of 3 and 4: is the negated statement the
    documented promise, is the counterexample in the documented range, and does
-   the testset reproduce it?
+   the testset reproduce it? `refuted` is only a transient state for a property
+   that the documentation promises and the code violates; it ends when `src/` or
+   the documentation is fixed. A documented quirk is a proven entry about the
+   actual behavior, judged by 3 and 4.
 
 Once per module: is any `UNREGISTERED` theorem a claim about Julia behavior that
 should be an entry? If so, name it in your report. It has no row in the TSV.
