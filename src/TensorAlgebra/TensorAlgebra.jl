@@ -152,6 +152,9 @@ terms of `A` at the cell centers around the i-th vertex., and `Axy` is the xy co
     Azz = ntuple(i -> -Axx[i] - Ayy[i], Val(4))
     return √((average_pow2(Axx) + average_pow2(Ayy) + average_pow2(Azz)) / 2 + Axy^2)
 end
+@inline function second_invariant(Axx::NTuple{4}, Ayy::NTuple{4}, Axy::Number)
+    return second_invariant_staggered(Axx, Ayy, Axy)
+end
 
 """
     second_invariant_staggered(Axx::NTuple{4,T}, Ayy::NTuple{4,T}, Azz::NTuple{4,T}, Aij::NTuple{3,T}) where {T}
