@@ -1026,6 +1026,7 @@ Dimensionalizes a material parameter structure (e.g., Density, CreepLaw)
 end
 
 @inline _dimensionalize(z::Union{GeoUnit, AbstractMaterialParam}, g::Union{GeoUnits, Nothing}) = dimensionalize(z, g)
+@inline _dimensionalize(z::NTuple{N, GeoUnit}, g::Union{GeoUnits, Nothing}) where {N} = ntuple(i -> dimensionalize(z[i], g), Val(N))
 @inline _dimensionalize(z, ::Any) = z
 
 """
