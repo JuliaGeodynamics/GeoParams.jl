@@ -129,7 +129,7 @@ end
     return Cp + Q_L * dϕdT      # latent heat contribution
 end
 
-### src/Energy/HeatCapacity.jl => latent
+### src/Energy/HeatCapacity.jl => latentEnthalpy
 @inline compute_enthalpy(a::Latent_HeatCapacity; dϕdT = 0, kwargs...) = compute_enthalpy(a.Cp, kwargs)
 
 ### src/Energy/HeatCapacity.jl => twoBranch

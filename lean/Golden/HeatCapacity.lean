@@ -49,15 +49,17 @@ def threePhaseRows : List (List Float) := Id.run do
   return rows
 
 /-- Law 8 is `Latent_HeatCapacity` around the default `T_HeatCapacity_Whittington` at `x = T` and
-`y = dϕdT`, which is passed only if `z = 1`. -/
+`y = dϕdT`, which is passed only if `z = 1`. Law 9 is its enthalpy. -/
 def latentRows : List (List Float) := Id.run do
   let mut rows := []
   let w : Whittington Float := whittingtonDefault
   for (set, QL) in [(1.0, 400e3), (2.0, 250e3)] do
     for T in [700.0, 900.0] do
-      rows := rows ++ [[8.0, set, T, 0.0, 0.0, latent QL (w.cp T) none]]
+      rows := rows ++ [[8.0, set, T, 0.0, 0.0, latent QL (w.cp T) none],
+        [9.0, set, T, 0.0, 0.0, latentEnthalpy (w.enthalpy T) none]]
       for d in [0.0, 1e-3, 0.02] do
-        rows := rows ++ [[8.0, set, T, d, 1.0, latent QL (w.cp T) (some d)]]
+        rows := rows ++ [[8.0, set, T, d, 1.0, latent QL (w.cp T) (some d)],
+          [9.0, set, T, d, 1.0, latentEnthalpy (w.enthalpy T) (some d)]]
   return rows
 
 def main (args : List String) : IO Unit := do

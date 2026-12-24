@@ -23,6 +23,12 @@ end
 end
 
 ### src/Energy/RadioactiveHeat.jl => radioactive
+_same_unit(h_r::Unitful.Length, z_0::Unitful.Length) = promote(h_r, z_0)
+_same_unit(h_r, z_0) = (h_r, z_0)
+ExpDepthDependentRadioactiveHeat(H_0, h_r, z_0) =
+    promote_construct(ExpDepthDependentRadioactiveHeat, H_0, _same_unit(h_r, z_0)...)
+
+### src/Energy/RadioactiveHeat.jl => radioactive
 function (s::ExpDepthDependentRadioactiveHeat)(; z = 0, kwargs...)
     Tc = precision_of(z)
     @unpack_like z Tc H_0, z_0, h_r = s
@@ -50,6 +56,11 @@ end
     @unpack_val Tc Χ = s
     H_s = Χ * _compute_shearheating(τ, ε, ε_el)
     return H_s
+end
+
+### src/Energy/Shearheating.jl => shearHeating
+@inline function compute_shearheating(s::AbstractShearheating{_T}, τ::Any, ε::Any) where {_T}
+    return compute_shearheating(s, τ, ε, nothing)
 end
 
 ### src/Energy/Shearheating.jl => shearSum, sumList, entriesOf

@@ -29,16 +29,16 @@ include("lean_golden/common.jl")
     )
     densities = map(m -> m.ρ, mixtures)
     latents = map(Q_L -> Latent_HeatCapacity(; Cp = T_HeatCapacity_Whittington(), Q_L), (400.0e3J / kg, 250.0e3J / kg))
-    laws = (whittingtons, whittingtons, moitras, moitras, smoothed, mixtures, densities, latents)
+    laws = (whittingtons, whittingtons, moitras, moitras, smoothed, mixtures, densities, latents, latents)
     CD = GEO_units(; viscosity = 1.0e21, length = 100km, temperature = 800C, stress = 50MPa)
 
     for (; law, set, x, y, z, value) in read_golden("HeatCapacity.csv")
-        compute, unit = law in (2, 4) ? (compute_enthalpy, J / kg) :
+        compute, unit = law in (2, 4, 9) ? (compute_enthalpy, J / kg) :
             law == 7 ? (compute_density, kg / m^3) : (compute_heatcapacity, J / kg / K)
         p = laws[Int(law)][Int(set)]
         # `z` is 0 for a call without `dϕdT`
         more = law in (6, 7) ? (; ϕ_gas = y, ϕ_x = z) : (;)
-        slope = law == 8 && z == 1
+        slope = law in (8, 9) && z == 1
         plain = (; T = x, P = 1.0e7, more..., (slope ? (; dϕdT = y) : (;))...)
         units = (; T = x * K, P = 1.0e7Pa, more..., (slope ? (; dϕdT = y / K) : (;))...)
         nondim = (;

@@ -138,6 +138,9 @@ def latent (QL cp : α) (dϕdT : Option α) : α :=
   | none => cp
   | some d => cp + QL * d
 
+/-- `compute_enthalpy(::Latent_HeatCapacity; dϕdT)`, where the enthalpy of the wrapped law is `h` -/
+def latentEnthalpy (h : α) (_dϕdT : Option α) : α := h
+
 end Generic
 
 /-! ## Theorems over ℝ -/
@@ -573,6 +576,16 @@ theorem latent_hasDerivAt (QL cp d T : ℝ) (h ϕ : ℝ → ℝ) (hh : HasDerivA
       HasDerivAt h (latent QL cp none) T :=
   ⟨hh.add (hϕ.const_mul QL), hh⟩
 
+/-- "the enthalpy of the wrapped law only. The latent heat `Q_L Δϕ` follows from the melt fraction,
+which this law does not hold": the enthalpy of the law does not include the latent heat. Its slope
+falls short of the heat capacity of the law by `Q_L dϕ/dT`. -/
+theorem latentEnthalpy_hasDerivAt (QL cp d T : ℝ) (h : ℝ → ℝ) (hh : HasDerivAt h cp T) :
+    HasDerivAt (fun T => latentEnthalpy (h T) (some d)) (latent QL cp (some d) - QL * d) T ∧
+      HasDerivAt (fun T => latentEnthalpy (h T) none) (latent QL cp none) T := by
+  refine ⟨?_, hh⟩
+  simp only [latent, add_sub_cancel_right]
+  exact hh
+
 /-! ### The hypotheses can hold -/
 
 theorem whittington_enthalpy_hasDerivAt_witness : ∃ (p : Whittington ℝ) (T : ℝ),
@@ -628,6 +641,9 @@ theorem latent_hasDerivAt_witness : ∃ (_QL cp d T : ℝ) (h ϕ : ℝ → ℝ),
     HasDerivAt h cp T ∧ HasDerivAt ϕ d T :=
   ⟨400000, 1, 1, 900, id, id, hasDerivAt_id _, hasDerivAt_id _⟩
 
+theorem latentEnthalpy_hasDerivAt_witness : ∃ (_QL cp _d T : ℝ) (h : ℝ → ℝ), HasDerivAt h cp T :=
+  ⟨400000, 1, 1, 900, id, hasDerivAt_id _⟩
+
 end Real
 
 def entries : List Registry.Entry := [
@@ -650,7 +666,8 @@ def entries : List Registry.Entry := [
   { thm := ``threePhase_volumetric, id := "heatcapacity-threephase-volumetric" },
   { thm := ``threePhase_between, id := "heatcapacity-threephase-between" },
   { thm := ``threePhase_pure, id := "heatcapacity-threephase-pure" },
-  { thm := ``latent_hasDerivAt, id := "heatcapacity-latent-slope" }]
+  { thm := ``latent_hasDerivAt, id := "heatcapacity-latent-slope" },
+  { thm := ``latentEnthalpy_hasDerivAt, id := "heatcapacity-latent-enthalpy" }]
 
 end GeoParamsSpec.HeatCapacity
 

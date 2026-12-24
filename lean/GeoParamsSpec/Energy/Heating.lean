@@ -5,6 +5,7 @@ public import GeoParamsSpec.Registry
 public import Mathlib.Algebra.BigOperators.Fin
 public import Mathlib.Analysis.SpecialFunctions.ExpDeriv
 public import Mathlib.LinearAlgebra.Matrix.Symmetric
+public import Mathlib.MeasureTheory.Integral.IntegralEqImproper
 
 /-!
 # Radioactive and shear heating
@@ -66,6 +67,8 @@ end Generic
 
 section Real
 
+open Filter MeasureTheory Set Topology
+
 /-! ### Radioactive heat -/
 
 /-- "``H_0`` is the radioactive heat source at ``z = z_0`` which decays with depth over a
@@ -85,15 +88,37 @@ theorem radioactive_strictAnti (H0 hr z0 : ℝ) (hH : 0 < H0) (hh : 0 < hr) :
   have : -(y - z0) / hr < -(x - z0) / hr := by gcongr
   exact mul_lt_mul_of_pos_left (Real.exp_lt_exp.2 this) hH
 
-/-- Invariant: the source below depth `z` adds up to `h_r H_r(z)`, since `-h_r H_r` is an
-antiderivative of `H_r`. -/
-theorem radioactive_hasDerivAt (H0 hr z0 z : ℝ) (hh : 0 < hr) :
+private theorem radioactive_hasDerivAt (H0 hr z0 z : ℝ) (hh : 0 < hr) :
     HasDerivAt (fun z => -hr * radioactive H0 hr z0 z) (radioactive H0 hr z0 z) z := by
   simp only [radioactive, Scalar.exp_real]
   have hi : HasDerivAt (fun z => -(z - z0) / hr) (-1 / hr) z :=
     ((hasDerivAt_id' z).sub_const z0).neg.div_const hr
   convert (hi.exp.const_mul H0).const_mul (-hr) using 1
   field_simp
+
+private theorem radioactive_tendsto (H0 hr z0 : ℝ) (hh : 0 < hr) :
+    Tendsto (fun z => -hr * radioactive H0 hr z0 z) atTop (𝓝 0) := by
+  have h1 : Tendsto (fun z : ℝ => (z - z0) / hr) atTop atTop :=
+    (tendsto_atTop_add_const_right _ (-z0) tendsto_id).atTop_div_const hh
+  have h2 := ((Real.tendsto_exp_neg_atTop_nhds_zero.comp h1).const_mul H0).const_mul (-hr)
+  simp only [mul_zero] at h2
+  refine h2.congr fun z => ?_
+  simp only [radioactive, Scalar.exp_real, Function.comp_apply, neg_div]
+
+/-- Invariant: the source below depth `z` adds up to the finite heat flux `h_r H_r(z)`. -/
+theorem radioactive_integral (H0 hr z0 z : ℝ) (hh : 0 < hr) :
+    IntegrableOn (radioactive H0 hr z0) (Ioi z) ∧
+      ∫ x in Ioi z, radioactive H0 hr z0 x = hr * radioactive H0 hr z0 z := by
+  have h1 : IntegrableOn (radioactive 1 hr z0) (Ioi z) :=
+    integrableOn_Ioi_deriv_of_nonneg' (fun x _ => radioactive_hasDerivAt 1 hr z0 x hh)
+      (fun x _ => mul_nonneg zero_le_one (Real.exp_pos _).le) (radioactive_tendsto 1 hr z0 hh)
+  have hi : IntegrableOn (radioactive H0 hr z0) (Ioi z) := by
+    refine (h1.const_mul H0).congr (.of_forall fun x => ?_)
+    simp [radioactive]
+  refine ⟨hi, ?_⟩
+  rw [integral_Ioi_of_hasDerivAt_of_tendsto'
+    (fun x _ => radioactive_hasDerivAt H0 hr z0 x hh) hi (radioactive_tendsto H0 hr z0 hh)]
+  ring
 
 /-- Invariant: the law nondimensionalizes. With a unit of length `L` and of volumetric heating `Q`,
 the scaled law at the scaled depth is the scaled source. -/
@@ -123,8 +148,9 @@ def voigt3 (A : Matrix (Fin 3) (Fin 3) ℝ) : Fin 6 → ℝ :=
   ![A 0 0, A 1 1, A 2 2, A 1 2, A 0 2, A 0 1]
 
 /-- "``H_s = Χ τ_ij (ε_ij - ε^el_ij)``" with "the full deviatoric stress tensor [4 components in 2D;
-9 in 3D]", symmetric or not. A call without `ε_el` is one with `ε_el = 0`. -/
-theorem shear_full {n : ℕ} (X : ℝ) (τ ε : Matrix (Fin n) (Fin n) ℝ)
+9 in 3D]", symmetric or not. A call without `ε_el` is one with `ε_el = 0`. Julia throws for `n = 0`,
+a tensor without components. -/
+theorem shear_full {n : ℕ} (_hn : 0 < n) (X : ℝ) (τ ε : Matrix (Fin n) (Fin n) ℝ)
     (e : Option (Matrix (Fin n) (Fin n) ℝ)) :
     shearHeating X (shearSum (entriesOf τ) (entriesOf ε) (e.map entriesOf)) =
       X * ∑ i, ∑ j, τ i j * (ε i j - e.getD 0 i j) := by
@@ -200,11 +226,13 @@ theorem radioactive_decay_witness : ∃ _H0 hr _z0 _z : ℝ, 0 < hr :=
 theorem radioactive_strictAnti_witness : ∃ H0 hr _z0 : ℝ, 0 < H0 ∧ 0 < hr :=
   ⟨1e-6, 10000, 0, by norm_num, by norm_num⟩
 
-theorem radioactive_hasDerivAt_witness : ∃ _H0 hr _z0 _z : ℝ, 0 < hr :=
+theorem radioactive_integral_witness : ∃ _H0 hr _z0 _z : ℝ, 0 < hr :=
   ⟨1e-6, 10000, 0, 0, by norm_num⟩
 
 theorem radioactive_homogeneous_witness : ∃ _H0 hr _z0 _z L Q : ℝ, 0 < hr ∧ 0 < L ∧ 0 < Q :=
   ⟨1e-6, 10000, 0, 0, 1000, 1e-6, by norm_num, by norm_num, by norm_num⟩
+
+theorem shear_full_witness : ∃ n : ℕ, 0 < n := ⟨3, by norm_num⟩
 
 theorem shear_voigt2_witness : ∃ (_X : ℝ) (τ ε : Matrix (Fin 2) (Fin 2) ℝ)
     (e : Option (Matrix (Fin 2) (Fin 2) ℝ)), τ.IsSymm ∧ ε.IsSymm ∧ (e.getD 0).IsSymm :=
@@ -223,7 +251,7 @@ end Real
 def entries : List Registry.Entry := [
   { thm := ``radioactive_decay, id := "heating-radioactive-decay" },
   { thm := ``radioactive_strictAnti, id := "heating-radioactive-decreasing" },
-  { thm := ``radioactive_hasDerivAt, id := "heating-radioactive-antiderivative" },
+  { thm := ``radioactive_integral, id := "heating-radioactive-integral" },
   { thm := ``radioactive_homogeneous, id := "heating-radioactive-homogeneous" },
   { thm := ``shear_full, id := "heating-shear-full-tensor" },
   { thm := ``shear_voigt2, id := "heating-shear-voigt-2d" },
