@@ -1,0 +1,32 @@
+### src/Units.jl => powerlaw, arrhenius, herschelBulkley, gbs, peierls, nonlinearPeierls, volumeBoundaryDiffusion, linearMelt, giordanoMelt
+@generated function nondimensionalize(
+        MatParam::T, g::Union{GeoUnits, Nothing}
+    ) where {T <: AbstractMaterialParam}
+
+    Keys = fieldnames(MatParam)
+    N = length(Keys)
+    return quote
+        Vals = Base.@ntuple $N i ->
+        _in_field(_nondimensionalize, MatParam, $Keys[i], getfield(MatParam, $Keys[i]), g)
+        strip_type_parameters(MatParam)(Vals...)
+    end
+end
+
+### src/Units.jl => powerlaw, arrhenius, herschelBulkley, gbs, peierls, nonlinearPeierls, volumeBoundaryDiffusion, linearMelt, giordanoMelt, viscosityDim, rateDim, temperatureDim, lengthDim, diffusivityDim, solubilityDim
+@inline function _nondimensionalize(
+        z::Union{GeoUnit, AbstractMaterialParam}, g::Union{GeoUnits, Nothing}
+    )
+    # non-dimensionalize:
+    return nondimensionalize(z, g)
+end
+
+### src/Units.jl => giordanoMelt
+@inline _nondimensionalize(z::NTuple{N, GeoUnit}, g::Union{GeoUnits, Nothing}) where {N} = ntuple(i -> nondimensionalize(z[i], g), Val(N))
+
+### src/Units.jl => herschelBulkley, giordanoMelt
+@inline _nondimensionalize(z, ::Any) = z
+
+### src/Density/Density.jl => densityDim
+@with_kw_noshow struct ConstantDensity{_T, U} <: AbstractDensity{_T}
+    ρ::GeoUnit{_T, U} = 2900.0kg / m^3 # density
+end
