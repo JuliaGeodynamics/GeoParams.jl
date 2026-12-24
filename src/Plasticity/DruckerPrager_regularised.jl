@@ -137,7 +137,8 @@ end
 
 Computes the plastic yield function `F` for Drucker-Prager plasticity in an in-place manner.
 Required input arrays are pressure `P` and the second invariant of the deviatoric stress tensor `τII` at every point.
-You can optionally provide an array with fluid pressure `Pf` as well.
+You can optionally provide arrays with fluid pressure `Pf`, plastic multiplier `λ` and accumulated plastic strain `EII`
+as well. The factor `perturbation_C` on the cohesion is a number or an array.
 """
 function compute_yieldfunction!(
         F::AbstractArray,
@@ -147,10 +148,15 @@ function compute_yieldfunction!(
         Pf = zero(P),
         λ = zero(P),
         EII = zero(P),
+        perturbation_C = one(eltype(P)),
         kwargs...,
     )
     for i in eachindex(F)
-        F[i] = compute_yieldfunction(s; P = P[i], τII = τII[i], Pf = Pf[i], λ = λ[i], EII = EII[i])
+        F[i] = compute_yieldfunction(
+            s;
+            P = P[i], τII = τII[i], Pf = Pf[i], λ = λ[i], EII = EII[i],
+            perturbation_C = argument_at(perturbation_C, i),
+        )
     end
 
     return nothing

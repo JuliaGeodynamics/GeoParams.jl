@@ -396,7 +396,7 @@ function compute_yieldfunction!(
         kwargs...,
     )
     for i in eachindex(F)
-        F[i] = compute_yieldfunction(s; P = P[i], τII = τII[i], Pf = Pf[i], EII = EII[i], perturbation_C = perturbation_C)
+        F[i] = compute_yieldfunction(s; P = P[i], τII = τII[i], Pf = Pf[i], EII = EII[i], perturbation_C = argument_at(perturbation_C, i))
     end
     return nothing
 end
@@ -451,7 +451,7 @@ function compute_flowpotential!(
         kwargs...,
     )
     for i in eachindex(Q)
-        Q[i] = compute_flowpotential(s; P = P[i], τII = τII[i], Pf = Pf[i], EII = EII[i], perturbation_C = perturbation_C)
+        Q[i] = compute_flowpotential(s; P = P[i], τII = τII[i], Pf = Pf[i], EII = EII[i], perturbation_C = argument_at(perturbation_C, i))
     end
     return nothing
 end

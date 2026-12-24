@@ -525,6 +525,29 @@ using LaTeXStrings
         end
     end
 
+    @testset "in-place routines agree with the scalar ones" begin
+        softening_C = LinearSoftening(0.0, 1.0e7, 0.0, 1.0)
+        P, τII, Pf, EII = [-1.0e5, 1.0e6, 3.0e7], [1.0e6, 1.0e7, 5.0e7], [0.0, 1.0e5, 2.0e5], [0.0, 0.3, 2.0]
+        λ = [0.0, 1.0e-15, 1.0e-14]
+        for (p, extra) in (
+                    (DruckerPrager(; softening_C), (;)),
+                    (DruckerPrager_regularised(; softening_C), (; λ)),
+                    (DruckerPragerCap(; softening_C, Ψ = 10.0), (;)),
+                ), perturbation_C in (1.0, 0.0, 0.7, [0.5, 1.0, 1.5])
+            states = (; P, τII, Pf, EII, perturbation_C, extra...)
+            at(i) = map(x -> x[i], states)
+            F = similar(P)
+            compute_yieldfunction!(F, p; states...)
+            @test F == [compute_yieldfunction(p; at(i)...) for i in 1:3]
+            compute_yieldfunction!(F, p, states)
+            @test F == [compute_yieldfunction(p; at(i)...) for i in 1:3]
+            if p isa DruckerPragerCap
+                compute_flowpotential!(F, p; states...)
+                @test F == [compute_flowpotential(p; at(i)...) for i in 1:3]
+            end
+        end
+    end
+
     @testset "plastic_strain / lambda" begin
         # plastic strain rate from named multiplier and stress
         dp = DruckerPrager(; C = 1.0e6Pa)
