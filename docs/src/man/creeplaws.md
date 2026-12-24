@@ -4,6 +4,7 @@ The following viscous creep laws are implemented:
 ```@docs
 GeoParams.LinearViscous
 GeoParams.PowerlawViscous
+GeoParams.ArrheniusType
 GeoParams.DislocationCreep
 GeoParams.MaterialParameters.ConstitutiveRelationships.ViscosityPartialMelt_Costa_etal_2009
 GeoParams.MaterialParameters.ConstitutiveRelationships.LinearMeltViscosity

@@ -1,0 +1,53 @@
+### src/CreepLaw/MeltWeakening.jl => weakened, ValidExponent
+struct MeltWeakening{T, L <: AbstractCreepLaw{T}} <: AbstractCreepLaw{T}
+    law::L                          # creep law of the melt-free rock
+    α::GeoUnit{T, typeof(NoUnits)}  # melt-weakening exponent
+
+    function MeltWeakening(law::AbstractCreepLaw{T}, α) where {T}
+        g = convert(GeoUnit, α)
+        g.unit == NoUnits || throw(ArgumentError("MeltWeakening: α must be dimensionless, got $(Value(g))"))
+        v = convert(T, g.val)
+        (v >= 0 && isfinite(v)) ||
+            throw(ArgumentError("MeltWeakening: α must be non-negative and finite in $T (ε̇ ∝ exp(αϕ)), got $(g.val)"))
+        return new{T, typeof(law)}(law, GeoUnit(v, NoUnits, g.isdimensional))
+    end
+end
+
+### src/CreepLaw/MeltWeakening.jl => factor
+@inline function _melt_weakening(a::MeltWeakening, ::Type{Tc}, ϕ) where {Tc}
+    @unpack_val Tc α = a
+    return exp(α * convert_precision(Tc, ϕ))
+end
+
+### src/CreepLaw/MeltWeakening.jl => εII, Law
+@inline function compute_εII(a::MeltWeakening, TauII; ϕ = 0, kwargs...)
+    return _melt_weakening(a, precision_of(TauII), ϕ) * compute_εII(a.law, TauII; ϕ, kwargs...)
+end
+
+### src/CreepLaw/MeltWeakening.jl => τII, Law
+@inline function compute_τII(a::MeltWeakening, EpsII; ϕ = 0, kwargs...)
+    return compute_τII(a.law, EpsII / _melt_weakening(a, precision_of(EpsII), ϕ); ϕ, kwargs...)
+end
+
+### src/CreepLaw/MeltWeakening.jl => dεII_dτII, Law
+@inline function dεII_dτII(a::MeltWeakening, TauII; ϕ = 0, kwargs...)
+    return _melt_weakening(a, precision_of(TauII), ϕ) * dεII_dτII(a.law, TauII; ϕ, kwargs...)
+end
+
+### src/CreepLaw/MeltWeakening.jl => dτII_dεII, Law
+@inline function dτII_dεII(a::MeltWeakening, EpsII; ϕ = 0, kwargs...)
+    f = _melt_weakening(a, precision_of(EpsII), ϕ)
+    return dτII_dεII(a.law, EpsII / f; ϕ, kwargs...) / f
+end
+
+### src/CreepLaw/CreepLaw.jl => powerlaw
+@inline compute_εII(a::PowerlawViscous, TauII; kwargs...) = _evaluate_kernel(_εII, a, TauII)
+
+### src/CreepLaw/CreepLaw.jl => powerlaw
+@inline compute_τII(a::PowerlawViscous, EpsII; kwargs...) = _evaluate_kernel(_τII, a, EpsII)
+
+### src/CreepLaw/CreepLaw.jl => powerlaw
+@inline dεII_dτII(a::PowerlawViscous, TauII; kwargs...) = _evaluate_kernel(_dεII_dτII, a, TauII)
+
+### src/CreepLaw/CreepLaw.jl => powerlaw
+@inline dτII_dεII(a::PowerlawViscous, EpsII; kwargs...) = _evaluate_kernel(_dτII_dεII, a, EpsII)
