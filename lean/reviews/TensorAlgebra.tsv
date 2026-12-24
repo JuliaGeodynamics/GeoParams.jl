@@ -1,4 +1,4 @@
-key	ae6b40e287519adf5ea9a51174676466f7da565b455ad1f6223af292bd03d749
+key	5589694d853d6b9088744c7e9f353d192333c54d7e429aaad323ee2a1c870730
 id	verdict	reason
 tensoralgebra-invariant-forms-2d	FAITHFUL	No hypotheses. "The tensor may be given as an NTuple [...] or by its independent components"; the tuple and component methods use different formulas. Excludes a tuple form that omits zz = -xx - yy, or counts xy once in doubledot.
 tensoralgebra-invariant-forms-3d	FAITHFUL	No hypotheses. Same docstring sentence for (xx, yy, zz, yz, xz, xy). Excludes a doubledot without the factor 2 on the shear products.
