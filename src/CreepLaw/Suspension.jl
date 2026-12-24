@@ -394,11 +394,6 @@ julia> compute_relative_viscosity(IshiiZuber1979_Bubbles(), 0.5)
 end
 @inline compute_relative_viscosity(a::Suspension, args) = compute_relative_viscosity(a; args...)
 
-# η_r in the precision `Tc` of the stress or strain rate
-@inline function compute_relative_viscosity(a::Suspension, ::Type{Tc}, ϕ_x, ϕ_gas) where {Tc}
-    return compute_relative_viscosity(a; ϕ_x = convert_precision(Tc, ϕ_x), ϕ_gas = convert_precision(Tc, ϕ_gas))
-end
-
 # η_r = η_r,x η_r,g at strain rate EpsII and, if `slope` is true, d ln η_r / d ln ε̇ (otherwise 0). Crystals are
 # sheared at 2ε̇; bubbles fill the fraction ϕ_gas / (1 - ϕ_x) of the bubbly melt, sheared at √(η_r,x / (1 - ϕ_x)) ε̇.
 @inline function relative_viscosity_and_slope(a::Suspension, EpsII, ϕ_x, ϕ_gas, slope; kwargs...)
