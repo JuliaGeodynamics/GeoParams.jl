@@ -61,8 +61,11 @@ Base.@propagate_inbounds argument_at(x, i) = x[i]
     # At zero and at subnormal numbers the derivative of `exp(log(x) * n)` is `0 * Inf`. `_plain`: a dual number
     # of value zero compares by its partials.
     v = _plain(x)
-    v >= floatmin(float(v)) && return exp(log(x) * n)
-    return x^n
+    v >= floatmin(float(v)) || return x^n
+    y = exp(log(x) * n)
+    # The derivative of `exp(log(x) * n)` is a multiple of `y`, so it is lost where `y` underflows.
+    x isa ForwardDiff.Dual && _plain(y) < floatmin(float(v)) && return x^n
+    return y
 end
 
 @inline function fastpow(x::Quantity, n::AbstractFloat)

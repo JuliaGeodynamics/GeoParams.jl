@@ -87,6 +87,12 @@ end
             @test ForwardDiff.derivative(x -> pow(x, n), x) ≈ n * x^(n - 1)
         end
     end
+    # normal bases whose power underflows, where the slope does not
+    for (x, n) in ((1.0f-31, 1.5f0), (1.0e-250, 1.5), (1.0e-210, 1.5)), pow in (fastpow, pow_check)
+        @test pow(x, n) === exp(log(x) * n)
+        @test ForwardDiff.derivative(x -> pow(x, n), x) ≈ n * x^(n - 1)
+        @test ForwardDiff.derivative(x -> ForwardDiff.derivative(x -> pow(x, n), x), x) ≈ n * (n - 1) * x^(n - 2)
+    end
     @test fastpow(2, 2.5) == fastpow(2.0, 2.5)
 end
 
