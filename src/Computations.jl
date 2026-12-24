@@ -38,9 +38,9 @@ end
     ) where {F <: Function, N, NA}
     return quote
         Base.@_inline_meta
-        x = zero($(eltype(phase_ratios)))
-        Base.Cartesian.@nexprs $N i ->
-        @inbounds  x += fn(MatParam[i], args...) * phase_ratios[i]
+        # Starting from the first phase gives the sum its unit.
+        x = fn(MatParam[1], args...) * phase_ratios[1]
+        Base.Cartesian.@nexprs $(N - 1) i -> x += fn(MatParam[i + 1], args...) * phase_ratios[i + 1]
         return x
     end
 end
@@ -145,8 +145,9 @@ end
     ) where {F <: Function, N}
     # Unrolled dot product
     return quote
-        val = zero($(eltype(PhaseRatios)))
-        Base.Cartesian.@nexprs $N i -> val += @inbounds PhaseRatios[i] * fn(MatParam[i], argsi)
+        # Starting from the first phase gives the sum its unit.
+        val = PhaseRatios[1] * fn(MatParam[1], argsi)
+        Base.Cartesian.@nexprs $(N - 1) i -> val += PhaseRatios[i + 1] * fn(MatParam[i + 1], argsi)
         return val
     end
 end
