@@ -299,7 +299,7 @@ using LaTeXStrings
 
     dϕdT = zeros(size(T))
     compute_dϕdT!(dϕdT, p, args)
-    @test sum(dϕdT) ≈ 0.006484456307540648
+    @test sum(dϕdT) ≈ 0.006484458820973323
 
     # try non-dimensionalisation
     p_nd = nondimensionalize(p, CharUnits_GEO)
@@ -345,10 +345,10 @@ using LaTeXStrings
     # test PhaseRatio and StaticArrays PhaseRatios as input
     args = (P = 0.0, T = 1000.0 + 273.15)
     PhaseRatio = (0.25, 0.25, 0.25, 0.25, 0.0)
-    @test 0.6991003705903673 ≈ compute_meltfraction_ratio(PhaseRatio, Mat_tup, args)
+    @test 0.6990975127596035 ≈ compute_meltfraction_ratio(PhaseRatio, Mat_tup, args)
 
     SvPhaseRatio = SA[0.25, 0.25, 0.25, 0.25, 0.0]
-    @test 0.6991003705903673 ≈ compute_meltfraction_ratio(SvPhaseRatio, Mat_tup, args)
+    @test 0.6990975127596035 ≈ compute_meltfraction_ratio(SvPhaseRatio, Mat_tup, args)
 
 
     @testset "melting parameterizations show & compute" begin
@@ -536,6 +536,38 @@ using LaTeXStrings
                 @test filter(T -> !isfinite(derivative(df, T)), F.(Ts)) == []
             end
         end
+    end
+
+    @testset "SmoothMelting stays in [0, 1] without a jump in dϕ/dT" begin
+        derivative = GeoParams.ForwardDiff.derivative
+        curves = (
+            MeltingParam_4thOrder(), MeltingParam_5thOrder(), MeltingParam_Quadratic(), MeltingParam_Assimilation(),
+            MeltingParam_Quadratic(; T_s = 1000.0K, T_l = 1010.0K), # narrower than the ramps for k = 0.02/K
+        )
+        for curve in curves, k in (0.02, 0.2, 1.0, 10.0)
+            p = SmoothMelting(; p = curve, k_sol = k / K, k_liq = k / K)
+            f(T) = compute_meltfraction(p, (; T))
+            df(T) = compute_dϕdT(p, (; T))
+            for F in (Float32, Float64)
+                @test filter(T -> !(0 <= f(T) <= 1), F(0):F(0.25):F(5000)) == []
+                @test f(floatmax(F)) == 1
+                @test df(floatmax(F)) == 0
+            end
+            Ts = 200.0:0.25:2500.0
+            @test filter(T -> !(abs(derivative(f, T) - df(T)) <= 1.0e-10), Ts) == []
+            # Across the ends of the ramps, where the branches meet, dϕ/dT changes by at most a slope
+            # times the step; a jump would not shrink with the step.
+            T_s, T_l = NumValue(curve.T_s), NumValue(curve.T_l)
+            w = min(1 / 2k, (T_l - T_s) / 2)
+            for T in (T_s - w, T_s, T_s + w, T_l - w, T_l, T_l + w)
+                @test abs(df(T + 1.0e-7) - df(T - 1.0e-7)) < 1.0e-5
+            end
+        end
+        # an inner fit that leaves [0, 1] between its solidus and liquidus is confined as well
+        p = SmoothMelting(MeltingParam_4thOrder(; f = -1268.63))
+        ϕ(T) = compute_meltfraction(p, (; T))
+        @test filter(T -> !(0 <= ϕ(T) <= 1), 0.0:0.25:5000.0) == []
+        @test filter(T -> !(abs(derivative(ϕ, T) - compute_dϕdT(p, (; T))) <= 1.0e-10), 0.0:0.25:5000.0) == []
     end
 
     # The docstring of MeltingParam_5thOrder documents the decrease.

@@ -679,8 +679,17 @@ and liquidus:
 ```
 The resulting melt fraction ``\\phi`` is computed from the original melt fraction ``\\phi_0`` (computed using one of the methods above) as:
 ```math
-    \\phi =  \\phi_0 H_{sol} H_{liq} + 1.0 - H_{liq}
+    \\phi =  \\phi_0(T^*) H_{sol} H_{liq} + 1.0 - H_{liq}
 ```
+Here ``T^*`` is ``T`` confined to ``[T_{sol}, T_{liq}]``, because ``\\phi_0`` leaves ``[0, 1]`` beyond these temperatures. With
+``w = 1/(2k)``, or ``(T_{liq} - T_{sol})/2`` if that is smaller,
+```math
+    T^* = T_{sol} + \\frac{(T - T_{sol} + w_{sol})^2}{4 w_{sol}} \\textrm{   for   } |T - T_{sol}| < w_{sol}
+```
+and likewise around ``T_{liq}``; between the two zones ``T^* = T``. A ``\\phi_0`` outside ``[0, 1]`` between ``T_{sol}`` and
+``T_{liq}`` is set to the nearer bound. Hence ``0 ≤ \\phi ≤ 1`` at every temperature, and ``d\\phi/dT`` is continuous
+as long as ``\\phi_0`` itself needs no bound between ``T_{sol}`` and ``T_{liq}``, as with the default laws.
+
 The width of the smoothening zones is controlled by ``k_{sol}, k_{liq}`` (larger values = sharper boundary);
 the constructor throws an `ArgumentError` unless both are positive.
 
@@ -738,20 +747,46 @@ end
 
 SmoothMelting(p::AbstractMeltingParam) = SmoothMelting(; p = p)
 
+# max(x, b) with its kink at x = b replaced by a parabola over |x - b| < w, and its derivative with
+# respect to x. The result is never below b.
+@inline function smooth_max(x, b, w)
+    d = x - b
+    return d >= w ? x + zero(b) : d <= -w ? b + zero(x) : b + (d + w)^2 / 4w
+end
+
+@inline function smooth_max_slope(x, b, w)
+    d = x - b
+    return d >= w ? one(d) : d <= -w ? zero(d) : (d + w) / 2w
+end
+
+# Temperature at which `SmoothMelting` evaluates its inner law, and its derivative with respect to T.
+# It stays in [T_s, T_l] because the inner law leaves [0, 1] beyond them, where the smoothed steps
+# still give it weight. The half-widths of the ramps are the decay lengths 1/2k of the steps, capped
+# so that the ramps do not overlap.
+@inline function confine_temperature(T, T_s, T_l, k_sol, k_liq)
+    w_max = (T_l - T_s) / 2
+    w_s, w_l = min(1 / 2k_sol, w_max), min(1 / 2k_liq, w_max)
+    T_low = smooth_max(T, T_s, w_s)
+    T_in = -smooth_max(-T_low, -T_l, w_l)
+    return T_in, smooth_max_slope(T, T_s, w_s) * smooth_max_slope(-T_low, -T_l, w_l)
+end
+
 # Calculation routines
 function (param::SmoothMelting)(; T, kwargs...)
     Tc = precision_of(T)
     @unpack_val Tc k_sol, k_liq = param
     @unpack_val Tc T_s, T_l = param.p
 
-    ϕ = param.p(; T, kwargs...)     # Melt fraction computed in usual manner
+    T_in, _ = confine_temperature(T, T_s, T_l, k_sol, k_liq)
+    ϕ = confine_fraction(param.p(; T = T_in, kwargs...))
 
     H_s = sigmoid_fraction(-2 * k_sol * (T - T_s - (2 / k_sol)))
 
     H_l = 1 - sigmoid_fraction(-2 * k_liq * (T - T_l + (2 / k_liq)))
 
-    # Apply heaviside smoothening above liquidus & below solidus
-    ϕ = ϕ * H_s * H_l + 1 - H_l
+    # Apply heaviside smoothening above liquidus & below solidus: ϕ * H_s * H_l + 1 - H_l, in a form
+    # that rounding cannot take out of [0, 1]
+    ϕ = 1 - H_l * (1 - ϕ * H_s)
 
     return ϕ
 end
@@ -770,11 +805,15 @@ function compute_dϕdT(param::SmoothMelting; T, kwargs...)
     dHl_dT = -2 * k_liq * σ_l * H_l
 
     # melt fraction & derivative
-    dϕdT = compute_dϕdT(param.p; T, kwargs...)
-    ϕ = param.p(; T, kwargs...)
+    T_in, dT_in = confine_temperature(T, T_s, T_l, k_sol, k_liq)
+    dϕdT = compute_dϕdT(param.p; T = T_in, kwargs...) * dT_in
+    ϕ = param.p(; T = T_in, kwargs...)
+    if _plain(ϕ) < 0 || _plain(ϕ) > 1
+        ϕ, dϕdT = confine_fraction(ϕ), zero(dϕdT)
+    end
 
     # The derivative of the function
-    # ϕ = ϕ(T)*H_s(T)*H_l(T)  + 1.0 - H_l
+    # ϕ = ϕ(T_in(T))*H_s(T)*H_l(T)  + 1.0 - H_l
     # versus T is
     dϕdT_tot = dϕdT * H_s * H_l + ϕ * dHs_dT * H_l + ϕ * H_s * dHl_dT - dHl_dT
 
