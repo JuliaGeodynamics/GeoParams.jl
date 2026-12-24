@@ -882,3 +882,70 @@ end
         @test allocations(s, xs) == 0
     end
 end
+
+@testset "energy laws: documented domains" begin
+    # constructors reject parameters outside the documented or meaningful range
+    for Χ in (-0.1, 1.1, NaN)
+        @test_throws "0 ≤ Χ ≤ 1" ConstantShearheating(Χ)
+        @test_throws "0 ≤ Χ ≤ 1" ConstantShearheating(; Χ = Χ * NoUnits)
+    end
+    @test ConstantShearheating(1).Χ.val == 1.0
+    for x in (0.0, -1.0, NaN, Inf)
+        @test_throws "h_r > 0" ExpDepthDependentRadioactiveHeat(; h_r = x * m)
+        @test_throws "molmass > 0" T_HeatCapacity_Whittington(; molmass = x * kg / mol)
+        @test_throws "ΔTg > 0" T_HeatCapacity_Moitra_smoothed(; ΔTg = x * K)
+    end
+    # each constructor still accepts plain numbers and fields
+    for law in (T_HeatCapacity_Whittington(), T_HeatCapacity_Moitra_smoothed(), ExpDepthDependentRadioactiveHeat(), ConstantShearheating(0.5))
+        fields = ntuple(i -> getfield(law, i), fieldcount(typeof(law)))
+        rebuilt = typeof(law).name.wrapper(fields...)
+        @test rebuilt === law
+        CD = GEO_units()
+        @test all(NumValue(getfield(dimensionalize(nondimensionalize(law, CD), CD), i)) ≈ NumValue(fields[i]) for i in eachindex(fields))
+    end
+end
+
+@testset "latent heat with units" begin
+    for Cp in (ConstantHeatCapacity(), T_HeatCapacity_Whittington())
+        law = Latent_HeatCapacity(; Cp)
+        plain = compute_heatcapacity(law, (; T = 900.0, dϕdT = 1.0e-3))
+        @test ustrip(J / kg / K, compute_heatcapacity(law, (; T = 900.0K, dϕdT = 1.0e-3 / K))) ≈ plain
+        @test ustrip(J / kg / K, compute_heatcapacity(law, (; T = 900.0K))) ≈ compute_heatcapacity(law, (; T = 900.0))
+        @test compute_heatcapacity(law, (; T = 900.0)) == compute_heatcapacity(Cp, (; T = 900.0))
+        @test (@inferred compute_heatcapacity(law, (; T = 900.0f0, dϕdT = 1.0f-3))) isa Float32
+        @test (@inferred compute_heatcapacity(law, (; T = 900.0f0))) isa Float32
+    end
+end
+
+@testset "three-phase heat capacity without melt" begin
+    law = ThreePhase_HeatCapacity()
+    args = (; T = 1100.0, P = 1.0e6)
+    ρg = compute_density(law.ρ.ρgas, args)
+    cpx = compute_heatcapacity(law.Cpsolid, args)
+    for i in 0:100
+        ϕ_gas, ϕ_x = i / 100, (100 - i) / 100   # 1 - 0.9 - 0.1 is below zero in floating point
+        @test compute_heatcapacity(law, (; args..., ϕ_gas, ϕ_x)) ≈
+            (ϕ_x * 2600 * cpx + ϕ_gas * ρg * 3880) / (ϕ_x * 2600 + ϕ_gas * ρg)
+    end
+    @test isnan(compute_heatcapacity(law, (; args..., ϕ_gas = 0.2, ϕ_x = 0.9)))
+end
+
+@testset "enthalpy of a law without a low-temperature branch" begin
+    for law in (T_HeatCapacity_Moitra(; Tg = 0.0K), T_HeatCapacity_Whittington(; Tcutoff = 0.0K))
+        h(T) = compute_enthalpy(law, (; T))
+        @test isfinite(h(900.0))
+        @test FD.derivative(h, 900.0) ≈ compute_heatcapacity(law, (; T = 900.0))
+        @test ustrip(J / kg, compute_enthalpy(law, (; T = 900.0K))) ≈ h(900.0)
+        @test (@inferred compute_enthalpy(law, (; T = 900.0f0))) isa Float32
+    end
+end
+
+@testset "radioactive heat call forms" begin
+    law = ExpDepthDependentRadioactiveHeat()
+    H = 1.0e-6 * exp(-1)
+    @test ustrip(Watt / m^3, compute_radioactive_heat(law, (; z = 1.0e4m))) ≈ H
+    @test ustrip(Watt / m^3, compute_radioactive_heat(law, (; z = 10.0km))) ≈ H
+    @test compute_radioactive_heat(law; z = 1.0e4, T = 900.0) ≈ H
+    @test compute_radioactive_heat(law, [0, 10000]) ≈ [1.0e-6, H]
+    @test compute_radioactive_heat(law, [0.0f0, 1.0f4]) isa Vector{Float32}
+end

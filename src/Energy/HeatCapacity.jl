@@ -9,7 +9,7 @@ using Adapt
 using Parameters, LaTeXStrings, Unitful
 using ..Units
 using ..PhaseDiagrams
-using ..Density: ThreePhase_Density, compute_density
+using ..Density: ThreePhase_Density, compute_density, check_positive
 using GeoParams: AbstractMaterialParam, AbstractMaterialParamsStruct, @extractors, add_extractor_functions, AbstractPhaseDiagramsStruct
 import Base.show, GeoParams.param_info
 import ..Units: isdimensional
@@ -80,7 +80,7 @@ where ``Cp`` is the heat capacity [``J/kg/K``], and ``a,b,c`` are parameters tha
 - b = 0.0323J/mol/K^2   if T> 846 K
 - c = 5e6J/mol*K        if T<= 846 K
 - c = 47.9e-6J/mol*K    if T> 846 K
-- molmass =   0.22178kg/mol
+- molmass =   0.22178kg/mol, which must be positive
 
 Note that this is slightly different than the equation in the manuscript, as Cp is in J/kg/K (rather than ``J/mol/K`` as in eq.3/4 of the paper)
 """
@@ -95,6 +95,12 @@ Note that this is slightly different than the equation in the manuscript, as Cp 
     c1::GeoUnit{T, U3} = 47.9e-6J / mol * K              # quadratic term for high T (T>  846 K)
     molmass::GeoUnit{T, U4} = 0.22178kg / mol               # average molar mass
     Tcutoff::GeoUnit{T, U5} = 846K                        # cutoff temperature
+
+    function T_HeatCapacity_Whittington{T, U1, U2, U3, U4, U5}(a0, a1, b0, b1, c0, c1, molmass, Tcutoff) where {T, U1, U2, U3, U4, U5}
+        p = new{T, U1, U2, U3, U4, U5}(a0, a1, b0, b1, c0, c1, molmass, Tcutoff)
+        check_positive(p, :molmass)
+        return p
+    end
 end
 T_HeatCapacity_Whittington(args...) = promote_construct(T_HeatCapacity_Whittington, args...)
 
@@ -173,7 +179,7 @@ end
 where ``c_{p,glass}`` and ``c_{p,melt}`` are the glass and melt branches of `T_HeatCapacity_Moitra` evaluated at
 ``T``. ``H`` is the smoothed Heaviside step of [`SmoothMelting`](@ref GeoParams.MeltingParam.SmoothMelting) with ``k = 2/\\Delta T_g``, centered at
 ``T_g``; it rises from 0.018 at ``T_g - \\Delta T_g`` to 0.982 at ``T_g + \\Delta T_g``, i.e. from 5 % to 95 %
-over about ``1.5 \\Delta T_g``. The default ``\\Delta T_g = 20`` K keeps both branches within about 15 K of ``T_g``.
+over about ``1.5 \\Delta T_g``. ``\\Delta T_g`` must be positive. The default ``\\Delta T_g = 20`` K keeps both branches within about 15 K of ``T_g``.
 """
 @with_kw_noshow struct T_HeatCapacity_Moitra_smoothed{T, U1, U2, U3, U4, U5} <: AbstractHeatCapacity{T}
     a0::GeoUnit{T, U1} = 2020.0J / kg / K               # glass
@@ -184,6 +190,12 @@ over about ``1.5 \\Delta T_g``. The default ``\\Delta T_g = 20`` K keeps both br
     b1::GeoUnit{T, U2} = -0.5J / kg / K^2
     Tg::GeoUnit{T, U5} = 1000.0K                        # glass transition temperature
     ΔTg::GeoUnit{T, U5} = 20.0K                         # width of the transition
+
+    function T_HeatCapacity_Moitra_smoothed{T, U1, U2, U3, U4, U5}(a0, b0, c0, d0, a1, b1, Tg, ΔTg) where {T, U1, U2, U3, U4, U5}
+        p = new{T, U1, U2, U3, U4, U5}(a0, b0, c0, d0, a1, b1, Tg, ΔTg)
+        check_positive(p, :ΔTg)
+        return p
+    end
 end
 T_HeatCapacity_Moitra_smoothed(args...) = promote_construct(T_HeatCapacity_Moitra_smoothed, args...)
 
@@ -249,7 +261,7 @@ end
 @inline function compute_heatcapacity(a::ThreePhase_HeatCapacity; ϕ_gas = 0, ϕ_x = 0, kwargs...)
     ρm, ρx = compute_density(a.ρ.ρmelt, kwargs), compute_density(a.ρ.ρsolid, kwargs)
     cpm, cpx = compute_heatcapacity(a.Cpmelt, kwargs), compute_heatcapacity(a.Cpsolid, kwargs)
-    ϕ_m = 1 - ϕ_x - ϕ_gas
+    ϕ_m = 1 - (ϕ_x + ϕ_gas)   # 1 - ϕ_x - ϕ_gas rounds below zero for fractions that add up to 1
     (ϕ_x >= 0 && ϕ_gas >= 0 && ϕ_m >= 0) || return cpm * precision_of(cpm)(NaN)
     ρcp = ϕ_m * ρm * cpm + ϕ_x * ρx * cpx
     ρ = ϕ_m * ρm + ϕ_x * ρx
@@ -276,8 +288,8 @@ with
 ```math
 C_p^{\\textrm{new}}  = C_p + \\frac{\\partial \\phi}{\\partial T} Q_L
 ```
-where ``Q_L`` is the latent heat [``J/kg``], and ``\\frac{\\partial \\phi}{\\partial T}`` is the derivative of the melt fraction with respect to temperature
-
+where ``Q_L`` is the latent heat [``J/kg``], and ``\\frac{\\partial \\phi}{\\partial T}`` is the derivative of the melt fraction with respect to temperature,
+passed at runtime as `dϕdT`. Without `dϕdT`, the result is ``C_p``.
 """
 @with_kw_noshow struct Latent_HeatCapacity{T, U, S1 <: AbstractHeatCapacity} <: AbstractHeatCapacity{T}
     Cp::S1 = ConstantHeatCapacity()
@@ -294,17 +306,15 @@ end
 # Calculation routine
 @inline function compute_heatcapacity(
         a::Latent_HeatCapacity{_T};
-        dϕdT = 0,
+        dϕdT = nothing,
         kwargs...
     ) where {_T}
-    Tc = precision_of((; dϕdT, kwargs...))
-    @unpack_val Tc Q_L = a
-
     Cp = compute_heatcapacity(a.Cp, kwargs)
+    isnothing(dϕdT) && return Cp
 
-    Cp += Q_L * dϕdT      # latent heat contribution
-
-    return Cp
+    Tc = precision_of((; dϕdT, kwargs...))
+    @unpack_like dϕdT Tc Q_L = a
+    return Cp + Q_L * dϕdT      # latent heat contribution
 end
 
 # Print info
@@ -501,9 +511,13 @@ end
 
 @inline compute_enthalpy(s::Vector_HeatCapacity; T, index::Int64 = 1, kwargs...) = s.Cp[index] * T
 
-# Integral of Cp that equals `h_low` up to `Tb` and continues with the slope of `h_high` above it.
-@inline _two_branch_enthalpy(h_low::F1, h_high::F2, Tb, T) where {F1, F2} =
-    T ≤ Tb ? h_low(T) : h_low(Tb) + h_high(T) - h_high(Tb)
+# Integral of Cp that equals `h_low` up to `Tb` and continues with the slope of `h_high` above it. With `Tb ≤ 0`
+# no temperature lies in the lower branch, and `h_low`, which contains `1 / T`, is not evaluated at `Tb`.
+@inline function _two_branch_enthalpy(h_low::F1, h_high::F2, Tb, T) where {F1, F2}
+    T ≤ Tb && return h_low(T)
+    Tb > zero(Tb) || return h_high(T)
+    return h_low(Tb) + h_high(T) - h_high(Tb)
+end
 
 @inline function compute_enthalpy(a::T_HeatCapacity_Whittington; T, kwargs...)
     Tc = precision_of(T)

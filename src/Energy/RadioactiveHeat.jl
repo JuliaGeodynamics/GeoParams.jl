@@ -6,6 +6,7 @@ module RadioactiveHeat
 using Parameters, LaTeXStrings, Unitful
 using ..Units
 using GeoParams: AbstractMaterialParam, @extractors, add_extractor_functions
+using ..Density: check_positive
 using ..MaterialParameters: MaterialParamsInfo
 import Base.show, GeoParams.param_info
 
@@ -62,19 +63,26 @@ end
 
 # Exponential Depth-dependent  -------------------------------------------------------
 """
-    ExpDepthDependent(H_0=1e-6Watt/m^3, h_r=10e3m, z_0=0m)
+    ExpDepthDependentRadioactiveHeat(H_0=1e-6Watt/m^3, h_r=10e3m, z_0=0m)
 
 Sets an exponential depth-dependent radioactive
 ```math
     H_r  = H_0 \\exp \\left( -\\frac{z - z_0}{h_r} \\right)
 ```
-where ``H_0`` is the radioactive heat source [``Watt/m^3``] at ``z=z_0`` which decays with depth over a characteristic distance ``h_r``.
+where ``H_0`` is the radioactive heat source [``Watt/m^3``] at ``z=z_0`` which decays with depth over a characteristic distance ``h_r``, which must be
+positive. ``z`` increases with depth.
 """
 @with_kw_noshow struct ExpDepthDependentRadioactiveHeat{T, U, U1} <:
     AbstractRadioactiveHeat{T}
     H_0::GeoUnit{T, U} = 1.0e-6Watt / m^3
     h_r::GeoUnit{T, U1} = 10.0e3m
     z_0::GeoUnit{T, U1} = 0m
+
+    function ExpDepthDependentRadioactiveHeat{T, U, U1}(H_0, h_r, z_0) where {T, U, U1}
+        p = new{T, U, U1}(H_0, h_r, z_0)
+        check_positive(p, :h_r)
+        return p
+    end
 end
 function ExpDepthDependentRadioactiveHeat(args::Vararg{Any, N}) where {N}
     return ExpDepthDependentRadioactiveHeat(convert.(GeoUnit, args)...)
@@ -87,26 +95,20 @@ end
 # Calculation routines
 function (s::ExpDepthDependentRadioactiveHeat)(; z = 0, kwargs...)
     Tc = precision_of(z)
-    @unpack_val Tc H_0, z_0, h_r = s
+    @unpack_like z Tc H_0, z_0, h_r = s
 
     H_r = H_0 * exp(-(z - z_0) / h_r)
 
     return H_r
 end
 
-function compute_radioactive_heat(s::ExpDepthDependentRadioactiveHeat; z = 0)
-    return s(; z = z)
-end
+compute_radioactive_heat(s::ExpDepthDependentRadioactiveHeat; kwargs...) = s(; kwargs...)
 
 # Calculation routine
 function (s::ExpDepthDependentRadioactiveHeat)(
         z::AbstractArray{_T, N}; kwargs...
     ) where {_T, N}
-    Hr = similar(z)
-    @unpack_val H_0, z_0, h_r = s
-
-    @. Hr = H_0 * exp(-(z - z_0) / h_r)
-    return Hr
+    return map(zi -> s(; z = zi), z)
 end
 
 function (s::ExpDepthDependentRadioactiveHeat)(

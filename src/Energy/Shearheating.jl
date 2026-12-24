@@ -27,7 +27,8 @@ Set the shear heating efficiency [0-1] parameter
 ```math
 Χ  = cst
 ```
-where ``\\Chi`` is the shear heating efficiency [NoUnits]
+where ``\\Chi`` is the shear heating efficiency [NoUnits]. The constructor throws an `ArgumentError` unless
+``0 \\le \\Chi \\le 1``.
 
 Shear heating is computed as
 ```math
@@ -37,6 +38,13 @@ H_s = \\Chi \\cdot \\tau_{ij}(\\dot{\\varepsilon}_{ij} - \\dot{\\varepsilon}^{el
 """
 @with_kw_noshow struct ConstantShearheating{T, U} <: AbstractShearheating{T}
     Χ::GeoUnit{T, U} = 0.0 * NoUnits
+
+    function ConstantShearheating{T, U}(Χ) where {T, U}
+        p = new{T, U}(Χ)
+        0 ≤ NumValue(p.Χ) ≤ 1 ||
+            throw(ArgumentError("ConstantShearheating requires 0 ≤ Χ ≤ 1; got Χ = $(UnitValue(p.Χ))"))
+        return p
+    end
 end
 ConstantShearheating(args...) = promote_construct(ConstantShearheating, args...)
 
@@ -103,6 +111,11 @@ H_s = \\Chi \\cdot \\tau_{ij} ( \\dot{\\varepsilon}_{ij} - \\dot{\\varepsilon}^{
 - ``\\dot{\\varepsilon}_{ij}`` : The full deviatoric strainrate tensor
 - ``\\dot{\\varepsilon}^{el}_{ij}`` : The full elastic deviatoric strainrate tensor
 
+A symmetric tensor can also be given in Voigt notation, as the tuple `(xx, yy, xy)` in 2D or `(xx, yy, zz, yz, xz, xy)`
+in 3D; each shear component then counts twice. This applies only if all arguments are tuples of 3 or 6 numbers, and
+the numbers within each tuple have the same type. Anything else, such as a `Vector`, an `SVector` or the tuple
+`(1.0, 2.0, 3)`, is summed entry by entry, and must hold all 4 or 9 components.
+
 """
 compute_shearheating(s::AbstractShearheating, τ, ε, ε_el)
 
@@ -150,7 +163,8 @@ The shear heating terms require the full deviatoric stress & strain rate tensors
                 \\end{matrix}
             \\right)
 ```
-Since ``\\tau_{zx}=\\tau_{xz}``, most geodynamic codes only take one of the terms into account; shear heating requires all components to be used!
+Since ``\\tau_{zx}=\\tau_{xz}``, most geodynamic codes only take one of the terms into account; shear heating requires all components to be used,
+or a tuple of 3 or 6 arrays of the same element type in the Voigt notation described in [`compute_shearheating`](@ref)!
 """
 compute_shearheating!(H_s, s::AbstractShearheating, τ, ε, ε_el)
 
