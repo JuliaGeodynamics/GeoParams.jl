@@ -33,10 +33,33 @@
         U5 = typeof(RU).types[2]
         name = pointer(ptr2string(Name))
         # Create struct
-        return new{T, U0, U1, U2, U3, U4, U5}(
+        law = new{T, U0, U1, U2, U3, U4, U5}(
             name, dU, nU, rU, pU, AU, EU, VU, RU, Int8(Apparatus), FT, FE
         )
+        check_positive_parameters(law, :d, :n, :A, :R)
+        check_finite_parameters(law, :r, :p, :E, :V)
+        return law
     end
+
+### src/CreepLaw/CreepLaw.jl => Params
+function check_positive_parameters(law, names::Vararg{Symbol})
+    for name in names
+        v = getfield(law, name)
+        (NumValue(v) > 0 && isfinite(NumValue(v))) ||
+            throw(ArgumentError("$(nameof(typeof(law))) requires a finite $name > 0; got $name = $(UnitValue(v))"))
+    end
+    return nothing
+end
+
+### src/CreepLaw/CreepLaw.jl => Params
+function check_finite_parameters(law, names::Vararg{Symbol})
+    for name in names
+        v = getfield(law, name)
+        isfinite(NumValue(v)) ||
+            throw(ArgumentError("$(nameof(typeof(law))) requires a finite $name; got $name = $(UnitValue(v))"))
+    end
+    return nothing
+end
 
 ### src/CreepLaw/CreepLaw.jl => Params
 function CorrectionFactor(a)
@@ -70,13 +93,20 @@ end
         d = nothing,
         kwargs...,
     )
+    return evaluate_widening(_εII, a, TauII, T, P, f, d)
+end
+
+### src/CreepLaw/DiffusionCreep.jl => εII
+@inline function _εII(a::DiffusionCreep, TauII, T, P, f, d)
     Tc = precision_of(TauII)
     T, P, f = convert_precision(Tc, T), convert_precision(Tc, P), convert_precision(Tc, f)
     @unpack_val Tc n, r, p, A, E, V, R = a
     d = _grain_size(Tc, a, d)
     FT, FE = convert_precision(Tc, a.FT), convert_precision(Tc, a.FE)
 
-    return @pow A * (TauII * FT)^n * f^r * d^p * exp(-(E + P * V) / (R * T)) / FE
+    factors = @pow (A, (TauII * FT)^n, f^r, d^p, exp(-(E + P * V) / (R * T)))
+    ε = prod(factors) / FE
+    return ε, _intermediates(factors)
 end
 
 ### src/CreepLaw/DiffusionCreep.jl => τII
@@ -89,6 +119,11 @@ end
         d = nothing,
         kwargs...,
     )
+    return evaluate_widening(_τII, a, EpsII, T, P, f, d)
+end
+
+### src/CreepLaw/DiffusionCreep.jl => τII
+@inline function _τII(a::DiffusionCreep, EpsII, T, P, f, d)
     Tc = precision_of(EpsII)
     T, P, f = convert_precision(Tc, T), convert_precision(Tc, P), convert_precision(Tc, f)
     @unpack_val Tc n, r, p, A, E, V, R = a
@@ -97,13 +132,11 @@ end
 
     n_inv = inv(n)
 
-    τ = @pow A^-n_inv *
-        (EpsII * FE)^n_inv *
-        f^(-r * n_inv) *
-        d^(-p * n_inv) *
-        exp((E + P * V) / (n * R * T)) / FT
-
-    return τ
+    factors = @pow (
+        A^-n_inv, (EpsII * FE)^n_inv, f^(-r * n_inv), d^(-p * n_inv), exp((E + P * V) / (n * R * T)),
+    )
+    τ = prod(factors) / FT
+    return τ, (A, _intermediates(factors)...)
 end
 
 ### src/CreepLaw/DiffusionCreep.jl => dεII_dτII
@@ -116,20 +149,22 @@ end
         d = nothing,
         kwargs...,
     )
+    return evaluate_widening(_dεII_dτII, a, TauII, T, P, f, d)
+end
+
+### src/CreepLaw/DiffusionCreep.jl => dεII_dτII
+@inline function _dεII_dτII(a::DiffusionCreep, TauII, T, P, f, d)
     Tc = precision_of(TauII)
     T, P, f = convert_precision(Tc, T), convert_precision(Tc, P), convert_precision(Tc, f)
     @unpack_val Tc n, r, p, A, E, V, R = a
     d = _grain_size(Tc, a, d)
     FT, FE = convert_precision(Tc, a.FT), convert_precision(Tc, a.FE)
 
-    return @pow (TauII * FT)^(n - 1) *
-        f^r *
-        d^p *
-        A *
-        FT *
-        n *
-        exp((-E - P * V) / (R * T)) *
-        inv(FE)
+    factors = @pow (
+        (TauII * FT)^(n - 1), f^r, d^p, A, FT, n, exp((-E - P * V) / (R * T)), inv(FE),
+    )
+    dε = prod(factors)
+    return dε, _intermediates(factors)
 end
 
 ### src/CreepLaw/DiffusionCreep.jl => dτII_dεII
@@ -142,6 +177,11 @@ end
         d = nothing,
         kwargs...,
     )
+    return evaluate_widening(_dτII_dεII, a, EpsII, T, P, f, d)
+end
+
+### src/CreepLaw/DiffusionCreep.jl => dτII_dεII
+@inline function _dτII_dεII(a::DiffusionCreep, EpsII, T, P, f, d)
     Tc = precision_of(EpsII)
     T, P, f = convert_precision(Tc, T), convert_precision(Tc, P), convert_precision(Tc, f)
     @unpack_val Tc n, r, p, A, E, V, R = a
@@ -150,14 +190,22 @@ end
 
     n_inv = inv(n)
 
-    return @pow (
-        FE *
-            A^(-n_inv) *
-            f^(-r * n_inv) *
-            d^(-p * n_inv) *
-            (EpsII * FE)^(n_inv - 1) *
-            exp((E + P * V) / (n * R * T))
-    ) / (FT * n)
+    factors = @pow (
+        FE, A^(-n_inv), f^(-r * n_inv), d^(-p * n_inv), (EpsII * FE)^(n_inv - 1),
+        exp((E + P * V) / (n * R * T)),
+    )
+    dτ = prod(factors) / (FT * n)
+    return dτ, (A, _intermediates(factors)...)
+end
+
+### src/CreepLaw/CreepLaw.jl => εII, τII, dεII_dτII, dτII_dεII
+@inline function evaluate_widening(kernel::F, a, x, args::Vararg{Any, N}) where {F, N}
+    y, intermediates = kernel(a, x, args...)
+    Tc = precision_of(x)
+    W = _wider(Tc)
+    (W === Tc || !(_needs_wider(y, x) || !_all_normal(intermediates))) && return y
+    y_wide, _ = kernel(a, Units.widen_precision(W, x), args...)
+    return _narrow_like(y, y_wide)
 end
 
 ### src/CreepLaw/CreepLaw.jl => εII, τII, dεII_dτII, dτII_dεII

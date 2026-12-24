@@ -27,10 +27,33 @@
         U5 = typeof(RU).types[2]
         name = pointer(ptr2string(Name))
         # Create struct
-        return new{T, U1, U2, U3, U4, U5}(
+        law = new{T, U1, U2, U3, U4, U5}(
             name, nU, rU, AU, EU, VU, RU, Int8(Apparatus), FT, FE
         )
+        check_positive_parameters(law, :n, :A, :R)
+        check_finite_parameters(law, :r, :E, :V)
+        return law
     end
+
+### src/CreepLaw/CreepLaw.jl => Params
+function check_positive_parameters(law, names::Vararg{Symbol})
+    for name in names
+        v = getfield(law, name)
+        (NumValue(v) > 0 && isfinite(NumValue(v))) ||
+            throw(ArgumentError("$(nameof(typeof(law))) requires a finite $name > 0; got $name = $(UnitValue(v))"))
+    end
+    return nothing
+end
+
+### src/CreepLaw/CreepLaw.jl => Params
+function check_finite_parameters(law, names::Vararg{Symbol})
+    for name in names
+        v = getfield(law, name)
+        isfinite(NumValue(v)) ||
+            throw(ArgumentError("$(nameof(typeof(law))) requires a finite $name; got $name = $(UnitValue(v))"))
+    end
+    return nothing
+end
 
 ### src/CreepLaw/CreepLaw.jl => Params
 function CorrectionFactor(a)
@@ -63,16 +86,19 @@ end
         f = one(precision(a)),
         args...,
     )
+    return evaluate_widening(_εII, a, TauII, T, P, f)
+end
+
+### src/CreepLaw/DislocationCreep.jl => εII
+@inline function _εII(a::DislocationCreep, TauII, T, P, f)
     Tc = precision_of(TauII)
     T, P, f = convert_precision(Tc, T), convert_precision(Tc, P), convert_precision(Tc, f)
     @unpack_val Tc n, r, A, E, V, R = a
     FT, FE = convert_precision(Tc, a.FT), convert_precision(Tc, a.FE)
 
-    arrhenius = exp(-(E + P * V) / (R * T))
-    ε = @pow A * (TauII * FT)^n * f^r * arrhenius / FE
-    return retry_wider(ε, TauII, arrhenius) do τ
-        compute_εII(a, τ; T, P, f)
-    end
+    factors = @pow (A, (TauII * FT)^n, f^r, exp(-(E + P * V) / (R * T)))
+    ε = prod(factors) / FE
+    return ε, _intermediates(factors)
 end
 
 ### src/CreepLaw/DislocationCreep.jl => τII
@@ -84,6 +110,11 @@ end
         f = one(precision(a)),
         args...,
     )
+    return evaluate_widening(_τII, a, EpsII, T, P, f)
+end
+
+### src/CreepLaw/DislocationCreep.jl => τII
+@inline function _τII(a::DislocationCreep, EpsII, T, P, f)
     Tc = precision_of(EpsII)
     T, P, f = convert_precision(Tc, T), convert_precision(Tc, P), convert_precision(Tc, f)
     @unpack_val Tc n, r, A, E, V, R = a
@@ -91,10 +122,9 @@ end
     FT, FE = convert_precision(Tc, a.FT), convert_precision(Tc, a.FE)
     _n = inv(n)
 
-    τ = @pow A^-_n * (EpsII * FE)^_n * f^(-r * _n) * exp((E + P * V) / (n * R * T)) / FT
-    return retry_wider(τ, EpsII) do ε
-        compute_τII(a, ε; T, P, f)
-    end
+    factors = @pow (A^-_n, (EpsII * FE)^_n, f^(-r * _n), exp((E + P * V) / (n * R * T)))
+    τ = prod(factors) / FT
+    return τ, (A, _intermediates(factors)...)
 end
 
 ### src/CreepLaw/DislocationCreep.jl => dεII_dτII
@@ -106,22 +136,19 @@ end
         f = one(precision(a)),
         args...,
     )
+    return evaluate_widening(_dεII_dτII, a, TauII, T, P, f)
+end
+
+### src/CreepLaw/DislocationCreep.jl => dεII_dτII
+@inline function _dεII_dτII(a::DislocationCreep, TauII, T, P, f)
     Tc = precision_of(TauII)
     T, P, f = convert_precision(Tc, T), convert_precision(Tc, P), convert_precision(Tc, f)
     @unpack_val Tc n, r, A, E, V, R = a
     FT, FE = convert_precision(Tc, a.FT), convert_precision(Tc, a.FE)
 
-    arrhenius = exp(-(E + P * V) / (R * T))
-    dε = @pow (FT * TauII)^(n - 1) *
-        f^r *
-        A *
-        FT *
-        n *
-        arrhenius *
-        inv(FE)
-    return retry_wider(dε, TauII, arrhenius) do τ
-        dεII_dτII(a, τ; T, P, f)
-    end
+    factors = @pow ((FT * TauII)^(n - 1), f^r, A, FT, n, exp(-(E + P * V) / (R * T)), inv(FE))
+    dε = prod(factors)
+    return dε, _intermediates(factors)
 end
 
 ### src/CreepLaw/DislocationCreep.jl => dτII_dεII
@@ -133,16 +160,28 @@ end
         f = one(precision(a)),
         args...,
     )
+    return evaluate_widening(_dτII_dεII, a, EpsII, T, P, f)
+end
+
+### src/CreepLaw/DislocationCreep.jl => dτII_dεII
+@inline function _dτII_dεII(a::DislocationCreep, EpsII, T, P, f)
     Tc = precision_of(EpsII)
     T, P, f = convert_precision(Tc, T), convert_precision(Tc, P), convert_precision(Tc, f)
     @unpack_val Tc n, r, A, E, V, R = a
     FT, FE = convert_precision(Tc, a.FT), convert_precision(Tc, a.FE)
     _n = inv(n)
 
-    dτ = @pow (
-        FE * A^-_n * f^(-r * _n) * (EpsII * FE)^(_n - 1) * exp((E + P * V) / (R * T * n))
-    ) / (FT * n)
-    return retry_wider(dτ, EpsII) do ε
-        dτII_dεII(a, ε; T, P, f)
-    end
+    factors = @pow (FE, A^-_n, f^(-r * _n), (EpsII * FE)^(_n - 1), exp((E + P * V) / (R * T * n)))
+    dτ = prod(factors) / (FT * n)
+    return dτ, (A, _intermediates(factors)...)
+end
+
+### src/CreepLaw/CreepLaw.jl => εII, τII, dεII_dτII, dτII_dεII
+@inline function evaluate_widening(kernel::F, a, x, args::Vararg{Any, N}) where {F, N}
+    y, intermediates = kernel(a, x, args...)
+    Tc = precision_of(x)
+    W = _wider(Tc)
+    (W === Tc || !(_needs_wider(y, x) || !_all_normal(intermediates))) && return y
+    y_wide, _ = kernel(a, Units.widen_precision(W, x), args...)
+    return _narrow_like(y, y_wide)
 end
