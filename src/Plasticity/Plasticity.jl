@@ -29,7 +29,8 @@ Returns the gradient of the plastic flow potential `Q` with respect to the devia
 `τij` (given as a 3- or 6-component `NTuple`/`SVector`), i.e. the direction of plastic flow
 ``\\partial Q/\\partial \\tau_{ij}``. Also accessible as [`compute_plasticpotentialDerivative`](@ref).
 
-For Drucker-Prager laws, an optional keyword `τII` reuses a previously computed second invariant of `τij`.
+For [`DruckerPrager`](@ref) and [`DruckerPrager_regularised`](@ref), an optional keyword `τII` reuses a
+previously computed second invariant of `τij`, and the gradient is `NaN` at zero stress, where `Q` has none.
 
 Keyword arguments (e.g. `P`, `Pf`, `EII`, `perturbation_C`) are forwarded to the component functions
 and define the state at which the gradient is evaluated.
@@ -39,12 +40,13 @@ function ∂Q∂τ end
 """
     ∂Q∂τII(p::AbstractPlasticity, τII; kwargs...)
 
-Returns the derivative of the plastic flow potential `Q` with respect to the second invariant of the
-deviatoric stress, ``\\partial Q/\\partial \\tau_{II}``.
+Returns half the derivative of the plastic flow potential `Q` with respect to the second invariant of
+the deviatoric stress, ``A_\\tau = \\tfrac{1}{2}\\partial Q/\\partial \\tau_{II}``, so that `λ̇ * ∂Q∂τII` is the
+invariant of the plastic strain rate. It is `1/2` for [`DruckerPrager`](@ref) and
+[`DruckerPrager_regularised`](@ref).
 
-For [`DruckerPragerCap`](@ref) the returned value is `Aτ = (∂Q/∂τII)/2`: the diagonal components of
-[`∂Q∂τ`](@ref) are `Aτ * τij / τII` and the shear components are `2Aτ * τij / τII`
-(engineering-shear convention), so `∂Q∂τII` is half the full derivative.
+The diagonal components of [`∂Q∂τ`](@ref) are `Aτ * τij / τII` and the shear components are
+`2Aτ * τij / τII` (engineering-shear convention).
 """
 function ∂Q∂τII end
 
@@ -155,11 +157,11 @@ end
 # Plastic finite strain and strain rate
 
 """
-    plastic_strain(εvp::T, p::AbstractPlasticity{T}, τij, λ̇::T, dt::T)
+    plastic_strain(εvp::T, p::AbstractPlasticity, τij, λ̇::T, dt::T)
 
     Integrate the finite plastic strain. Equations from Duretz et al. 2019 G3
 """
-function plastic_strain(εvp::T, p::AbstractPlasticity{T}, τij, λ̇::T, dt::T; kwargs...) where {T}
+function plastic_strain(εvp::T, p::AbstractPlasticity, τij, λ̇::T, dt::T; kwargs...) where {T}
     return εvp += plastic_strain(p, τij, λ̇; kwargs...) * dt
 end
 

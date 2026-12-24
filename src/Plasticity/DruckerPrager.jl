@@ -6,9 +6,10 @@ export DruckerPrager
 
 Sets parameters for Drucker-Prager plasticity, where the yield stress ``\\sigma_{y}`` is computed by
 ```math
-    \\sigma_{y} = (P-P_f)\\tan(ϕ) + C
+    \\sigma_{y} = (P-P_f)\\sin(ϕ) + C\\cos(ϕ)
 ```
 with ``\\phi`` being the friction angle (in degrees), ``C`` cohesion, ``P`` dynamic pressure and ``P_f`` the fluid pressure (both positive under compression).
+In plane strain this is the Mohr-Coulomb criterion: ``\\tau_{II}`` exceeds ``\\sigma_{y}`` when, on some plane, the shear stress exceeds ``C + \\sigma_n\\tan(ϕ)``, with ``\\sigma_n`` the effective normal stress on that plane.
 
 *Yielding* occurs when the second invariant of the deviatoric stress tensor, ``\\tau_{II}=(0.5\\tau_{ij}\\tau_{ij})^{0.5}`` touches the yield stress.
 This can be computed with the yield function ``F`` and the plastic flow potential ``Q``, which are respectively given by
@@ -182,11 +183,12 @@ end
 @inline ∂Q∂τII(p::DruckerPrager, τII::_T; P = zero(_T), kwargs...) where {_T} = one(_T) / 2
 
 """
-    compute_εII(p::DruckerPrager{_T,U,U1}, λdot::_T, τII::_T,  P)
+    compute_εII(p::DruckerPrager, λdot::_T, τII::_T, args::NamedTuple)
 
-This computes plastic strain rate invariant for a given ``λdot``
+Returns the invariant ``\\dot{\\lambda}/2`` of the plastic strain rate for a given ``λdot``, or zero unless the
+yield function at the state `args`, which holds `τII` and `P`, is positive.
 """
-function compute_εII(p::DruckerPrager{_T, U, U1}, λdot::_T, τII::_T, args::NamedTuple = NamedTuple()) where {_T, U, U1}
+function compute_εII(p::DruckerPrager, λdot::_T, τII::_T, args::NamedTuple = NamedTuple()) where {_T}
     F = compute_yieldfunction(p, args)
     return F > 0 ? λdot * ∂Q∂τII(p, τII) : zero(_T)
 end

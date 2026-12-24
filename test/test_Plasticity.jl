@@ -529,6 +529,8 @@ using LaTeXStrings
         # plastic strain rate from named multiplier and stress
         dp = DruckerPrager(; C = 1.0e6Pa)
         @test compute_εII(dp, (; λ = 2.0, τII = 1.0e8, P = 0.0)) == compute_εII(dp, 2.0, 1.0e8, (; τII = 1.0e8, P = 0.0))
+        @test compute_εII(dp, (; λ = 2.0f0, τII = 1.0f8, P = 0.0f0)) === 1.0f0
+        @test compute_εII(dp, (; λ = 2.0, τII = 1.0e5, P = 0.0)) == 0
         mod = GeoParams.MaterialParameters.ConstitutiveRelationships
         p = DruckerPrager(; ϕ = 30.0, Ψ = 10.0, C = 1.0e7Pa)
         εvp = mod.plastic_strain(p, (1.0, 1.0, 1.0), 1.0e-15)
@@ -536,6 +538,8 @@ using LaTeXStrings
         # accumulating form: plastic_strain(εvp, p, τij, λ̇, dt)
         εvp2 = mod.plastic_strain(0.0, p, (1.0, 1.0, 1.0), 1.0e-15, 1.0e3)
         @test isfinite(εvp2) && εvp2 > 0
+        # the precision of the state may differ from that of the law
+        @test mod.plastic_strain(0.0f0, p, (1.0f0, 1.0f0, 1.0f0), 1.0f-15, 1.0f3) ≈ Float32(εvp2)
         @test isfinite(mod.lambda(1.0e6, p, 1.0e20, 1.0e19))
         @test isfinite(mod.lambda(1.0e6, p, 1.0e20, 1.0e19; K = 2.0e10, dt = 1.0e3, h = 1.0e5, τij = (1.0e6, 1.0e6, 1.0e6)))
         # hardening enters through dε_pl/dλ̇ = plastic_strain(p, τij, 1)
