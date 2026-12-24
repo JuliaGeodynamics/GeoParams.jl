@@ -490,6 +490,17 @@ end
         ε = compute_εII(Suspension(LinearViscous(); bubbles), 1.0e5; ϕ_x = 1.0, ϕ_gas = 0.0)
         @test ε ≈ compute_εII(LinearViscous(), 1.0e5)
     end
+    for melt in (LinearViscous(), PowerlawViscous(; n = 3)), bubbles in (nothing, IshiiZuber1979_Bubbles(), Mader2013_Bubbles()), F in (Float32, Float64)
+        sus = Suspension(melt; bubbles)
+        ϕ = (; ϕ_x = one(F), ϕ_gas = zero(F))
+        for ε in F.((-1.0e-3, 0.0, 1.0e-3)), f in (compute_τII, dτII_dεII)
+            @test isequal(@inferred(f(sus, ε; ϕ...)), f(melt, ε))
+        end
+        for τ in F.((0.0, 1.0e5)), f in (compute_εII, dεII_dτII)
+            @test isequal(f(melt, τ), f(sus, τ; ϕ...)) || f(sus, τ; ϕ...) ≈ f(melt, τ)
+        end
+        @test iszero(ForwardDiff.derivative(ϕ_x -> compute_τII(sus, F(1.0e-3); ϕ_x, ϕ_gas = zero(F)), one(F)))
+    end
 end
 
 @testset "Suspension: parameters out of range after conversion" begin

@@ -157,17 +157,22 @@ def bubbleFraction (ϕx ϕg : α) : α :=
   else if le 0 (1 - ϕx) && lt (1 - ϕx) ϕg && le ϕg (1 - ϕx + allowance) then 1
   else ϕg / (1 - ϕx)
 
+/-- Strain rate that `relative_viscosity_and_slope(::Suspension, ε, ...)` passes to
+`bubble_viscosity_and_slope`, for crystals of relative viscosity `ηx`. Without melt it is 0, since
+the quotient is then infinite in floating point. -/
+def bubbleRate (ηx ε ϕx : α) : α :=
+  if isZero (1 - ϕx) then 0 else sqrt (ηx / (1 - ϕx)) * ε
+
 /-- First result of `relative_viscosity_and_slope(::Suspension, ε, ϕ_x, ϕ_gas, slope)`, for crystals
 `c` and bubbles `g`. -/
 def ηr (c g : Law α) (m : Melt α) (ε ϕx ϕg : α) : α :=
   let ηx := c.η ϕx (2 * ε)
-  ηx * bubbleη g m (sqrt (ηx / (1 - ϕx)) * ε) (bubbleFraction ϕx ϕg)
+  ηx * bubbleη g m (bubbleRate ηx ε ϕx) (bubbleFraction ϕx ϕg)
 
 /-- Second result of `relative_viscosity_and_slope(::Suspension, ε, ϕ_x, ϕ_gas, true)` -/
 def ηrSlope (c g : Law α) (m : Melt α) (ε ϕx ϕg : α) : α :=
   let sx := c.slope ϕx (2 * ε)
-  sx + bubbleSlope g m (sqrt (c.η ϕx (2 * ε) / (1 - ϕx)) * ε) (bubbleFraction ϕx ϕg) *
-    (1 + sx / 2)
+  sx + bubbleSlope g m (bubbleRate (c.η ϕx (2 * ε)) ε ϕx) (bubbleFraction ϕx ϕg) * (1 + sx / 2)
 
 /-- `compute_τII(::Suspension, ε; ϕ_x, ϕ_gas)` -/
 def τII (c g : Law α) (m : Melt α) (ε ϕx ϕg : α) : α := m.τII (ηr c g m ε ϕx ϕg * ε)
@@ -204,6 +209,12 @@ def lnResidual (c g : Law α) (m : Melt α) (x τ ϕx ϕg : α) : α :=
 end Generic
 
 /-! ### Relative viscosities -/
+
+theorem bubbleRate_eq (ηx ε ϕx : ℝ) : bubbleRate ηx ε ϕx = √(ηx / (1 - ϕx)) * ε := by
+  unfold bubbleRate
+  split_ifs with h
+  · simp [(isZero_real _).symm.trans h |> of_decide_eq_true]
+  · simp
 
 theorem roscoe_of_mem {ϕm n ϕ : ℝ} (h0 : 0 ≤ ϕ) (h1 : ϕ ≤ ϕm) :
     roscoe ϕm n ϕ = (1 - ϕ / ϕm) ^ (-n) := by simp [roscoe, h0, h1]
@@ -881,7 +892,7 @@ for every pair of relative viscosities that the constructor accepts, so that `co
 theorem fluidity_eq_inv_ηr {c g : Law ℝ} {ϕx ϕg : ℝ} (h : Admissible c g ϕx ϕg) {m : Melt ℝ}
     (hm : m.Valid) : fluidity c g ϕx ϕg = 1 / ηr c g m 0 ϕx ϕg := by
   have hr : ηr c g m 0 ϕx ϕg = ηrConst c g ϕx ϕg := by
-    simp only [ηr, ηrConst, mul_zero, bubbleη_zero hm.τII_zero]
+    simp only [ηr, ηrConst, bubbleRate_eq, mul_zero, bubbleη_zero hm.τII_zero]
   rw [eq_div_iff (h.ηr_pos m 0).ne', hr, h.fluidity_mul_ηrConst]
 
 theorem fluidity_eq_inv_ηr_witness : ∃ (c g : Law ℝ) (ϕx ϕg : ℝ), Admissible c g ϕx ϕg ∧
@@ -905,14 +916,16 @@ theorem Law.fluidity_packing {f : Law ℝ} (hf : f.Valid) (hn : f ≠ .none) :
 
 /-- "At maximum packing `η_r` is infinite: `compute_εII` and `dεII_dτII` return zero at every
 stress", if the crystals reach their maximum packing fraction or the bubbles of the bubbly melt
-reach theirs. The law `nothing` has no maximum packing. "Without gas `ϕ_b = 0`, also at `ϕ_x = 1`",
-so that `Roscoe1952_Crystals(ϕ_max = 1)` is covered at its maximum packing. -/
+reach theirs. The derivative excludes zero stress, where that of a melt with a stress exponent below
+1 is infinite and Julia returns `NaN`. The law `nothing` has no maximum packing. "Without gas
+`ϕ_b = 0`, also at `ϕ_x = 1`", so that `Roscoe1952_Crystals(ϕ_max = 1)` is covered at its maximum
+packing. -/
 theorem εII_packing {c g : Law ℝ} (hc : c.Valid ∧ c.CrystalLaw) (hg : g.Valid ∧ g.BubbleLaw)
     {ϕx ϕg : ℝ} (_hx0 : 0 ≤ ϕx) (_hx : ϕx ≤ c.packing) (hx1 : ϕx < 1 ∨ ϕg = 0) (_hg0 : 0 ≤ ϕg)
     (hb : ϕg / (1 - ϕx) ≤ g.packing)
     (hp : (c ≠ .none ∧ ϕx = c.packing) ∨ (g ≠ .none ∧ ϕg / (1 - ϕx) = g.packing))
     (m : Melt ℝ) (τ : ℝ) :
-    εII c g m τ ϕx ϕg = 0 ∧ dεII_dτII c g m τ ϕx ϕg = 0 := by
+    εII c g m τ ϕx ϕg = 0 ∧ (τ ≠ 0 → dεII_dτII c g m τ ϕx ϕg = 0) := by
   have h : fluidity c g ϕx ϕg = 0 := by
     rcases hp with ⟨hn, h⟩ | ⟨hn, h⟩
     · rw [fluidity, h, Law.fluidity_packing hc.1 hn, zero_mul]
@@ -995,7 +1008,7 @@ theorem τII_odd {c g : Law ℝ} {ϕx ϕg : ℝ} (_h : Admissible c g ϕx ϕg) {
   have h2 : ∀ e ϕ, bubbleη g m (-e) ϕ = bubbleη g m e ϕ := by
     intro e ϕ
     cases g <;> simp [bubbleη, hm, capillary, mader, maderY, neg_div]
-  simp only [τII, ηr, mul_neg, h1, h2, hm]
+  simp only [τII, ηr, bubbleRate_eq, mul_neg, h1, h2, hm]
 
 theorem τII_odd_witness : ∃ (c g : Law ℝ) (ϕx ϕg : ℝ), Admissible c g ϕx ϕg ∧
     ∃ m : Melt ℝ, ∀ ε, m.τII (-ε) = -m.τII ε :=
@@ -1056,7 +1069,7 @@ theorem hasDerivAt_τII {c g : Law ℝ} {ϕx ϕg : ℝ} (h : Admissible c g ϕx 
     (bubble_logSlope h.bubbles.1 hm h.ϕb_nonneg h.ϕb_lt hb0) hb hb0.ne'
   have hr : LogSlope (fun e => ηr c g m e ϕx ϕg * e) (1 + ηrSlope c g m ε ϕx ϕg) ε := by
     have := (hc.mul hg).mul (LogSlope.id hε.ne')
-    simp only [ηr, ηrSlope, sqrt_real, h.bubbleFraction_eq]
+    simp only [ηr, ηrSlope, bubbleRate_eq, h.bubbleFraction_eq]
     convert this using 1; ring
   have hp := mul_pos (h.ηr_pos m ε) hε
   have := HasDerivAt.comp (h := fun e => ηr c g m e ϕx ϕg * e) ε (hm.deriv _ hp) hr
@@ -1303,7 +1316,7 @@ theorem τII_mader_strictMonoOn_iff {r Γ ϕx ϕg η : ℝ} {c : Law ℝ}
     intro ε
     have hCa : capillary r Γ (2 * η * (√(c.η ϕx 0 / (1 - ϕx)) * ε)) = k * ε := by
       rw [capillary, hk]; ring
-    simp only [τII, ηr, bubbleη, newtonian, sqrt_real, Law.η_const hc ϕx (2 * ε) 0,
+    simp only [τII, ηr, bubbleη, newtonian, bubbleRate_eq, Law.η_const hc ϕx (2 * ε) 0,
       h.bubbleFraction_eq, hCa, ← hϕ]
     rw [mader_of_mem h0 h1.le, maderY_def, crossStress, hC]
     field_simp
@@ -1400,7 +1413,7 @@ theorem τII_vona_mader_strictMonoOn {ϕm a γ0 r Γ ϕx ϕg η : ℝ}
       simp only [bubbleSlope, newtonian, isZero_real, this, decide_false, Bool.false_eq_true,
         ite_false]
       rw [mul_assoc, mul_comm e, mul_div_assoc, div_self this, mul_one]
-    simp only [ηrSlope, Law.slope, Law.η, sqrt_real, h.bubbleFraction_eq, ← hϕ]
+    simp only [ηrSlope, Law.slope, Law.η, bubbleRate_eq, h.bubbleFraction_eq, ← hϕ]
     rw [hbs _ hb']
     have hg := maderSlope_ge hb0 hb1
       (capillary r Γ (2 * η * (√(vona ϕm a γ0 ϕx (2 * ε) / (1 - ϕx)) * ε)))
@@ -1423,7 +1436,7 @@ theorem τII_vona_mader_strictMonoOn {ϕm a γ0 r Γ ϕx ϕg η : ℝ}
       simp only [maderY_def]
       refine continuous_const.add (continuous_const.div (by fun_prop) fun x => ?_)
       positivity
-    simp only [τII, ηr, bubbleη, Law.η, newtonian, capillary, sqrt_real,
+    simp only [τII, ηr, bubbleη, Law.η, newtonian, capillary, bubbleRate_eq,
       h.bubbleFraction_eq, ← hϕ]
     fun_prop
   -- on both sides of the cutoff 2 ε̇ = yMin γ̇₀

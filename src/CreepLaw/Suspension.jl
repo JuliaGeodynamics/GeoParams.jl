@@ -419,7 +419,10 @@ end
 # sheared at 2ε̇; bubbles fill the fraction ϕ_gas / (1 - ϕ_x) of the bubbly melt, sheared at √(η_r,x / (1 - ϕ_x)) ε̇.
 @inline function relative_viscosity_and_slope(a::Suspension, EpsII, ϕ_x, ϕ_gas, slope; kwargs...)
     ηrx, sx = relative_viscosity_and_slope(a.crystals, ϕ_x, 2 * EpsII)
-    ηrg, sg = bubble_viscosity_and_slope(a.bubbles, a.law, sqrt(ηrx / (1 - ϕ_x)) * EpsII, bubble_fraction(ϕ_x, ϕ_gas), slope; kwargs...)
+    ε = sqrt(ηrx / (1 - ϕ_x)) * EpsII
+    # without melt the shear between the crystals is infinite, and there are no bubbles that it deforms
+    iszero(1 - _plain(ϕ_x)) && (ε = zero(ε))
+    ηrg, sg = bubble_viscosity_and_slope(a.bubbles, a.law, ε, bubble_fraction(ϕ_x, ϕ_gas), slope; kwargs...)
     return ηrx * ηrg, sx + sg * (1 + sx / 2)
 end
 
