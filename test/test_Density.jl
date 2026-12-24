@@ -17,7 +17,7 @@ import ForwardDiff.derivative
 
     x = PT_Density()
     @test isbits(x)
-    @test param_info(x).Equation === L"$\rho = \rho_0(1.0-\alpha (T-T_0) + \beta (P-P_0)$"
+    @test param_info(x).Equation === L"$\rho = \rho_0(1.0-\alpha (T-T_0) + \beta (P-P_0))$"
     @test isdimensional(x) === true
     @test sprint(show, x) isa String
     @test_throws "phase not found in MaterialParams" compute_density((SetMaterialParams(; Phase = 1, Density = x),), 7, (;))
@@ -33,7 +33,7 @@ import ForwardDiff.derivative
 
     x = MeltDependent_Density()
     @test isbits(x)
-    @test param_info(x).Equation === L"$\rho =  \phi \rho_{\textrm{melt}} + (1-\phi) \\rho_{\textrm{solid}}$"
+    @test param_info(x).Equation === L"$\rho =  \phi \rho_{\textrm{melt}} + (1-\phi) \rho_{\textrm{solid}}$"
     @test isdimensional(x) === true
     @test sprint(show, x) isa String
 
@@ -50,7 +50,7 @@ import ForwardDiff.derivative
 
     x = BubbleFlow_Density()
     @test isbits(x)
-    @test param_info(x).Equation === L"\rho = 1/((c_0-c)/rho_g + 1-(c_0-c)/\rho_m)"
+    @test param_info(x).Equation === L"\rho = 1/((c_0-c)/\rho_g + (1-(c_0-c))/\rho_m)"
     @test isdimensional(x) === true
     @test sprint(show, x) isa String
 
@@ -679,4 +679,42 @@ import ForwardDiff.derivative
     nmp = GeoParams.No_MaterialParam{Float64}()
     @test compute_density(nmp) == 0.0
     @test compute_density!(zeros(3), nmp) == 0.0
+end
+
+@testset "Conduit density parameters" begin
+    for (law, name) in (
+            (BubbleFlow_Density, :c0), (GasPyroclast_Density, :δ), (GasPyroclast_Density, :β),
+        )
+        for x in (0, 0.3, 1)
+            @test NumValue(getproperty(law(; name => x), name)) == x
+        end
+        for x in (-0.1, 1.5, NaN)
+            @test_throws "requires 0 ≤ $name ≤ 1; got $name = $x" law(; name => x)
+        end
+    end
+    for a in (-4.1e-6, Inf, NaN)
+        @test_throws "requires a finite a ≥ 0; got a = $a" BubbleFlow_Density(; a = a * Pa^(-1 // 2))
+    end
+    # Without solubility all volatiles are free gas at any pressure.
+    insoluble = BubbleFlow_Density(; c0 = 0.05, a = 0.0Pa^(-1 // 2))
+    @test compute_density(insoluble, (; P = 1.0e9)) ≈ inv(0.05 / 1 + 0.95 / 2200)
+
+    CD = GEO_units()
+    for law in (BubbleFlow_Density(; c0 = 0.05), GasPyroclast_Density(; δ = 0.2, β = 0.3))
+        @test dimensionalize(nondimensionalize(law, CD), CD) isa typeof(law)
+    end
+    @test occursin("ρ = ρgas*δ + ρmelt*(1-β)*(1-δ);", string(GasPyroclast_Density()))
+end
+
+@testset "BubbleFlow_Density evaluates its sub-laws at P = 0" begin
+    melt = PT_Density(; ρ0 = 2200kg / m^3)
+    law = BubbleFlow_Density(; ρmelt = melt, c0 = 0.05)
+    args = (; P = 5.0e8, T = 1200.0)   # all volatiles are dissolved
+    @test compute_density(law, args) ≈ compute_density(melt, (; P = 0.0, args.T))
+    @test compute_density(law, args) < compute_density(melt, args) - 1000
+
+    # The ideal gas has no density at P = 0.
+    law = BubbleFlow_Density(; ρgas = IdealGas_Density(), c0 = 0.05)
+    @test compute_density(law, (; P = 5.0e7, T = 1200.0)) == 0
+    @test isnan(compute_density(law, args))
 end

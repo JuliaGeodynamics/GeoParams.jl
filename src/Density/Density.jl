@@ -44,6 +44,23 @@ function check_positive(p, names::Vararg{Symbol})
     return nothing
 end
 
+function check_nonnegative(p, name::Symbol)
+    v = getfield(p, name)
+    0 <= NumValue(v) < Inf ||
+        throw(ArgumentError("$(nameof(typeof(p))) requires a finite $name ≥ 0; got $name = $(UnitValue(v))"))
+    return nothing
+end
+
+# Outside [0, 1] a mixture has a negative amount of one of its constituents.
+function check_fraction(p, names::Vararg{Symbol})
+    for name in names
+        v = getfield(p, name)
+        0 <= NumValue(v) <= 1 ||
+            throw(ArgumentError("$(nameof(typeof(p))) requires 0 ≤ $name ≤ 1; got $name = $(UnitValue(v))"))
+    end
+    return nothing
+end
+
 export compute_density, # calculation routines
     compute_density!, # in place calculation
     compute_density_ratio,
@@ -124,7 +141,7 @@ end
 
 # Pressure & Temperature dependent density -------------------------------
 """
-    PT_Density(ρ0=2900kg/m^3, α=3e-5/K, β=1e-9/Pa, T0=0C, P=0MPa)
+    PT_Density(ρ0=2900kg/m^3, α=3e-5/K, β=1e-9/Pa, T0=0C, P0=0MPa)
 
 Set a pressure and temperature-dependent density:
 ```math
@@ -132,6 +149,7 @@ Set a pressure and temperature-dependent density:
 ```
 where ``\\rho_0`` is the density [``kg/m^3``] at reference temperature ``T_0`` and pressure ``P_0``,
 ``\\alpha`` is the temperature dependence of density and ``\\beta`` the pressure dependence.
+The law is linear and has no lower bound: the density is negative where ``\\alpha (T-T_0) > 1 + \\beta (P-P_0)``.
 """
 @with_kw_noshow struct PT_Density{_T, U1, U2, U3, U4, U5} <: AbstractDensity{_T}
     ρ0::GeoUnit{_T, U1} = 2900.0kg / m^3 # density
@@ -145,7 +163,7 @@ isdimensional(s::PT_Density) = isdimensional(s.ρ0)
 
 function param_info(s::PT_Density) # info
     return MaterialParamsInfo(;
-        Equation = L"\rho = \rho_0(1.0-\alpha (T-T_0) + \beta (P-P_0)"
+        Equation = L"\rho = \rho_0(1.0-\alpha (T-T_0) + \beta (P-P_0))"
     )
 end
 
@@ -172,7 +190,7 @@ end
 
 # Pressure-dependent density -------------------------------
 """
-    Compressible_Density(ρ0=2900kg/m^3, β=1e-9/Pa, P₀=0MPa)
+    Compressible_Density(ρ0=2900kg/m^3, β=1e-9/Pa, P0=0MPa)
 
 Set a pressure-dependent density:
 ```math
@@ -213,7 +231,7 @@ end
 
 # Temperature-dependent density -------------------------------
 """
-    T_Density(ρ0=2900kg/m^3, α=3e-5/K, T₀=273.15K)
+    T_Density(ρ0=2900kg/m^3, α=3e-5/K, T0=273.15K)
 
 Set a temperature-dependent density:
 ```math
@@ -275,7 +293,7 @@ isdimensional(s::MeltDependent_Density) = isdimensional(s.ρsolid)
 
 # This assumes that density always has a single parameter. If that is not the case, we will have to extend this (to be done)
 function param_info(s::MeltDependent_Density) # info about the struct
-    return MaterialParamsInfo(; Equation = L"\rho =  \phi \rho_{\textrm{melt}} + (1-\phi) \\rho_{\textrm{solid}}")
+    return MaterialParamsInfo(; Equation = L"\rho =  \phi \rho_{\textrm{melt}} + (1-\phi) \rho_{\textrm{solid}}")
 end
 
 # Calculation routines
@@ -297,7 +315,7 @@ end
 
 # Conduit densities -------------------------------------------------
 """
-    BubbleFlow_Density(ρmelt=ConstantDensity(), ρgas=ConstantDensity(), c0=0e0, a=0.0041MPa^(-1//2))
+    BubbleFlow_Density(ρmelt=ConstantDensity(ρ=2200kg/m^3), ρgas=ConstantDensity(ρ=1kg/m^3), c0=0.0, a=4.1e-6Pa^(-1//2))
 
 Defines the BubbleFlow_Density as described in Slezin (2003) with a default gas solubility constant of 0.0041MPa``^{-1/2}`` used in e.g. Sparks et al. (1978)
 ```math
@@ -314,10 +332,17 @@ c =
 # Arguments
 - `ρmelt`: Density of the melt
 - `ρgas`: Density of the gas
-- `c0`: Total volatile content
+- `c0`: Total volatile content, a mass fraction between 0 and 1
 - `a`: Gas solubility constant (default: 4.1e-6Pa``^{-1/2}``) (after Sparks et al., 1978)
 
 Possible values for a are 3.2e-6-6.4e-6Pa``^{-1/2}`` where the lower value corresponds to mafic magmas at rather large pressures (400-600MPa) and the higher value to felsic magmas at low pressures (0 to 100-200MPa) (after Slezin (2003))
+
+The pressure is not passed on: `ρmelt` and `ρgas` are evaluated with the other arguments and their default `P = 0`.
+A gas law in which the density vanishes at `P = 0`, such as [`IdealGas_Density`](@ref), therefore gives `0` or `NaN`.
+
+The law is stated for `P ≥ 0`. `a` must not be negative; with `a = 0` all volatiles are free gas at any pressure.
+A call with a plain number for `P` uses the stored value of `a` as given, so `a` must then be in SI units
+(`4.1e-6Pa^(-1//2)`, not `0.0041MPa^(-1//2)`) or the law nondimensionalized.
 
 # Example
 ```jldoctest
@@ -347,13 +372,20 @@ Bubble flow density: ρ = 1/((c0-c)/ρgas + (1-(c0-c))/ρmelt); ρmelt=Constant 
     c0::GeoUnit{_T, U1} = 0.0e0 * NoUnits         # total volatile content
     a::GeoUnit{_T, U2} = 4.1e-6Pa^(-1 // 2)         # gas solubility constant
     ρ::GeoUnit{_T, U3} = 2900.0kg / m^3          # to keep track on whether this struct is dimensional or not
+
+    function BubbleFlow_Density{_T, U1, U2, U3, S1, S2}(ρmelt, ρgas, c0, a, ρ) where {_T, U1, U2, U3, S1, S2}
+        p = new{_T, U1, U2, U3, S1, S2}(ρmelt, ρgas, c0, a, ρ)
+        check_fraction(p, :c0)
+        check_nonnegative(p, :a)
+        return p
+    end
 end
 
 BubbleFlow_Density(args...) = promote_construct(BubbleFlow_Density, args...)
 isdimensional(s::BubbleFlow_Density) = isdimensional(s.ρmelt)
 
 function param_info(s::BubbleFlow_Density) # info about the struct
-    return MaterialParamsInfo(; Equation = L"\rho = 1/((c_0-c)/rho_g + 1-(c_0-c)/\rho_m)")
+    return MaterialParamsInfo(; Equation = L"\rho = 1/((c_0-c)/\rho_g + (1-(c_0-c))/\rho_m)")
 end
 
 # Calculation routines
@@ -384,7 +416,7 @@ end
 
 # Gas-Pyroclast mixture density
 """
-    GasPyroclast_Density(ρmelt=ConstantDensity(), ρgas=ConstantDensity(), δ=0e0)
+    GasPyroclast_Density(ρmelt=ConstantDensity(ρ=2200kg/m^3), ρgas=ConstantDensity(ρ=1kg/m^3), δ=0.0, β=0.0)
 
 Defines the GasPyroclast_Density as described in Slezin (2003) with a default volume fraction of free gas in the flow of 0.0
 This is also used to model partly destroyed foam in the conduit.
@@ -394,14 +426,16 @@ This is also used to model partly destroyed foam in the conduit.
 ```
 with
 ```math
-    \\rho_p = \\rho_m(1 - \\beta) + \\rho_g\\beta \\approx \\rho_l(1 - \\beta)
+    \\rho_p = \\rho_m(1 - \\beta) + \\rho_g\\beta \\approx \\rho_m(1 - \\beta)
 ```
+The law uses the approximation, which neglects the mass of the enclosed gas. The density is therefore too low by
+``\\rho_g\\beta(1 - \\delta)``, and it is below ``\\rho_g`` where ``\\beta > 1 - \\rho_g/\\rho_m``.
 
 # Arguments
 - `ρmelt`: Density of the melt
 - `ρgas`: Density of the gas
-- `δ`: Volume fraction of free gas in the flow
-- `β`: Gas volume fraction enclosed within the particles
+- `δ`: Volume fraction of free gas in the flow, between 0 and 1
+- `β`: Gas volume fraction enclosed within the particles, between 0 and 1
 
 # Example
 ```jldoctest
@@ -418,7 +452,7 @@ julia> rheology = SetMaterialParams(;
        );
 
 julia> rheology.Density[1]
-Gas-Pyroclast mixture density: ρ = ρgas*δ + ρmelt*(1-β); ρmelt=Constant density: ρ=2900.0 kg m⁻³·⁰; ρgas=Constant density: ρ=1.0 kg m⁻³·⁰; δ=0.0; β=0.0
+Gas-Pyroclast mixture density: ρ = ρgas*δ + ρmelt*(1-β)*(1-δ); ρmelt=Constant density: ρ=2900.0 kg m⁻³·⁰; ρgas=Constant density: ρ=1.0 kg m⁻³·⁰; δ=0.0; β=0.0
 ```
 
 # References
@@ -430,6 +464,12 @@ Gas-Pyroclast mixture density: ρ = ρgas*δ + ρmelt*(1-β); ρmelt=Constant de
     δ::GeoUnit{_T, U1} = 0.0e0 * NoUnits          # volume fraction of free gas in flow
     β::GeoUnit{_T, U2} = 0.0e0 * NoUnits          # gas volume fraction enclosed within the particles
     ρ::GeoUnit{_T, U3} = 2900.0kg / m^3         # to keep track on whether this struct is dimensional or not
+
+    function GasPyroclast_Density{_T, U1, U2, U3, S1, S2}(ρmelt, ρgas, δ, β, ρ) where {_T, U1, U2, U3, S1, S2}
+        p = new{_T, U1, U2, U3, S1, S2}(ρmelt, ρgas, δ, β, ρ)
+        check_fraction(p, :δ, :β)
+        return p
+    end
 end
 
 GasPyroclast_Density(args...) = promote_construct(GasPyroclast_Density, args...)
@@ -455,7 +495,7 @@ end
 
 # Print info
 function show(io::IO, g::GasPyroclast_Density)
-    return print(io, "Gas-Pyroclast mixture density: ρ = ρgas*δ + ρmelt*(1-β); ρmelt=$(g.ρmelt); ρgas=$(g.ρgas); δ=$(UnitValue(g.δ)); β=$(UnitValue(g.β))")
+    return print(io, "Gas-Pyroclast mixture density: ρ = ρgas*δ + ρmelt*(1-β)*(1-δ); ρmelt=$(g.ρmelt); ρgas=$(g.ρgas); δ=$(UnitValue(g.δ)); β=$(UnitValue(g.β))")
 end
 
 # Gas equation-of-state densities -----------------------------------------
@@ -1079,7 +1119,8 @@ This assumes that the `PhaseRatio` of every point is specified as an Integer in 
     compute_density_ratio(phase_ratios, MatParam, args)
 
 Returns the phase-fraction-weighted average density at a point, summing each phase's density
-([`compute_density`](@ref)) times its fraction in `phase_ratios`.
+([`compute_density`](@ref)) times its fraction in `phase_ratios`. The fractions must add up to 1; they are not
+normalized.
 """
 @inline compute_density_ratio(args::Vararg{Any, N}) where {N} = compute_param_times_frac(compute_density, args...)
 
