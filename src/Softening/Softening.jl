@@ -92,12 +92,21 @@ using SpecialFunctions
 Nonlinear softening law of Duretz et al. (2021), where the parameter follows a complementary error
 function of the softening variable: `ξ₀ - 0.5Δ·erfc(-(x-μ)/σ)`, with maximum value `ξ₀`, softening
 amplitude `Δ`, mean `μ`, and standard deviation `σ`.
+
+The constructor throws an `ArgumentError` unless all four are finite and `σ` is positive.
 """
 @with_kw_noshow struct NonLinearSoftening{T, U1, U2} <: AbstractSoftening
     ξ₀::GeoUnit{T, U1} = 0.0NoUnits # maximum value
     Δ::GeoUnit{T, U1} = 0.0NoUnits # amplitude of the softening (i.e. minimum value)
     μ::GeoUnit{T, U2} = 1.0NoUnits # mean of the softening
     σ::GeoUnit{T, U2} = 0.5NoUnits # standard deviation of the softening
+
+    function NonLinearSoftening{T, U1, U2}(ξ₀, Δ, μ, σ) where {T, U1, U2}
+        s = new{T, U1, U2}(ξ₀, Δ, μ, σ)
+        require_finite(s, :ξ₀, :Δ, :μ)
+        require_positive(s, :σ)
+        return s
+    end
 end
 
 # restrict the positional constructors to the field count and route them through the
