@@ -1,5 +1,5 @@
 using Test
-using GeoParams
+using GeoParams, ForwardDiff
 
 @testset "Suspension" begin
     melt = GiordanoMeltViscosity()
@@ -293,6 +293,33 @@ using GeoParams
         @test dτII_dεII(sus, 0.0; a...) ≈ 2 * 1.0e5 * rv(V, 0.2, 0.0) rtol = 1.0e-12
     end
 
+    @testset "dual numbers at the ends of the range" begin
+        rv = compute_relative_viscosity
+        # the range check uses the value of ϕ, not its derivative
+        for (f, args) in ((Roscoe1952_Crystals(), ()), (IZ, ()), (Vona2011_Crystals(), (1.0,)), (Mader2013_Bubbles(), (0.5,)))
+            @test rv(f, ForwardDiff.Dual(0.0, -1.0), args...).value == 1
+            left = ForwardDiff.derivative(x -> rv(f, -x, args...), 0.0)
+            @test left ≈ -ForwardDiff.derivative(x -> rv(f, x, args...), 0.0) rtol = 1.0e-14
+            @test isfinite(left)
+        end
+        @test rv(nothing, ForwardDiff.Dual(1.0, 1.0)) == 1
+        # strain rate at zero stress, where the rate-dependent inverse is explicit
+        a = (; ϕ_x = 0.2, ϕ_gas = 0.1)
+        for (crystals, bubbles) in ((nothing, Mader2013_Bubbles()), (Vona2011_Crystals(), nothing), (Vona2011_Crystals(), Mader2013_Bubbles()))
+            sus = Suspension(LinearViscous(η = 1.0e5Pa * s); crystals, bubbles)
+            @test ForwardDiff.derivative(t -> compute_εII(sus, t; a...), 0.0) ≈ dεII_dτII(sus, 0.0; a...) rtol = 1.0e-12
+        end
+    end
+
+    @testset "rate-dependent inverse with units" begin
+        sus = Suspension(LinearViscous(η = 1.0e5Pa * s); crystals = Vona2011_Crystals(), bubbles = Mader2013_Bubbles())
+        a = (; ϕ_x = 0.2, ϕ_gas = 0.1)
+        for t in (-1.0e5, 0.0, 1.0e5)
+            @test compute_εII(sus, t * Pa; a...) ≈ compute_εII(sus, t; a...) / s rtol = 1.0e-12
+            @test dεII_dτII(sus, t * Pa; a...) ≈ dεII_dτII(sus, t; a...) / (Pa * s) rtol = 1.0e-12
+        end
+    end
+
     @testset "invalid parameters" begin
         @test_throws "aspect_ratio must be at least 1" Mueller2010_Crystals(aspect_ratio = 0.5)
         @test_throws "aspect_ratio must be at least 1" Vona2011_Crystals(aspect_ratio = 0.5)
@@ -300,6 +327,10 @@ using GeoParams
         @test_throws "ϕ_max must lie in (0, 1]" Roscoe1952_Crystals(ϕ_max = 0)
         @test_throws "ϕ_max must lie in (0, 1]" Roscoe1952_Crystals(ϕ_max = 1.2)
         @test_throws "n must be positive" Roscoe1952_Crystals(n = 0)
+        @test_throws "n must be positive and finite" Roscoe1952_Crystals(n = Inf)
+        @test_throws "a must be non-negative and finite" Vona2011_Crystals(a = Inf)
+        @test_throws "shear rate γ̇0 must be positive" Vona2011_Crystals(0.5, 0.06, 0.0 / s)
+        @test_throws "r must be positive and finite" Mader2013_Bubbles(r = Inf * m)
         @test_throws "must be relative viscosities or nothing" Suspension(melt; crystals = 0.6)
         @test_throws "crystals cannot depend on the capillary number" Suspension(melt; crystals = Mader2013_Bubbles())
         # fractions are checked even without crystals or bubbles

@@ -33,7 +33,7 @@ struct Roscoe1952_Crystals{T} <: AbstractRelativeViscosity
 
     function Roscoe1952_Crystals{T}(ϕ_max, n) where {T}
         0 < ϕ_max <= 1 || throw(ArgumentError("Roscoe1952_Crystals: ϕ_max must lie in (0, 1], got $ϕ_max"))
-        n > 0 || throw(ArgumentError("Roscoe1952_Crystals: n must be positive, got $n"))
+        (n > 0 && isfinite(n)) || throw(ArgumentError("Roscoe1952_Crystals: n must be positive and finite, got $n"))
         return new{T}(ϕ_max, n)
     end
 end
@@ -43,7 +43,7 @@ Roscoe1952_Crystals(; ϕ_max = 1 / 1.35, n = 2.5) = Roscoe1952_Crystals(ϕ_max, 
 @inline function compute_relative_viscosity(f::Roscoe1952_Crystals, ϕ)
     ϕ = float(ϕ)
     ϕ_max = convert(typeof(ϕ), f.ϕ_max)
-    0 <= ϕ <= ϕ_max || return oftype(ϕ, NaN)
+    0 <= _plain(ϕ) <= _plain(ϕ_max) || return oftype(ϕ, NaN)
     return (1 - ϕ / ϕ_max)^-convert(typeof(ϕ), f.n)
 end
 
@@ -88,13 +88,13 @@ struct IshiiZuber1979_Bubbles <: AbstractRelativeViscosity end
 
 @inline function compute_relative_viscosity(::IshiiZuber1979_Bubbles, ϕ)
     ϕ = float(ϕ)
-    0 <= ϕ <= 1 || return oftype(ϕ, NaN)
+    0 <= _plain(ϕ) <= 1 || return oftype(ϕ, NaN)
     return inv(1 - ϕ)
 end
 
 @inline function compute_relative_viscosity(::Nothing, ϕ)
     ϕ = float(ϕ)
-    0 <= ϕ <= 1 || return oftype(ϕ, NaN)
+    0 <= _plain(ϕ) <= 1 || return oftype(ϕ, NaN)
     return one(ϕ)
 end
 
@@ -157,8 +157,8 @@ struct Mader2013_Bubbles{T, U1, U2} <: AbstractCapillaryViscosity
 
     function Mader2013_Bubbles(r, Γ)
         rU, ΓU = convert(GeoUnit, r), convert(GeoUnit, Γ)
-        rU.val > 0 || throw(ArgumentError("bubble radius r must be positive, got $r"))
-        ΓU.val > 0 || throw(ArgumentError("surface tension Γ must be positive, got $Γ"))
+        (rU.val > 0 && isfinite(rU.val)) || throw(ArgumentError("bubble radius r must be positive and finite, got $r"))
+        (ΓU.val > 0 && isfinite(ΓU.val)) || throw(ArgumentError("surface tension Γ must be positive and finite, got $Γ"))
         T = float(promote_type(typeof(rU.val), typeof(ΓU.val)))
         rU, ΓU = GeoUnit(T(rU.val), rU.unit, rU.isdimensional), GeoUnit(T(ΓU.val), ΓU.unit, ΓU.isdimensional)
         return new{T, typeof(rU.unit), typeof(ΓU.unit)}(rU, ΓU)
@@ -169,7 +169,7 @@ Mader2013_Bubbles(; r = 1.0e-4m, Γ = 0.3J / m^2) = Mader2013_Bubbles(r, Γ)
 @inline function relative_viscosity_and_slope(::Mader2013_Bubbles, ϕ, Ca)
     ϕ, Ca = promote(float(ϕ), float(Ca))
     Tc = typeof(ϕ)
-    0 <= ϕ <= 1 || return Tc(NaN), Tc(NaN)
+    0 <= _plain(ϕ) <= 1 || return Tc(NaN), Tc(NaN)
     η0 = inv(1 - ϕ)
     η∞ = (1 - ϕ)^(Tc(5) / 3)
     y = (Tc(6) / 5 * Ca)^2
@@ -189,7 +189,10 @@ with crystal volume fraction ``\\phi_x``, shear rate ``\\dot{\\gamma}`` and the 
 [`Mueller2010_Crystals`](@ref) for crystals of mean aspect ratio `aspect_ratio`, as Vona et al. (2011, eq. 6) compute it.
 Equivalently, the suspension is a power-law fluid,
 ``\\eta_r = (1 - \\phi_x/\\phi_m)^{-2}\\,(\\dot{\\gamma}/\\dot{\\gamma}_0)^{n - 1}`` with flow index
-``n = 1 + 2a\\log_{10}(1 - \\phi_x/\\phi_m)`` (eq. 20), whose consistency is the Maron–Pierce law. Vona et al. fit
+``n = 1 + 2a\\log_{10}(1 - \\phi_x/\\phi_m)`` (eq. 20), whose consistency is the Maron–Pierce law. The stress increases
+with shear rate where ``n > 0``, that is, for ``1 - \\phi_x/\\phi_m > 10^{-1/(2a)}``; closer to maximum packing it does not, and the strain rate
+at a given stress is not unique. The crystals stiffen the melt, ``\\eta_r \\ge 1``, up to the shear rate
+``10^{1/a}\\,\\dot{\\gamma}_0``. Vona et al. fit
 ``a = 0.06`` to Stromboli and Etna basalts with ``0.07 \\le \\phi_x \\le 0.27``, mean aspect ratios 5.6–7.3 and
 shear rates 0.02–2.2 s⁻¹ in a concentric-cylinder viscometer. That shear rate of simple shear is
 ``\\dot{\\gamma} = 2\\dot{\\varepsilon}_{II}``; in [`Suspension`](@ref) it is the shear rate of the whole suspension.
@@ -213,8 +216,10 @@ struct Vona2011_Crystals{T, U} <: AbstractRateDependentViscosity
 
     function Vona2011_Crystals(ϕ_max, a, γ̇0)
         0 < ϕ_max <= 1 || throw(ArgumentError("Vona2011_Crystals: ϕ_max must lie in (0, 1], got $ϕ_max"))
-        a >= 0 || throw(ArgumentError("Vona2011_Crystals: a must be non-negative, got $a"))
+        (a >= 0 && isfinite(a)) || throw(ArgumentError("Vona2011_Crystals: a must be non-negative and finite, got $a"))
         γU = convert(GeoUnit, γ̇0)
+        (γU.val > 0 && isfinite(γU.val)) ||
+            throw(ArgumentError("Vona2011_Crystals: the reference shear rate γ̇0 must be positive and finite, got $γ̇0"))
         T = float(promote_type(typeof(ϕ_max), typeof(a), typeof(γU.val)))
         γU = GeoUnit(T(γU.val), γU.unit, γU.isdimensional)
         return new{T, typeof(γU.unit)}(ϕ_max, a, γU)
@@ -227,7 +232,7 @@ Vona2011_Crystals(; aspect_ratio = 6.5, a = 0.06) = Vona2011_Crystals(Mueller201
     Tc = typeof(ϕ)
     @unpack_like γ̇ Tc γ̇0 = f
     ϕ_max, a = convert(Tc, f.ϕ_max), convert(Tc, f.a)
-    0 <= ϕ <= ϕ_max || return Tc(NaN), Tc(NaN)
+    0 <= _plain(ϕ) <= _plain(ϕ_max) || return Tc(NaN), Tc(NaN)
     x = 1 - ϕ / ϕ_max
     # η_r depends on |γ̇|, so τ(γ̇) is odd. Below |γ̇| / γ̇0 = 1e-30, far below geological rates, η_r is
     # constant: it stays finite at γ̇ = 0, so that η_r γ̇ vanishes there, with the same value in every precision.
@@ -289,7 +294,7 @@ Crystal laws such as [`Vona2011_Crystals`](@ref) depend on its shear rate ``2\\d
 that dissipates the same energy as the crystal suspension (Chateau et al. 2008). Then `compute_τII` stays explicit, and
 `compute_εII` solves for ``\\dot{\\varepsilon}_{II}`` by Newton iteration and returns `NaN` if it does not converge. At
 high gas fractions the stress of capillary bubble laws can decrease with strain rate, so the strain rate at a
-given stress need not be unique.
+given stress need not be unique; [`Vona2011_Crystals`](@ref) gives the same condition for crystals near maximum packing.
 
 The crystal and gas volume fractions of the whole suspension are passed at runtime as `ϕ_x` and `ϕ_gas`, the
 same keywords that [`ThreePhase_Density`](@ref GeoParams.MaterialParameters.Density.ThreePhase_Density) uses, e.g. `compute_εII(law, τII; T, ϕ_x = 0.3, ϕ_gas = 0.1)`.
@@ -416,18 +421,23 @@ end
         TauII; ϕ_x, ϕ_gas, kwargs...
     )
     Tc = precision_of(TauII)
-    iszero(TauII) && return zero(TauII)
-    TauII < 0 && return -compute_εII(a, -TauII; ϕ_x, ϕ_gas, kwargs...)   # τ(ε̇) is odd
+    _plain(ustrip(TauII)) < 0 && return -compute_εII(a, -TauII; ϕ_x, ϕ_gas, kwargs...)   # τ(ε̇) is odd
     ϕx, ϕg = convert_precision(Tc, ϕ_x), convert_precision(Tc, ϕ_gas)
-    lnε = log(compute_εII(a.law, TauII; ϕ_x, ϕ_gas, kwargs...))  # ln(η_r ε̇)
+    ε_law = compute_εII(a.law, TauII; ϕ_x, ϕ_gas, kwargs...)  # η_r ε̇
+    u = oneunit(ε_law)
+    if iszero(_plain(ustrip(ε_law)))
+        # η_r is constant next to ε̇ = 0
+        return ε_law / first(relative_viscosity_and_slope(a, zero(ε_law), ϕx, ϕg, false; ϕ_x, ϕ_gas, kwargs...))
+    end
+    lnε = log(ε_law / u)
     x = lnε
     for _ in 1:50
-        ηr, s = relative_viscosity_and_slope(a, exp(x), ϕx, ϕg, true; ϕ_x, ϕ_gas, kwargs...)
+        ηr, s = relative_viscosity_and_slope(a, exp(x) * u, ϕx, ϕg, true; ϕ_x, ϕ_gas, kwargs...)
         dx = (log(ηr) + x - lnε) / (1 + s)
         x -= dx
-        abs(dx) < sqrt(eps(Tc)) && return exp(x)
+        abs(dx) < sqrt(eps(Tc)) && return exp(x) * u
     end
-    return Tc(NaN)
+    return Tc(NaN) * u
 end
 
 @inline function dεII_dτII(
