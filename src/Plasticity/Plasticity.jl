@@ -18,6 +18,13 @@ export AbstractPlasticity,
     ∂F∂τII, ∂F∂P, ∂F∂λ,
     compute_εII
 
+# `x / τII`, or zero at zero stress. Only the value of a dual number is tested, since the partials of
+# the invariant are NaN there.
+@inline function divide_by_invariant(x, τII)
+    r = x / τII
+    return ifelse(iszero(_plain(τII)), zero(r), r)
+end
+
 include("DruckerPrager.jl")    # DP plasticity
 include("DruckerPrager_regularised.jl")    # regularized DP plasticity
 include("DruckerPragerCap.jl")    # DP plasticity with tensile cap
@@ -30,7 +37,8 @@ Returns the gradient of the plastic flow potential `Q` with respect to the devia
 ``\\partial Q/\\partial \\tau_{ij}``. Also accessible as [`compute_plasticpotentialDerivative`](@ref).
 
 For [`DruckerPrager`](@ref) and [`DruckerPrager_regularised`](@ref), an optional keyword `τII` reuses a
-previously computed second invariant of `τij`, and the gradient is `NaN` at zero stress, where `Q` has none.
+previously computed second invariant of `τij`. At zero stress, the apex of the cone, `Q` has no gradient and zeros
+are returned by convention. [`DruckerPragerCap`](@ref) follows the same convention.
 
 Keyword arguments (e.g. `P`, `Pf`, `EII`, `perturbation_C`) are forwarded to the component functions
 and define the state at which the gradient is evaluated.
@@ -46,7 +54,7 @@ invariant of the plastic strain rate. It is `1/2` for [`DruckerPrager`](@ref) an
 [`DruckerPrager_regularised`](@ref).
 
 The diagonal components of [`∂Q∂τ`](@ref) are `Aτ * τij / τII` and the shear components are
-`2Aτ * τij / τII` (engineering-shear convention).
+`2Aτ * τij / τII` (engineering-shear convention); all are zero at zero stress.
 """
 function ∂Q∂τII end
 
@@ -116,7 +124,7 @@ for t in (:NTuple, :SVector)
                 p::Union{DruckerPrager, DruckerPrager_regularised}, τij::$(t){6};
                 τII = second_invariant(τij), kwargs...
             )
-            invτII = inv(τII)
+            invτII = divide_by_invariant(one(τII), τII)
             half_invτII = invτII / 2
             result = (
                 τij[1] * half_invτII, τij[2] * half_invτII, τij[3] * half_invτII,
@@ -129,7 +137,7 @@ for t in (:NTuple, :SVector)
                 p::Union{DruckerPrager, DruckerPrager_regularised}, τij::$(t){3};
                 τII = second_invariant(τij), kwargs...
             )
-            invτII = inv(τII)
+            invτII = divide_by_invariant(one(τII), τII)
             half_invτII = invτII / 2
             result = (τij[1] * half_invτII, τij[2] * half_invτII, τij[3] * invτII)
             return $(t === :NTuple ? :Tuple : :SVector)(result)

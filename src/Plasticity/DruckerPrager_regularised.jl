@@ -178,16 +178,16 @@ end
 for t in (:NTuple, :SVector)
     @eval begin
         ## 3D derivatives
-        @inline ∂Q∂τxx(::DruckerPrager_regularised, τij::$(t){6, T}; τII = second_invariant(τij), kwargs...) where {T} = τij[1] / (2 * τII)
-        @inline ∂Q∂τyy(::DruckerPrager_regularised, τij::$(t){6, T}; τII = second_invariant(τij), kwargs...) where {T} = τij[2] / (2 * τII)
-        @inline ∂Q∂τzz(::DruckerPrager_regularised, τij::$(t){6, T}; τII = second_invariant(τij), kwargs...) where {T} = τij[3] / (2 * τII)
-        @inline ∂Q∂τyz(::DruckerPrager_regularised, τij::$(t){6, T}; τII = second_invariant(τij), kwargs...) where {T} = τij[4] / τII
-        @inline ∂Q∂τxz(::DruckerPrager_regularised, τij::$(t){6, T}; τII = second_invariant(τij), kwargs...) where {T} = τij[5] / τII
-        @inline ∂Q∂τxy(::DruckerPrager_regularised, τij::$(t){6, T}; τII = second_invariant(τij), kwargs...) where {T} = τij[6] / τII
+        @inline ∂Q∂τxx(::DruckerPrager_regularised, τij::$(t){6, T}; τII = second_invariant(τij), kwargs...) where {T} = divide_by_invariant(τij[1], 2 * τII)
+        @inline ∂Q∂τyy(::DruckerPrager_regularised, τij::$(t){6, T}; τII = second_invariant(τij), kwargs...) where {T} = divide_by_invariant(τij[2], 2 * τII)
+        @inline ∂Q∂τzz(::DruckerPrager_regularised, τij::$(t){6, T}; τII = second_invariant(τij), kwargs...) where {T} = divide_by_invariant(τij[3], 2 * τII)
+        @inline ∂Q∂τyz(::DruckerPrager_regularised, τij::$(t){6, T}; τII = second_invariant(τij), kwargs...) where {T} = divide_by_invariant(τij[4], τII)
+        @inline ∂Q∂τxz(::DruckerPrager_regularised, τij::$(t){6, T}; τII = second_invariant(τij), kwargs...) where {T} = divide_by_invariant(τij[5], τII)
+        @inline ∂Q∂τxy(::DruckerPrager_regularised, τij::$(t){6, T}; τII = second_invariant(τij), kwargs...) where {T} = divide_by_invariant(τij[6], τII)
         ## 2D derivatives
-        @inline ∂Q∂τxx(::DruckerPrager_regularised, τij::$(t){3, T}; τII = second_invariant(τij), kwargs...) where {T} = τij[1] / (2 * τII)
-        @inline ∂Q∂τyy(::DruckerPrager_regularised, τij::$(t){3, T}; τII = second_invariant(τij), kwargs...) where {T} = τij[2] / (2 * τII)
-        @inline ∂Q∂τxy(::DruckerPrager_regularised, τij::$(t){3, T}; τII = second_invariant(τij), kwargs...) where {T} = τij[3] / τII
+        @inline ∂Q∂τxx(::DruckerPrager_regularised, τij::$(t){3, T}; τII = second_invariant(τij), kwargs...) where {T} = divide_by_invariant(τij[1], 2 * τII)
+        @inline ∂Q∂τyy(::DruckerPrager_regularised, τij::$(t){3, T}; τII = second_invariant(τij), kwargs...) where {T} = divide_by_invariant(τij[2], 2 * τII)
+        @inline ∂Q∂τxy(::DruckerPrager_regularised, τij::$(t){3, T}; τII = second_invariant(τij), kwargs...) where {T} = divide_by_invariant(τij[3], τII)
     end
 end
 

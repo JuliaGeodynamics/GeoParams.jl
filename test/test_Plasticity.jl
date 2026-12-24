@@ -807,7 +807,32 @@ end
                 @test component(law, τij; τII = 2τII) ≈ expected[i] / 2
             end
         end
-        # The undefined direction at zero stress retains its existing NaN behavior.
-        @test all(isnan, ∂Q∂τ(law, ntuple(_ -> zero(T), N)))
+    end
+end
+
+@testset "Drucker-Prager at zero stress" begin
+    CR = GeoParams.MaterialParameters.ConstitutiveRelationships
+    for law in (DruckerPrager(), DruckerPrager_regularised(), DruckerPragerCap()), T in (Float32, Float64), N in (3, 6)
+        zeros_N = ntuple(_ -> zero(T), N)
+        components = N == 3 ? (CR.∂Q∂τxx, CR.∂Q∂τyy, CR.∂Q∂τxy) :
+            (CR.∂Q∂τxx, CR.∂Q∂τyy, CR.∂Q∂τzz, CR.∂Q∂τyz, CR.∂Q∂τxz, CR.∂Q∂τxy)
+        for τij in (zeros_N, SVector(zeros_N))
+            @test (@inferred ∂Q∂τ(law, τij)) === τij
+            @test (@inferred ∂Q∂τ(law, τij; τII = zero(T))) === τij
+            @test all(f -> f(law, τij) === zero(T), components)
+            @test all(f -> f(law, τij; τII = zero(T)) === zero(T), components)
+            @test CR.plastic_strain(law, τij, one(T)) === zero(T)
+        end
+        # the convention is confined to zero stress
+        @test all(isnan, ∂Q∂τ(law, ntuple(i -> i == 1 ? T(NaN) : zero(T), N)))
+        law isa DruckerPragerCap && continue
+        @test iszero(ForwardDiff.jacobian(τ -> ∂Q∂τ(law, τ), SVector(zeros_N)))
+        @test ∂Q∂τII(law, zero(T)) === T(0.5)
+    end
+    for T in (Float32, Float64)
+        F, ηve, ηvp = T(1.0e6), T(1.0e20), T(1.0e19)
+        kw = (; K = T(2.0e10), dt = T(1.0e3), h = T(1.0e10), τij = (zero(T), zero(T), zero(T)))
+        λ = @inferred CR.lambda(F, DruckerPrager(), ηve, ηvp; kw...)
+        @test λ isa T && λ ≈ F / (ηve + ηvp)
     end
 end
