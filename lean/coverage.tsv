@@ -21,7 +21,7 @@ src/CreepLaw/Suspension.jl	excluded: not yet modeled (WP3.2)
 src/CreepLaw/VolumeBoundaryDiffusionCreep.jl	modeled	CreepLaw.VolumeBoundaryDiffusion
 src/Density/Density.jl	modeled	Density.EquationOfState; not modeled: ConstantDensity, Vector_Density; not yet modeled: PT_Density, Compressible_Density, T_Density, MeltDependent_Density, BubbleFlow_Density, GasPyroclast_Density, ThreePhase_Density (WP3.4)
 src/Elasticity/Elasticity.jl	modeled	Elasticity; not modeled: compute_p, volumetric derivatives, effective strain rate
-src/Energy/Conductivity.jl	excluded: not yet modeled (WP3.7)	
+src/Energy/Conductivity.jl	modeled	Energy.Conductivity; not modeled: ConstantConductivity
 src/Energy/Energy.jl	excluded: no constitutive law	
 src/Energy/HeatCapacity.jl	excluded: not yet modeled (WP3.6)	
 src/Energy/LatentHeat.jl	excluded: constant value	

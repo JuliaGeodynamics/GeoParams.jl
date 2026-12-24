@@ -237,3 +237,14 @@ settled, add `(ruled: <decision>)` to its `Ruling` field. Do not delete items.
   field, which changes the positional constructor; or B, which multiplies every value by
   `ϕ_ref^(-n)`, a factor of `1e6` for the defaults; or C, which changes calls without a porosity.
 - Ruling: A. The field is kept and the docstring states that it is not used.
+
+## TP_Conductivity: which shape does an array call return?
+
+- Julia: `src/Energy/Conductivity.jl`, `(s::TP_Conductivity)(P::AbstractArray, T::AbstractArray)`
+- Reading A: the shape of `T`, as the array methods of the two Whittington laws return.
+- Reading B: a vector with the values in linear order.
+- Modeled: neither. The specification is about one point.
+- Why: the code follows B: `size(compute_conductivity(TP_Conductivity(), ones(2, 2), fill(500.0, 2, 2)))`
+  is `(4,)`, because the method maps over `eachindex(T)`. For vectors the readings agree. Remedy: map over
+  `T` itself for `d = 0` and over `P` and `T` otherwise; code that relies on a vector would break.
+- Ruling: open
