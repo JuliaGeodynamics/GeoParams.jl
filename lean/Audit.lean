@@ -15,6 +15,9 @@ def standardAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]
 def exemptModules : List Name :=
   [`GeoParamsSpec, `GeoParamsSpec.Scalar, `GeoParamsSpec.Registry, `GeoParamsSpec.GoldenFormat]
 
+/-- Modules whose theorems are checked for axioms but not registered. -/
+def unregisteredModules : List Name := [`GeoParamsSpec.Composite]
+
 /-- For a statement `∀ xs, h₁ → … → hₙ → C`, the proposition `∃ xs, h₁ ∧ … ∧ hₙ`; `none`
 without hypotheses. Variables after the last hypothesis are omitted. -/
 def satisfiable? (type : Expr) : MetaM (Option Expr) :=
@@ -81,7 +84,8 @@ unsafe def audit : MetaM Unit := do
           failures := failures.push s!"{e.id}: {witness} must have type {← ppExpr w}"
       let status := if e.status == .refuted then "refuted" else "proven"
       rows := rows.push (e.id, s!"{e.id}\t{short}\t{status}\t{e.thm}\n")
-    if entries.isEmpty then IO.println s!"UNMIGRATED {short}"
+    if entries.isEmpty && !unregisteredModules.contains m then
+      failures := failures.push s!"{short}: registers no entries"
     for n in names do
       if (env.find? n) matches some (.thmInfo _) then
         unless registered.contains n || isPrivateName n || env.isProjectionFn n
