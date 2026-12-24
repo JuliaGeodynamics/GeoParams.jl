@@ -242,28 +242,32 @@ settled, add `(ruled: <decision>)` to its `Ruling` field. Do not delete items.
 
 - Julia: `src/Density/Density.jl`, call method of `BubbleFlow_Density`
 - Reading A: at the pressure of the call, as in `MeltDependent_Density`, `GasPyroclast_Density` and
-  `ThreePhase_Density`. Its loss is a bug.
+  `ThreePhase_Density`.
 - Reading B: at `P = 0`, so that only sub-laws without a pressure dependence are meaningful.
-- Modeled: B, in `bubbleFlow` and `mixtures-bubble-sublaw-pressure`. Tested in the testset
-  "BubbleFlow_Density evaluates its sub-laws at P = 0" of `test/test_Density.jl`.
-- Why: the code does B: the method takes `P` as a keyword and passes on `kwargs`, which no longer
-  holds it. A is the likely intent. With `ρgas = IdealGas_Density()` and `c0 = 0.05` at `T = 1200.0`,
-  the density is `0.0` at `P = 5e7` and `NaN` at `P = 5e8`. With `ρmelt = PT_Density(; ρ0 = 2200kg / m^3)`
-  it is `2138.8` at `P = 5e8`, where the melt has a density of `3238.8`. For a state with units, both
-  throw a `DimensionError`.
-  Remedies: call `compute_density(rho.ρmelt, (; P, kwargs...))` and the same for the gas, which
-  changes every result with a pressure-dependent sub-law; or keep B, which the docstring states.
-- Ruling: open
+- Modeled: A, in `bubbleFlow` and `mixtures-bubble-sublaw-state`
+- Why: under B an equation of state for the gas has no use: the ideal gas has no density at `P = 0`,
+  so the mixture is `0` below the cutoff and `NaN` above it. With `c0 = 0.05`,
+  `ρmelt = PT_Density(; ρ0 = 2200kg / m^3)`, `P = 5e8` and `T = 1200.0`, where all volatiles are
+  dissolved, A gives the density of the melt, `3238.8`, and B gives `2138.8`.
+- Ruling: (ruled: A. Both sub-laws receive the pressure of the call.)
 
-## Conduit densities: what does `get_α` of a mixture mean?
+## Density mixtures: what does `get_α` of a mixture mean?
 
 - Julia: `src/Density/Density.jl`, `get_α` of `MeltDependent_Density`, `BubbleFlow_Density` and
   `GasPyroclast_Density`
-- Reading A: the thermal expansivity `-(dρ/dT) / ρ` of the mixture.
+- Reading A: the thermal expansivity `-(dρ/dT) / ρ` of the mixture at fixed fractions. For the volume
+  fractions `ϕᵢ` of `MeltDependent_Density` and `GasPyroclast_Density` it is `Σ ϕᵢ ρᵢ αᵢ / ρ`, with
+  the weights that the density gives to `ρᵢ`. `BubbleFlow_Density` fixes mass fractions `xᵢ`, for
+  which it is `ρ Σ xᵢ αᵢ / ρᵢ`.
 - Reading B: an effective coefficient that applies the formula of the density to the coefficients.
 - Modeled: neither
-- Why: the code does B. For `δ = 0`, `β = 0.5` and `α = 3e-5` in both sub-laws, `get_α` of
-  `GasPyroclast_Density` returns `1.5e-5`, while the density falls with the temperature by the
-  relative rate `3e-5`. Remedy for A: weight the coefficients by the partial densities, which changes
-  the returned values.
+- Why: the code does B. Values at `P = 0` and the reference temperature, with `PT_Density` sub-laws:
+  - `GasPyroclast_Density` with `δ = 0`, `β = 0.5` and `α = 3e-5 / K` in both sub-laws: `get_α`
+    returns `1.5e-5`, A is `3.0e-5`.
+  - `MeltDependent_Density` with `ϕ = 0.5`, a solid of `2900 kg/m^3` and `1e-5 / K`, and a melt of
+    `2200 kg/m^3` and `5e-5 / K`: `get_α` returns `3.0e-5`, A is `2.725e-5`.
+  - `BubbleFlow_Density` with `c0 = 0.05`, a melt of `2200 kg/m^3` and `3e-5 / K`, and a gas of
+    `20 kg/m^3` and `1e-3 / K`: `get_α` returns `3.15e-5`, A is `8.57e-4`.
+
+  Remedies: return A, which changes the values of all three; or keep B and document it.
 - Ruling: open

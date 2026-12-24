@@ -5,7 +5,7 @@ src/CompositeRheologies/CompositeRheologies_print.jl	excluded: no constitutive l
 src/CompositeRheologies/CompositeRheology.jl	modeled	Composite; not modeled: Newton solve, volumetric strain rate, derivatives, harmonic averages
 src/CompositeRheologies/NonlinearIterations.jl	excluded: Newton iteration	
 src/CompositeRheologies/Parallel.jl	excluded: not yet modeled (WP3.11)	
-src/Computations.jl	modeled	Density.Mixtures; only compute_param_times_frac, the other helpers hold no constitutive law
+src/Computations.jl	modeled	Density.Mixtures; only compute_param_times_frac and compute_param for phase ratios, the other helpers hold no constitutive law
 src/ConstitutiveRelationships.jl	excluded: no constitutive law	
 src/CreepLaw/CreepLaw.jl	modeled	Composite, CreepLaw.Diffusion, CreepLaw.Dislocation, CreepLaw.GrainBoundarySliding, CreepLaw.Peierls, CreepLaw.VolumeBoundaryDiffusion; not modeled: ArrheniusType, PowerlawViscous (WP3.1), CorrectionFactor (WP4.2)
 src/CreepLaw/CustomRheology.jl	excluded: no constitutive law	the user supplies the law

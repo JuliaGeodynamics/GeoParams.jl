@@ -114,8 +114,9 @@ end
 ### src/Density/Density.jl => bubbleFlow, dissolved, cutoff, abs', Law
 @inline function (rho::BubbleFlow_Density)(; P = 0.0e0, kwargs...)
     Tc = precision_of(P)
-    ρmelt = compute_density(rho.ρmelt, kwargs)
-    ρgas = compute_density(rho.ρgas, kwargs)
+    args = (; P, kwargs...)
+    ρmelt = compute_density(rho.ρmelt, args)
+    ρgas = compute_density(rho.ρgas, args)
     @unpack_like P Tc c0, a = rho
 
     cutoff = c0^2 / a^2
@@ -177,7 +178,11 @@ end
     # Skip the gas EOS entirely when no gas is present: a zero-weighted term
     # must not depend on ρgas's domain restrictions (RedlichKwong_Density and
     # HalbachChatterjee_Density return NaN for P ≤ 0, IdealGas_Density for P = T = 0).
-    ρgas = iszero(ϕ_gas) ? zero(ρmelt) : compute_density(rho.ρgas, kwargs)
+    # The typed zero gives both branches one type when P or T is a dual number.
+    args = values(kwargs)
+    Tc = precision_of(ρmelt)
+    ρ0 = zero(ρmelt) * convert_precision(Tc, one(get(args, :P, 0))) * convert_precision(Tc, one(get(args, :T, 0)))
+    ρgas = iszero(ϕ_gas) ? ρ0 : compute_density(rho.ρgas, kwargs) + ρ0
     ϕ_m = 1 - ϕ_x - ϕ_gas
     return @muladd ϕ_m * ρmelt + ϕ_gas * ρgas + ϕ_x * ρsolid
 end
@@ -200,8 +205,22 @@ end
     ) where {F <: Function, N}
     # Unrolled dot product
     return quote
-        val = zero($(eltype(PhaseRatios)))
-        Base.Cartesian.@nexprs $N i -> val += @inbounds PhaseRatios[i] * fn(MatParam[i], argsi)
+        # Starting from the first phase gives the sum its unit.
+        val = PhaseRatios[1] * fn(MatParam[1], argsi)
+        Base.Cartesian.@nexprs $(N - 1) i -> val += PhaseRatios[i + 1] * fn(MatParam[i + 1], argsi)
         return val
+    end
+end
+
+### src/Computations.jl => phaseAverage
+@generated function compute_param(
+        fn::F, MatParam::NTuple{N, AbstractMaterialParamsStruct}, phase_ratios::Union{SVector{N}, NTuple{N}}, args::Vararg{Any, NA}
+    ) where {F <: Function, N, NA}
+    return quote
+        Base.@_inline_meta
+        # Starting from the first phase gives the sum its unit.
+        x = fn(MatParam[1], args...) * phase_ratios[1]
+        Base.Cartesian.@nexprs $(N - 1) i -> x += fn(MatParam[i + 1], args...) * phase_ratios[i + 1]
+        return x
     end
 end

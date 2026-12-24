@@ -17,9 +17,10 @@ include("lean_golden/common.jl")
             BubbleFlow_Density(),
             BubbleFlow_Density(; c0 = 0.05),
             BubbleFlow_Density(; ρmelt = rock, ρgas = warm, c0 = 0.03, a = a(6.4e-6)),
-            BubbleFlow_Density(; ρmelt = liquid, ρgas = ρ(20.0), c0 = 1.0, a = a(3.2e-6)),
+            BubbleFlow_Density(; ρmelt = liquid, ρgas = ρ(20.0), c0 = 1.0, a = a(8.0e-5)),
             BubbleFlow_Density(; c0 = 0.05, a = a(0.0)),
             BubbleFlow_Density(; c0 = 0.0, a = a(0.0)),
+            BubbleFlow_Density(; ρmelt = rock, ρgas = gas, c0 = 0.05),
         ),
         (
             GasPyroclast_Density(),
@@ -44,6 +45,7 @@ include("lean_golden/common.jl")
             ratios = (x, y, law == 8 ? 1 - x - y : y)
             @test compute_density_ratio(ratios, phases, (; P, T)) ≈ value rtol = RTOL
             @test compute_density(phases, ratios, (; P, T)) ≈ value rtol = RTOL
+            @test ustrip(kg / m^3, compute_density_ratio(ratios, phases, (; P = P * Pa, T = T * K))) ≈ value rtol = RTOL
             @test compute_density_ratio(ratios, phases_nd, nd) * ρ_char ≈ value rtol = RTOL
             continue
         end
@@ -51,8 +53,6 @@ include("lean_golden/common.jl")
         fractions = law == 4 ? (; ϕ = x) : law == 7 ? (; ϕ_gas = x, ϕ_x = y) : (;)
         @test compute_density(p, (; P, T, fractions...)) ≈ value rtol = RTOL
         @test compute_density(nondimensionalize(p, CD), (; nd..., fractions...)) * ρ_char ≈ value rtol = RTOL
-        # BubbleFlow_Density passes no pressure to its sub-laws. Those that depend on it throw for states with units.
-        law == 5 && set in (3, 4) && continue
         @test ustrip(kg / m^3, compute_density(p, (; P = P * Pa, T = T * K, fractions...))) ≈ value rtol = RTOL
     end
 end

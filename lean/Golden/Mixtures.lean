@@ -27,9 +27,10 @@ def laws : List (Float × Float × (Float → Float → Float → Float → Floa
     (5.0, 1.0, fun P T _ _ => bubbleFlow (const 2200.0) (const 1.0) 0.0 4.1e-6 P T),
     (5.0, 2.0, fun P T _ _ => bubbleFlow (const 2200.0) (const 1.0) 0.05 4.1e-6 P T),
     (5.0, 3.0, fun P T _ _ => bubbleFlow rock warm 0.03 6.4e-6 P T),
-    (5.0, 4.0, fun P T _ _ => bubbleFlow liquid (const 20.0) 1.0 3.2e-6 P T),
+    (5.0, 4.0, fun P T _ _ => bubbleFlow liquid (const 20.0) 1.0 8e-5 P T),
     (5.0, 5.0, fun P T _ _ => bubbleFlow (const 2200.0) (const 1.0) 0.05 0.0 P T),
     (5.0, 6.0, fun P T _ _ => bubbleFlow (const 2200.0) (const 1.0) 0.0 0.0 P T),
+    (5.0, 7.0, fun P T _ _ => bubbleFlow rock gas 0.05 4.1e-6 P T),
     (6.0, 1.0, fun P T _ _ => gasPyroclast (const 2200.0) (const 1.0) 0.0 0.0 P T),
     (6.0, 2.0, fun P T _ _ => gasPyroclast liquid gas 0.4 0.3 P T),
     (6.0, 3.0, fun P T _ _ => gasPyroclast rock gas 0.0 1.0 P T),
@@ -55,9 +56,9 @@ def mixturesCSV : String :=
         else if law >= 7.0 then
           [(0.0, 0.0), (0.0, 0.4), (0.1, 0.0), (0.2, 0.3), (0.3, 0.7), (1.0, 0.0)]
         else [(0.0, 0.0)]
-      -- 2.197e7, 1.487e8 and 9.765625e10 Pa are next to the cutoffs of the sets 3, 2 and 4 of law 5
+      -- cutoffs of law 5: 2.1973e7 Pa in set 3, 1.4872e8 Pa in sets 2 and 7, 1.5625e8 Pa in set 4
       let pressures := if law == 5.0
-        then [-1e5, 0.0, 1.0, 1e5, 2.197e7, 2.198e7, 1e8, 1.487e8, 1.488e8, 9.76e10, 9.77e10]
+        then [-1e5, 0.0, 1.0, 1e5, 2.197e7, 2.198e7, 1e8, 1.487e8, 1.488e8, 1.562e8, 1.563e8, 1e9]
         else [1e5, 1e8, 1e9]
       for P in pressures do
         for T in [300.0, 1173.15, 1900.0] do
