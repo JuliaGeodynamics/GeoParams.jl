@@ -415,23 +415,33 @@ using GeoParams, ForwardDiff
 
     @testset "boundaries of the accepted parameters" begin
         below, above = prevfloat, nextfloat
-        @test Roscoe1952_Crystals(ϕ_max = above(0.0)).ϕ_max == above(0.0)
-        @test Roscoe1952_Crystals(ϕ_max = 1.0).ϕ_max == 1
-        for ϕ_max in (0.0, above(1.0), NaN)
-            @test_throws ArgumentError Roscoe1952_Crystals(; ϕ_max)
-        end
-        @test Roscoe1952_Crystals(n = above(0.0)).n == above(0.0)
-        @test Roscoe1952_Crystals(n = floatmax()).n == floatmax()
-        for n in (0.0, Inf, NaN)
-            @test_throws ArgumentError Roscoe1952_Crystals(; n)
+        packing, exponent = "ϕ_max must lie in (0, 1]", "n must be positive and finite"
+        @test Roscoe1952_Crystals().ϕ_max < 1
+        for F in (Float16, Float32, Float64)
+            Roscoe = Roscoe1952_Crystals{F}
+            for ϕ_max in (above(zero(F)), below(one(F)), one(F))
+                @test Roscoe(ϕ_max, 2).ϕ_max === Roscoe1952_Crystals(ϕ_max, F(2)).ϕ_max === ϕ_max
+            end
+            for ϕ_max in (below(zero(F)), zero(F), above(one(F)), F(NaN))
+                @test_throws packing Roscoe(ϕ_max, 2)
+                @test_throws packing Roscoe1952_Crystals(ϕ_max, F(2))
+            end
+            for n in (above(zero(F)), floatmax(F))
+                @test Roscoe(0.5, n).n === Roscoe1952_Crystals(F(0.5), n).n === n
+            end
+            for n in (below(zero(F)), zero(F), F(Inf), F(NaN))
+                @test_throws exponent Roscoe(0.5, n)
+                @test_throws exponent Roscoe1952_Crystals(F(0.5), n)
+            end
         end
 
-        # an infinite aspect ratio has maximum packing 0, which Roscoe1952_Crystals rejects
         for f in (Mueller2010_Crystals, Vona2011_Crystals)
-            @test 0 < f(aspect_ratio = 1.0).ϕ_max < 0.6
-            @test f(aspect_ratio = 1.0e6).ϕ_max > 0
+            @test f(aspect_ratio = 1.0).ϕ_max == 2 / (0.321 + 3.02)
+            for aspect_ratio in (above(1.0), 1.0e6, floatmax(Float32), floatmax())
+                @test 0 < f(; aspect_ratio).ϕ_max < 0.6
+            end
             for aspect_ratio in (below(1.0), Inf, NaN)
-                @test_throws ArgumentError f(; aspect_ratio)
+                @test_throws "aspect_ratio must be at least 1 and finite" f(; aspect_ratio)
             end
         end
 
@@ -440,34 +450,41 @@ using GeoParams, ForwardDiff
             @test Mader2013_Bubbles(Γ = x * J / m^2).Γ.val == x
             @test Vona2011_Crystals(0.5, 0.06, x / s).γ̇0.val == x
         end
-        for x in (0.0, Inf, NaN)
-            @test_throws ArgumentError Mader2013_Bubbles(r = x * m)
-            @test_throws ArgumentError Mader2013_Bubbles(Γ = x * J / m^2)
-            @test_throws ArgumentError Vona2011_Crystals(0.5, 0.06, x / s)
+        for x in (below(0.0), 0.0, Inf, NaN)
+            @test_throws "bubble radius r must be positive and finite" Mader2013_Bubbles(r = x * m)
+            @test_throws "surface tension Γ must be positive and finite" Mader2013_Bubbles(Γ = x * J / m^2)
+            @test_throws "shear rate γ̇0 must be positive and finite" Vona2011_Crystals(0.5, 0.06, x / s)
         end
 
-        @test Vona2011_Crystals(above(0.0), 0.06, 1 / s).ϕ_max == above(0.0)
-        @test Vona2011_Crystals(1.0, 0.06, 1 / s).ϕ_max == 1
-        for ϕ_max in (0.0, above(1.0), NaN)
-            @test_throws ArgumentError Vona2011_Crystals(ϕ_max, 0.06, 1 / s)
+        for ϕ_max in (above(0.0), below(1.0), 1.0)
+            @test Vona2011_Crystals(ϕ_max, 0.06, 1 / s).ϕ_max == ϕ_max
         end
-        @test Vona2011_Crystals(a = 0.0).a == 0
-        @test Vona2011_Crystals(a = floatmax()).a == floatmax()
+        for ϕ_max in (below(0.0), 0.0, above(1.0), NaN)
+            @test_throws packing Vona2011_Crystals(ϕ_max, 0.06, 1 / s)
+        end
+        for a in (0.0, above(0.0), floatmax())
+            @test Vona2011_Crystals(; a).a == a
+        end
         for a in (below(0.0), Inf, NaN)
-            @test_throws ArgumentError Vona2011_Crystals(; a)
+            @test_throws "a must be non-negative and finite" Vona2011_Crystals(; a)
         end
 
         # every relative viscosity but bubble laws for crystals, and shear-rate laws for bubbles
         lin = LinearViscous(η = 1.0e5Pa * s)
-        laws = (nothing, ER, IZ, Mader2013_Bubbles(), Vona2011_Crystals())
+        laws = (nothing, Roscoe1952_Crystals(), IZ, Mader2013_Bubbles(), Vona2011_Crystals())
         for crystals in laws, bubbles in laws
-            if crystals isa Mader2013_Bubbles || bubbles isa Vona2011_Crystals
-                @test_throws ArgumentError Suspension(lin; crystals, bubbles)
+            if crystals isa Mader2013_Bubbles
+                @test_throws "crystals cannot depend on the capillary number" Suspension(lin; crystals, bubbles)
+            elseif bubbles isa Vona2011_Crystals
+                @test_throws "rate-dependent bubbles must depend on the capillary number" Suspension(lin; crystals, bubbles)
             else
                 @test Suspension(lin; crystals, bubbles) isa Suspension
             end
         end
-        @test_throws ArgumentError Suspension(lin; bubbles = 0.6)
+        for f in (0.6, lin, Roscoe1952_Crystals)
+            @test_throws "must be relative viscosities or nothing" Suspension(lin; crystals = f)
+            @test_throws "must be relative viscosities or nothing" Suspension(lin; bubbles = f)
+        end
     end
 
     @testset "NaN outside the range of the volume fraction" begin
@@ -488,10 +505,10 @@ using GeoParams, ForwardDiff
             end
         end
 
-        # bubbles fill the fraction ϕ_gas / (1 - ϕ_x), so ϕ_gas may reach ϕ_max (1 - ϕ_x)
+        # bubbles fill the fraction ϕ_gas / (1 - ϕ_x), so ϕ_gas may reach ϕ_max (1 - ϕ_x), and 4 eps() more for ϕ_max = 1
         lin = LinearViscous(η = 1.0e5Pa * s)
         LM = Mader2013_Bubbles()
-        for crystals in (nothing, RC, V), (bubbles, gas_max) in ((nothing, 0.75), (IZ, 0.75), (LM, 0.75), (Roscoe1952_Crystals(ϕ_max = 0.5), 0.375))
+        for crystals in (nothing, RC, V), (bubbles, gas_max) in ((nothing, 0.75 + 4 * eps()), (IZ, 0.75 + 4 * eps()), (LM, 0.75 + 4 * eps()), (Roscoe1952_Crystals(ϕ_max = 0.5), 0.375))
             law = Suspension(lin; crystals, bubbles)
             constant = !(crystals === V || bubbles === LM)
             packing = isnothing(crystals) ? 1.0 : crystals.ϕ_max
@@ -502,7 +519,7 @@ using GeoParams, ForwardDiff
             end
             for (ϕ_x, ϕ_gas) in (
                     (0.25, prevfloat(0.0)), (0.25, nextfloat(gas_max)), (prevfloat(0.0), 0.0), (nextfloat(packing), 0.0),
-                    (1.0, 0.0), (1.0, 0.1), (1.0, -0.1),
+                    (1.0, 0.1), (1.0, nextfloat(4 * eps())), (1.0, -0.1),
                 )
                 constant && @test isnan(compute_relative_viscosity(law; ϕ_x, ϕ_gas))
                 @test isnan(compute_τII(law, 1.0; ϕ_x, ϕ_gas))
@@ -510,6 +527,22 @@ using GeoParams, ForwardDiff
                     @test isnan(compute_εII(law, t; ϕ_x, ϕ_gas))
                     @test isnan(dεII_dτII(law, t; ϕ_x, ϕ_gas))
                 end
+            end
+        end
+
+        # crystals with maximum packing 1 and no melt: ϕ_b is 0 without gas, 1 up to 4 eps() and NaN or infinite beyond
+        rv(law, ϕ_gas) = CR.relative_viscosity_and_slope(law, 1.0, 1.0, ϕ_gas, false)[1]
+        for crystals in (Roscoe1952_Crystals(ϕ_max = 1), Vona2011_Crystals(1, 0.06, 1 / s)), (bubbles, gas_max) in ((nothing, 4 * eps()), (IZ, 4 * eps()), (LM, 4 * eps()), (Roscoe1952_Crystals(ϕ_max = 0.5), 0.0))
+            law = Suspension(lin; crystals, bubbles)
+            for ϕ_gas in (0.0, gas_max), t in (-1.0e5, 0.0, 1.0e5)
+                @test rv(law, ϕ_gas) == Inf
+                @test iszero(compute_εII(law, t; ϕ_x = 1.0, ϕ_gas))
+                @test iszero(dεII_dτII(law, t; ϕ_x = 1.0, ϕ_gas))
+            end
+            for ϕ_gas in (prevfloat(0.0), nextfloat(gas_max)), t in (-1.0e5, 0.0, 1.0e5)
+                @test isnan(rv(law, ϕ_gas))
+                @test isnan(compute_εII(law, t; ϕ_x = 1.0, ϕ_gas))
+                @test isnan(dεII_dτII(law, t; ϕ_x = 1.0, ϕ_gas))
             end
         end
     end

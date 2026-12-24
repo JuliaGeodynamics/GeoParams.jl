@@ -8,6 +8,7 @@ Quoted in CreepLaw.Suspension.txt, all from src/CreepLaw/Suspension.jl:
 - rangeEnd, inRange, lawη?: compute_relative_viscosity and relative_viscosity_and_slope of each law
 - rangeEnd, inRange, lawFluidity?: relative_fluidity of each law
 - bubbleη?: bubble_viscosity_and_slope
+- bubbleFraction?: bubble_fraction
 - ηr?: relative_viscosity_and_slope and compute_relative_viscosity of Suspension
 - fluidity?: relative_fluidity of Suspension
 - εII?, dεII?: compute_εII and dεII_dτII of Suspension and RateDependentSuspension, is_rate_free

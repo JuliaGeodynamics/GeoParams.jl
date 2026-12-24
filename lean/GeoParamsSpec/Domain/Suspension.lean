@@ -12,20 +12,24 @@ those of `CreepLaw/Suspension.lean`.
 Modules under `Domain/` state such facts in one vocabulary:
 
 * *Accepted, rejected.* `<Constructor>Accepts … : Prop` transcribes the guards of a constructor,
-  those of the constructors it calls included. Julia throws an `ArgumentError` exactly if it is
-  false. The `isfinite` guards hold for every real number, so only the Julia tests cover them.
-* *`NaN`.* An evaluator `f? … : Option α` returns `none` where Julia returns `NaN` and `some v`
-  where it returns `v`. Its guards are those of Julia, and a `none` in any factor makes the result
-  `none`.
-  A division by zero that Julia turns into `NaN` needs its own guard, because `x / 0 = 0` in `ℝ`.
-  `Inf` has no counterpart in `ℝ`: a theorem about a `some` value excludes the points where Julia
-  returns it.
-* *Entries.* Accepted parameters satisfy the hypotheses of the theorems of the law module; the
-  `none` range is the documented one, stated in the arguments of the public call; `some` values have
-  the documented property. A guard that only repeats the documented range is not an entry.
+  those of the constructors it calls included. For finite arguments, Julia throws an
+  `ArgumentError` exactly if it is false. The `isfinite` guards hold for every real number, so only
+  the Julia tests cover them.
+* *`NaN`.* An evaluator `f? … : Option α` returns `none` where Julia, for finite arguments, returns
+  `NaN`, and `some v` where it returns `v`. Its guards are those of Julia, and a `none` in any
+  factor makes the result `none`. A division by zero that Julia turns into `NaN` needs its own
+  guard, because `x / 0 = 0` in `ℝ`. `Inf` has no counterpart in `ℝ`: a theorem about a `some` value
+  excludes the points where Julia returns it, and the docstring of the evaluator names the points
+  where `0 * Inf` or `Inf / Inf` occurs, which it does not model.
+* *Entries.* Accepted parameters satisfy the hypothesis of the theorems of the law module that
+  concerns the parameters; the `none` range is the documented one, stated in the arguments of the
+  public call, and decided at every endpoint; `some` values have the documented property. A guard
+  that only repeats the documented range is not an entry.
 * *Pins.* A block that the pin file of the law module quotes is not repeated; the text before the
   first block of this module's pin file lists which definitions rely on it.
-* *Tests.* Each guard has a Julia test just inside, at, and just outside its boundary.
+* *Tests.* Each guard has a Julia test just inside, at, and just outside its boundary, which matches
+  the message of the error. Golden vectors compare the evaluators with Julia at the boundaries, with
+  `none` written as `NaN`.
 -/
 
 @[expose] public section
@@ -57,26 +61,32 @@ def lawFluidity? (f : Law α) (ϕ : α) : Option α := if inRange f ϕ then some
 def bubbleη? (g : Law α) (m : Melt α) (ε ϕ : α) : Option α :=
   if inRange g ϕ then some (bubbleη g m ε ϕ) else none
 
+/-- `bubble_fraction(ϕ_x, ϕ_gas)`. At `ϕ_x = 1` it is 0 without gas and 1 up to the allowance;
+otherwise Julia divides by zero there, and no range check accepts the infinite quotient. -/
+def bubbleFraction? (ϕx ϕg : α) : Option α :=
+  if isZero (1 - ϕx) && !(le 0 ϕg && le ϕg allowance) then none else some (bubbleFraction ϕx ϕg)
+
 /-- First result of `relative_viscosity_and_slope(::Suspension, ε, ϕ_x, ϕ_gas, slope)`, which is
 `compute_relative_viscosity(::Suspension; ϕ_x, ϕ_gas)` for laws that do not depend on the strain
-rate. At `ϕ_x = 1` Julia divides `ϕ_gas` by zero, and no range check accepts the `Inf` or `NaN`. -/
+rate. Not modeled are crystals at maximum packing together with `Mader2013_Bubbles`, whose capillary
+number is then infinite or, at zero strain rate, `NaN`; and `Vona2011_Crystals` and bubbles both at
+maximum packing, which gives `0 * Inf` at high strain rates. -/
 def ηr? (c g : Law α) (m : Melt α) (ε ϕx ϕg : α) : Option α :=
-  if isZero (1 - ϕx) then none
-  else
-    (lawη? c ϕx (2 * ε)).bind fun ηx =>
-      (bubbleη? g m (sqrt (ηx / (1 - ϕx)) * ε) (ϕg / (1 - ϕx))).map fun ηg => ηx * ηg
+  (lawη? c ϕx (2 * ε)).bind fun ηx => (bubbleFraction? ϕx ϕg).bind fun ϕb =>
+    (bubbleη? g m (bubbleRate ηx ε ϕx) ϕb).map fun ηg => ηx * ηg
 
-/-- `relative_fluidity(::Suspension, Tc, ϕ_x, ϕ_gas)`, with the guard of `ηr?` at `ϕ_x = 1`. -/
+/-- `relative_fluidity(::Suspension, Tc, ϕ_x, ϕ_gas)` -/
 def fluidity? (c g : Law α) (ϕx ϕg : α) : Option α :=
-  if isZero (1 - ϕx) then none
-  else (lawFluidity? c ϕx).bind fun φx => (lawFluidity? g (ϕg / (1 - ϕx))).map fun φg => φx * φg
+  (lawFluidity? c ϕx).bind fun φx => (bubbleFraction? ϕx ϕg).bind fun ϕb =>
+    (lawFluidity? g ϕb).map fun φg => φx * φg
 
 /-- `compute_εII(::Suspension, τ; ϕ_x, ϕ_gas)`. For laws that depend on the strain rate this holds
 where the fluidity is `NaN` or zero, or the stress is zero; elsewhere Julia iterates. -/
 def εII? (c g : Law α) (m : Melt α) (τ ϕx ϕg : α) : Option α :=
   (fluidity? c g ϕx ϕg).map fun φ => m.εII τ * φ
 
-/-- `dεII_dτII(::Suspension, τ; ϕ_x, ϕ_gas)`, with the restriction of `εII?`. -/
+/-- `dεII_dτII(::Suspension, τ; ϕ_x, ϕ_gas)`, with the restriction of `εII?`. Not modeled is
+maximum packing at `τ = 0`, where a melt law with an infinite derivative gives `Inf * 0`. -/
 def dεII? (c g : Law α) (m : Melt α) (τ ϕx ϕg : α) : Option α :=
   (fluidity? c g ϕx ϕg).map fun φ => m.dεII τ * φ
 
@@ -126,10 +136,10 @@ they are one of these is the first guard of the constructor. -/
 def SuspensionAccepts (c g : Law ℝ) : Prop :=
   (Constructed c ∧ Constructed g) ∧ ¬IsCapillary c ∧ ¬(IsRateDependent g ∧ ¬IsCapillary g)
 
-/-- "`aspect_ratio` must be at least 1" and "`a` must be non-negative" are the only conditions of
-the keyword constructors `Mueller2010_Crystals` and `Vona2011_Crystals`: the packing fraction
-computed from the aspect ratio always passes the check `0 < ϕ_max ≤ 1` of the constructor they
-call. -/
+/-- "`aspect_ratio` must be at least 1 and finite" and "`a` must be non-negative and finite" are
+the only conditions of the keyword constructors `Mueller2010_Crystals` and `Vona2011_Crystals`: the
+packing fraction computed from a finite aspect ratio always passes the check `0 < ϕ_max ≤ 1` of the
+constructor they call. -/
 theorem keyword_accepts_iff (rp a : ℝ) :
     (MuellerAccepts rp ↔ 1 ≤ rp) ∧ (VonaKeywordAccepts rp a ↔ 1 ≤ rp ∧ 0 ≤ a) := by
   have h : MuellerAccepts rp ↔ 1 ≤ rp := by
@@ -163,52 +173,149 @@ theorem SuspensionAccepts.bubbles {c g : Law ℝ} (h : SuspensionAccepts c g) :
 
 /-- The volume fractions of a suspension inside the range of its laws: "`η_r` is `NaN` outside
 `0 ≤ ϕ_x ≤ ϕ_max`", and the same for the gas fraction `ϕ_b = ϕ_gas / (1 - ϕ_x)` of the bubbly melt,
-written as a bound on `ϕ_gas`. It exists only for `ϕ_x < 1`. -/
+written as a bound on `ϕ_gas`. "A sum up to `1 + 4ϵ` counts as `ϕ_b = 1`", which is in the range of
+bubbles with maximum packing 1. -/
 structure InRange (c g : Law ℝ) (ϕx ϕg : ℝ) : Prop where
   ϕx_nonneg : 0 ≤ ϕx
   ϕx_le : ϕx ≤ c.packing
-  ϕx_lt_one : ϕx < 1
   ϕg_nonneg : 0 ≤ ϕg
-  ϕg_le : ϕg ≤ g.packing * (1 - ϕx)
+  ϕg_le : ϕg ≤ g.packing * (1 - ϕx) ∨ g.packing = 1 ∧ ϕx + ϕg ≤ 1 + allowance
 
 theorem inRange_iff (f : Law ℝ) (ϕ : ℝ) : inRange f ϕ = true ↔ 0 ≤ ϕ ∧ ϕ ≤ f.packing := by
   cases f <;> simp [inRange, rangeEnd, Law.packing]
 
-theorem inRange_both_iff {c g : Law ℝ} (hc : c.Valid) (ϕx ϕg : ℝ) :
-    InRange c g ϕx ϕg ↔
-      1 - ϕx ≠ 0 ∧ inRange c ϕx = true ∧ inRange g (ϕg / (1 - ϕx)) = true := by
+theorem packing_pos {f : Law ℝ} (hf : f.Valid) : 0 < f.packing := by
+  cases f <;> simp only [Law.packing, Law.Valid] at * <;> first | exact one_pos | exact hf.1
+
+theorem allowance_pos : (0 : ℝ) < allowance := by unfold allowance; positivity
+
+theorem bubbleFraction?_eq (ϕx ϕg : ℝ) : bubbleFraction? ϕx ϕg =
+    if 1 - ϕx = 0 ∧ ¬(0 ≤ ϕg ∧ ϕg ≤ allowance) then none else some (bubbleFraction ϕx ϕg) := by
+  simp [bubbleFraction?, imp_iff_not_or]
+
+theorem inRange_both_iff {c g : Law ℝ} (hc : c.Valid) (hg : g.Valid) (ϕx ϕg : ℝ) :
+    InRange c g ϕx ϕg ↔ inRange c ϕx = true ∧ ¬(1 - ϕx = 0 ∧ ¬(0 ≤ ϕg ∧ ϕg ≤ allowance)) ∧
+      inRange g (bubbleFraction ϕx ϕg) = true := by
   have hp := Law.packing_le_one hc
+  have hq := Law.packing_le_one hg
+  have hq0 := packing_pos hg
+  have hA := allowance_pos
   rw [inRange_iff, inRange_iff]
+  have key : 0 ≤ ϕx → ϕx ≤ c.packing →
+      ((0 ≤ ϕg ∧ (ϕg ≤ g.packing * (1 - ϕx) ∨ g.packing = 1 ∧ ϕx + ϕg ≤ 1 + allowance)) ↔
+        ¬(1 - ϕx = 0 ∧ ¬(0 ≤ ϕg ∧ ϕg ≤ allowance)) ∧
+          0 ≤ bubbleFraction ϕx ϕg ∧ bubbleFraction ϕx ϕg ≤ g.packing) := by
+    intro _ h2
+    rcases (show 0 ≤ 1 - ϕx by linarith).eq_or_lt with hm | hm
+    · have hx : ϕx = 1 := by linarith
+      subst hx
+      rcases eq_or_ne ϕg 0 with rfl | h0
+      · simp [bubbleFraction, hq0.le, hA.le]
+      · by_cases hb : 0 ≤ ϕg ∧ ϕg ≤ allowance
+        · have : 0 < ϕg := lt_of_le_of_ne hb.1 (Ne.symm h0)
+          have hv : bubbleFraction 1 ϕg = 1 := by simp [bubbleFraction, h0, this, hb.2]
+          rw [hv]
+          constructor
+          · rintro ⟨-, h | h⟩
+            · simp only [sub_self, mul_zero] at h; linarith
+            · exact ⟨fun h' => h'.2 hb, zero_le_one, h.1.ge⟩
+          · rintro ⟨-, -, h⟩
+            exact ⟨hb.1, Or.inr ⟨le_antisymm hq h, by linarith [hb.2]⟩⟩
+        · constructor
+          · rintro ⟨h, h' | h'⟩
+            · simp only [sub_self, mul_zero] at h'
+              exact absurd (le_antisymm h' h) h0
+            · exact absurd ⟨h, by linarith [h'.2]⟩ hb
+          · rintro ⟨h, -⟩; exact absurd ⟨sub_self 1, hb⟩ h
+    · by_cases h : 1 - ϕx < ϕg ∧ ϕg ≤ 1 - ϕx + allowance
+      · have hv : bubbleFraction ϕx ϕg = 1 := by
+          simp [bubbleFraction, hm.ne', hm.le, h.1, h.2]
+        rw [hv]
+        constructor
+        · rintro ⟨-, h' | h'⟩
+          · nlinarith [h.1]
+          · exact ⟨fun h => hm.ne' h.1, zero_le_one, h'.1.ge⟩
+        · rintro ⟨-, -, h'⟩
+          exact ⟨by linarith [h.1], Or.inr ⟨le_antisymm hq h', by linarith [h.2]⟩⟩
+      · have hv : bubbleFraction ϕx ϕg = ϕg / (1 - ϕx) := by
+          simp only [bubbleFraction, isZero_real, hm.ne', decide_false, Bool.false_and,
+            Bool.false_eq_true, ite_false, le_real, lt_real, hm.le, decide_true, Bool.true_and,
+            Bool.and_eq_true, decide_eq_true_eq, h]
+        rw [hv, div_le_iff₀ hm]
+        constructor
+        · rintro ⟨h0, h' | h'⟩
+          · exact ⟨fun h => hm.ne' h.1, div_nonneg h0 hm.le, h'⟩
+          · refine ⟨fun h => hm.ne' h.1, div_nonneg h0 hm.le, ?_⟩
+            rw [h'.1, one_mul]
+            by_contra hlt
+            exact h ⟨not_le.1 hlt, by linarith [h'.2]⟩
+        · rintro ⟨-, h0, h'⟩
+          exact ⟨by simpa [hm.ne'] using mul_nonneg h0 hm.le, Or.inl h'⟩
   constructor
-  · rintro ⟨h1, h2, h3, h4, h5⟩
-    have h : 0 < 1 - ϕx := by linarith
-    exact ⟨h.ne', ⟨h1, h2⟩, div_nonneg h4 h.le, (div_le_iff₀ h).2 h5⟩
-  · rintro ⟨h0, ⟨h1, h2⟩, h4, h5⟩
-    have h : 0 < 1 - ϕx := lt_of_le_of_ne (by linarith) (Ne.symm h0)
-    exact ⟨h1, h2, by linarith, by simpa [h.ne'] using mul_nonneg h4 h.le, (div_le_iff₀ h).1 h5⟩
+  · rintro ⟨h1, h2, h3, h4⟩
+    exact ⟨⟨h1, h2⟩, (key h1 h2).1 ⟨h3, h4⟩⟩
+  · rintro ⟨⟨h1, h2⟩, h⟩
+    have := (key h1 h2).2 h
+    exact ⟨h1, h2, this.1, this.2⟩
 
-theorem fluidity?_eq {c g : Law ℝ} (hc : c.Valid) (ϕx ϕg : ℝ) [Decidable (InRange c g ϕx ϕg)] :
+theorem fluidity?_eq {c g : Law ℝ} (hc : c.Valid) (hg : g.Valid) (ϕx ϕg : ℝ)
+    [Decidable (InRange c g ϕx ϕg)] :
     fluidity? c g ϕx ϕg = if InRange c g ϕx ϕg then some (fluidity c g ϕx ϕg) else none := by
-  simp only [inRange_both_iff hc, fluidity?, lawFluidity?, fluidity, isZero_real]
-  by_cases h0 : 1 - ϕx = 0 <;> by_cases h1 : inRange c ϕx = true <;>
-    by_cases h2 : inRange g (ϕg / (1 - ϕx)) = true <;> simp [h0, h1, h2]
+  have hi := inRange_both_iff hc hg ϕx ϕg
+  have hb := bubbleFraction?_eq ϕx ϕg
+  by_cases h0 : 1 - ϕx = 0 ∧ ¬(0 ≤ ϕg ∧ ϕg ≤ allowance)
+  · rw [ite_eq_left h0] at hb
+    rw [ite_eq_right fun hr => (hi.1 hr).2.1 h0]
+    simp [fluidity?, lawFluidity?, hb]
+  · rw [ite_eq_right h0] at hb
+    by_cases h1 : inRange c ϕx = true <;>
+      by_cases h2 : inRange g (bubbleFraction ϕx ϕg) = true
+    · rw [ite_eq_left (hi.2 ⟨h1, h0, h2⟩)]; simp [fluidity?, lawFluidity?, fluidity, hb, h1, h2]
+    all_goals
+      rw [ite_eq_right fun hr => by simp_all]
+      simp [fluidity?, lawFluidity?, hb, h1, h2]
 
-theorem ηr?_eq {c g : Law ℝ} (hc : c.Valid) (m : Melt ℝ) (ε ϕx ϕg : ℝ)
+theorem ηr?_eq {c g : Law ℝ} (hc : c.Valid) (hg : g.Valid) (m : Melt ℝ) (ε ϕx ϕg : ℝ)
     [Decidable (InRange c g ϕx ϕg)] :
     ηr? c g m ε ϕx ϕg = if InRange c g ϕx ϕg then some (ηr c g m ε ϕx ϕg) else none := by
-  simp only [inRange_both_iff hc, ηr?, lawη?, bubbleη?, ηr, isZero_real]
-  by_cases h0 : 1 - ϕx = 0 <;> by_cases h1 : inRange c ϕx = true <;>
-    by_cases h2 : inRange g (ϕg / (1 - ϕx)) = true <;> simp [h0, h1, h2]
+  have hi := inRange_both_iff hc hg ϕx ϕg
+  have hb := bubbleFraction?_eq ϕx ϕg
+  by_cases h0 : 1 - ϕx = 0 ∧ ¬(0 ≤ ϕg ∧ ϕg ≤ allowance)
+  · rw [ite_eq_left h0] at hb
+    rw [ite_eq_right fun hr => (hi.1 hr).2.1 h0]
+    simp [ηr?, lawη?, bubbleη?, hb]
+  · rw [ite_eq_right h0] at hb
+    by_cases h1 : inRange c ϕx = true <;>
+      by_cases h2 : inRange g (bubbleFraction ϕx ϕg) = true
+    · rw [ite_eq_left (hi.2 ⟨h1, h0, h2⟩)]; simp [ηr?, lawη?, bubbleη?, ηr, hb, h1, h2]
+    all_goals
+      rw [ite_eq_right fun hr => by simp_all]
+      simp [ηr?, lawη?, bubbleη?, hb, h1, h2]
 
-/-- Accepted parameters and volume fractions in the range, below maximum packing, are the hypothesis
-`Admissible` of the theorems about `Suspension`: those theorems need no condition on the parameters
-that the constructors do not check. -/
+/-- Relative viscosities that the constructor accepts and volume fractions in their range, with
+neither phase at the end of its range, satisfy `Admissible`, the hypothesis on the laws and the
+fractions that the theorems about `Suspension` share. Hypotheses of those theorems on the
+melt law, the strain rate or the flow index of `Vona2011_Crystals` are separate; no constructor
+checks them. -/
 theorem accepted_admissible {c g : Law ℝ} (h : SuspensionAccepts c g) {ϕx ϕg : ℝ}
-    (hr : InRange c g ϕx ϕg) (hx : ϕx ≠ c.packing) (hb : ϕg / (1 - ϕx) ≠ g.packing) :
+    (hr : InRange c g ϕx ϕg) (hx : ϕx ≠ c.packing) (hb : bubbleFraction ϕx ϕg ≠ g.packing) :
     Admissible c g ϕx ϕg := by
-  have h1 : 0 < 1 - ϕx := by linarith [hr.ϕx_lt_one]
-  exact ⟨h.crystals, h.bubbles, hr.ϕx_nonneg, lt_of_le_of_ne hr.ϕx_le hx, hr.ϕg_nonneg,
-    lt_of_le_of_ne ((div_le_iff₀ h1).2 hr.ϕg_le) hb⟩
+  have hx1 : ϕx < c.packing := lt_of_le_of_ne hr.ϕx_le hx
+  have h1 : 0 < 1 - ϕx := by linarith [Law.packing_le_one h.crystals.1]
+  have hq := Law.packing_le_one h.bubbles.1
+  obtain ⟨-, -, h3⟩ := (inRange_both_iff h.crystals.1 h.bubbles.1 ϕx ϕg).1 hr
+  have hlt := lt_of_le_of_ne ((inRange_iff _ _).1 h3).2 hb
+  have hle : ϕg / (1 - ϕx) ≤ 1 := by
+    rw [div_le_one h1]
+    rcases hr.ϕg_le with h' | ⟨h', h''⟩
+    · nlinarith
+    · by_contra hc
+      have hv : bubbleFraction ϕx ϕg = 1 := by
+        simp [bubbleFraction, h1.ne', h1.le, not_le.1 hc,
+          show ϕg ≤ 1 - ϕx + allowance by linarith]
+      exact hb (hv.trans h'.symm)
+  rw [bubbleFraction_of_le (by linarith) hle] at hlt
+  exact ⟨h.crystals, h.bubbles, hr.ϕx_nonneg, hx1, hr.ϕg_nonneg, hlt⟩
 
 theorem accepts_example : SuspensionAccepts (.vona 0.4 0.06 1) (.mader 1e-4 0.3) :=
   ⟨⟨.vona (by norm_num [VonaAccepts]), .mader (by norm_num [MaderAccepts])⟩, id,
@@ -218,38 +325,49 @@ theorem accepts_example_const : SuspensionAccepts (.roscoe 0.6 2.5) .ishiiZuber 
   ⟨⟨.roscoe (by norm_num [RoscoeAccepts]), .ishiiZuber⟩, id, fun h => h.1⟩
 
 theorem accepted_admissible_witness : ∃ c g : Law ℝ, SuspensionAccepts c g ∧ ∃ ϕx ϕg : ℝ,
-    InRange c g ϕx ϕg ∧ ϕx ≠ c.packing ∧ ϕg / (1 - ϕx) ≠ g.packing :=
+    InRange c g ϕx ϕg ∧ ϕx ≠ c.packing ∧ bubbleFraction ϕx ϕg ≠ g.packing :=
   ⟨_, _, accepts_example, 0.2, 0.1, by constructor <;> norm_num [Law.packing],
-    by norm_num [Law.packing], by norm_num [Law.packing]⟩
+    by norm_num [Law.packing], by
+      rw [bubbleFraction_of_le (by norm_num) (by norm_num)]; norm_num [Law.packing]⟩
 
 /-- "[`compute_εII`] returns `NaN` for volume fractions outside their range", as does
-`dεII_dτII`, for every suspension that the constructor accepts. Inside the range, maximum packing
-included, it does not, for laws that do not depend on the strain rate. In terms of the fractions
-passed by the caller the range is `0 ≤ ϕ_x ≤ ϕ_max`, `ϕ_x < 1` and
-`0 ≤ ϕ_gas ≤ ϕ_max,g (1 - ϕ_x)`, with `ϕ_max,g = 1` for all bubble laws but
-`Roscoe1952_Crystals`. -/
+`dεII_dτII`, for every suspension that the constructor accepts. In terms of the fractions passed by
+the caller the range is `0 ≤ ϕ_x ≤ ϕ_max` and `0 ≤ ϕ_gas ≤ ϕ_max,g (1 - ϕ_x)`, or
+`ϕ_x + ϕ_gas ≤ 1 + 4ϵ` for bubbles with `ϕ_max,g = 1`, which are all but `Roscoe1952_Crystals`. Both
+ends of both ranges belong to it: inside, the results are not `NaN` for laws that do not depend on
+the strain rate, and for all laws at maximum packing, where the fluidity is zero. Excluded are laws
+that depend on the strain rate below maximum packing, where Julia iterates, and `dεII_dτII` at
+maximum packing and `τ = 0`, which is `NaN` for a melt law with an infinite derivative there. -/
 theorem εII_nan_range {c g : Law ℝ} (h : SuspensionAccepts c g) (m : Melt ℝ) (τ ϕx ϕg : ℝ) :
     (¬InRange c g ϕx ϕg → εII? c g m τ ϕx ϕg = none ∧ dεII? c g m τ ϕx ϕg = none) ∧
-      (c.RateIndependent → g.RateIndependent → InRange c g ϕx ϕg →
+      (InRange c g ϕx ϕg → (c.RateIndependent ∧ g.RateIndependent) ∨ fluidity c g ϕx ϕg = 0 →
         εII? c g m τ ϕx ϕg = some (εII c g m τ ϕx ϕg) ∧
-          dεII? c g m τ ϕx ϕg = some (dεII_dτII c g m τ ϕx ϕg)) := by
+          (τ ≠ 0 ∨ fluidity c g ϕx ϕg ≠ 0 →
+            dεII? c g m τ ϕx ϕg = some (dεII_dτII c g m τ ϕx ϕg))) := by
   classical
-  simp only [εII?, dεII?, fluidity?_eq h.crystals.1]
-  exact ⟨fun hr => by simp [hr], fun _ _ hr => by simp [hr, εII, dεII_dτII]⟩
+  simp only [εII?, dεII?, fluidity?_eq h.crystals.1 h.bubbles.1]
+  exact ⟨fun hr => by simp [hr], fun hr _ => by simp [hr, εII, dεII_dτII]⟩
 
 theorem εII_nan_range_witness : ∃ c g : Law ℝ, SuspensionAccepts c g := ⟨_, _, accepts_example⟩
 
 /-- "`η_r` [...] is `NaN` outside `0 ≤ ϕ_x ≤ ϕ_max`", and for the bubbles outside the same range of
 `ϕ_b = ϕ_gas / (1 - ϕ_x)`: the relative viscosity of a suspension is `NaN` if either fraction is
-outside, for every suspension that the constructor accepts and at every strain rate. Inside the
-range and below maximum packing it is a positive number. -/
+outside, for every suspension that the constructor accepts and at every strain rate. For laws that
+do not depend on the strain rate it is `NaN` nowhere else: at maximum packing it is infinite, not
+`NaN`. For the other laws it is not `NaN` in the range if the crystals are below maximum packing, or
+if the bubbles are and do not depend on the strain rate; the remaining points are those that `ηr?`
+does not model. With both phases below maximum packing it is a positive number. -/
 theorem ηr_nan_range {c g : Law ℝ} (h : SuspensionAccepts c g) (m : Melt ℝ) (ε ϕx ϕg : ℝ) :
     (¬InRange c g ϕx ϕg → ηr? c g m ε ϕx ϕg = none) ∧
-      (InRange c g ϕx ϕg → ϕx ≠ c.packing → ϕg / (1 - ϕx) ≠ g.packing →
+      (InRange c g ϕx ϕg →
+        (c.RateIndependent ∧ g.RateIndependent) ∨ (c = .none ∨ ϕx ≠ c.packing) ∨
+          (g.RateIndependent ∧ bubbleFraction ϕx ϕg ≠ g.packing) →
+        ηr? c g m ε ϕx ϕg ≠ none) ∧
+      (InRange c g ϕx ϕg → ϕx ≠ c.packing → bubbleFraction ϕx ϕg ≠ g.packing →
         ∃ v, 0 < v ∧ ηr? c g m ε ϕx ϕg = some v) := by
   classical
-  rw [ηr?_eq h.crystals.1]
-  exact ⟨fun hr => by simp [hr],
+  rw [ηr?_eq h.crystals.1 h.bubbles.1]
+  exact ⟨fun hr => by simp [hr], fun hr _ => by simp [hr],
     fun hr hx hb => ⟨_, (accepted_admissible h hr hx hb).ηr_pos m ε, by simp [hr]⟩⟩
 
 theorem ηr_nan_range_witness : ∃ c g : Law ℝ, SuspensionAccepts c g := ⟨_, _, accepts_example⟩
@@ -276,11 +394,11 @@ theorem εII_some_le {c g : Law ℝ} (h : SuspensionAccepts c g) (hc : c.RateInd
     (he : εII? c g m τ ϕx ϕg = some e) : 0 ≤ e ∧ e ≤ m.εII τ := by
   classical
   by_cases hr : InRange c g ϕx ϕg
-  · obtain ⟨-, hx, hb⟩ := (inRange_both_iff h.crystals.1 ϕx ϕg).1 hr
+  · obtain ⟨hx, -, hb⟩ := (inRange_both_iff h.crystals.1 h.bubbles.1 ϕx ϕg).1 hr
     rw [inRange_iff] at hx hb
     have h1 := fluidity_mem h.crystals.1 hc hx.1 hx.2
     have h2 := fluidity_mem h.bubbles.1 hg hb.1 hb.2
-    rw [((εII_nan_range h m τ ϕx ϕg).2 hc hg hr).1, Option.some.injEq] at he
+    rw [((εII_nan_range h m τ ϕx ϕg).2 hr (Or.inl ⟨hc, hg⟩)).1, Option.some.injEq] at he
     rw [← he, εII, fluidity]
     exact ⟨mul_nonneg hm (mul_nonneg h1.1 h2.1),
       mul_le_of_le_one_right hm ((mul_le_of_le_one_right h1.1 h2.2).trans h1.2)⟩
@@ -292,8 +410,8 @@ theorem εII_some_le_witness : ∃ c g : Law ℝ, SuspensionAccepts c g ∧ c.Ra
       εII? c g m τ ϕx ϕg = some e :=
   ⟨_, _, accepts_example_const, trivial, trivial, newtonian 1, 1, 0.3, 0.2, _,
     by norm_num [newtonian],
-    ((εII_nan_range accepts_example_const _ _ _ _).2 trivial trivial
-      (by constructor <;> norm_num [Law.packing])).1⟩
+    ((εII_nan_range accepts_example_const _ _ _ _).2
+      (by constructor <;> norm_num [Law.packing]) (Or.inl ⟨trivial, trivial⟩)).1⟩
 
 def entries : List Registry.Entry := [
   { thm := ``keyword_accepts_iff, id := "domain-suspension-aspect-ratio-accepted" },
