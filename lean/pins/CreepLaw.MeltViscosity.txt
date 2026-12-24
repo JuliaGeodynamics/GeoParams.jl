@@ -1,0 +1,212 @@
+### src/CreepLaw/MeltViscosity.jl => Linear.η, Giordano.η
+@inline _melt_temperature(x, T, u) = T
+
+### src/CreepLaw/MeltViscosity.jl => Law.εII
+@inline function _melt_εII(a, TauII, args::Vararg{Any, N}) where {N}
+    η = _melt_η(a, TauII, args...)
+    return simplify_rate(TauII / (2 * η)), (η,)
+end
+
+### src/CreepLaw/MeltViscosity.jl => Law.dεII_dτII
+@inline function _melt_dεII_dτII(a, TauII, args::Vararg{Any, N}) where {N}
+    η = _melt_η(a, TauII, args...)
+    return simplify_rate(inv(2 * η)), (η,)
+end
+
+### src/CreepLaw/MeltViscosity.jl => Law.τII
+@inline function _melt_τII(a, EpsII, args::Vararg{Any, N}) where {N}
+    η = _melt_η(a, EpsII, args...)
+    return 2 * η * EpsII, (η,)
+end
+
+### src/CreepLaw/MeltViscosity.jl => Law.dτII_dεII
+@inline _melt_dτII_dεII(a, EpsII, args::Vararg{Any, N}) where {N} = 2 * _melt_η(a, EpsII, args...)
+
+### src/CreepLaw/MeltViscosity.jl => Linear, Linear.Valid
+@with_kw_noshow struct LinearMeltViscosity{T, U, U1, U2} <: AbstractCreepLaw{T}
+    A::GeoUnit{T, U} = -9.6012NoUnits
+    B::GeoUnit{T, U1} = 1.3374e+4K
+    T0::GeoUnit{T, U1} = 307.8043K          # reference T
+    η0::GeoUnit{T, U2} = 1Pas               # scaling viscosity
+
+    function LinearMeltViscosity{T, U, U1, U2}(A, B, T0, η0) where {T, U, U1, U2}
+        law = new{T, U, U1, U2}(A, B, T0, η0)
+        check_finite_parameters(law, :A, :B, :T0)
+        check_positive_parameters(law, :η0)
+        return law
+    end
+end
+
+### src/CreepLaw/MeltViscosity.jl => Linear.η, Law.η
+@inline function _melt_η(a::LinearMeltViscosity, x, T)
+    Tc = precision_of(x)
+    T = convert_precision(Tc, _melt_temperature(x, T, a.T0.unit))
+    @unpack_like x Tc A, B, T0, η0 = a
+    return η0 * 10^(A + (B / (T - T0)))
+end
+
+### src/CreepLaw/MeltViscosity.jl => Law.εII
+@inline compute_εII(a::LinearMeltViscosity, TauII; T = one(precision(a)), kwargs...) =
+    evaluate_widening(_melt_εII, a, TauII, T)
+
+### src/CreepLaw/MeltViscosity.jl => Law.dεII_dτII
+@inline dεII_dτII(a::LinearMeltViscosity, TauII; T = one(precision(a)), kwargs...) =
+    evaluate_widening(_melt_dεII_dτII, a, TauII, T)
+
+### src/CreepLaw/MeltViscosity.jl => Law.τII
+@inline compute_τII(a::LinearMeltViscosity, EpsII; T = one(precision(a)), kwargs...) =
+    evaluate_widening(_melt_τII, a, EpsII, T)
+
+### src/CreepLaw/MeltViscosity.jl => Law.dτII_dεII
+@inline dτII_dεII(a::LinearMeltViscosity, EpsII; T = one(precision(a)), kwargs...) = _melt_dτII_dεII(a, EpsII, T)
+
+### src/CreepLaw/MeltViscosity.jl => Law.εII
+@inline compute_εII(a::GiordanoMeltViscosity, TauII; T = one(precision(a)), mH2O = a.oxd_wt[9] / 100, kwargs...) =
+    evaluate_widening(_melt_εII, a, TauII, T, mH2O)
+
+### src/CreepLaw/MeltViscosity.jl => Law.dεII_dτII
+@inline dεII_dτII(a::GiordanoMeltViscosity, TauII; T = one(precision(a)), mH2O = a.oxd_wt[9] / 100, kwargs...) =
+    evaluate_widening(_melt_dεII_dτII, a, TauII, T, mH2O)
+
+### src/CreepLaw/MeltViscosity.jl => Law.τII
+@inline compute_τII(a::GiordanoMeltViscosity, EpsII; T = one(precision(a)), mH2O = a.oxd_wt[9] / 100, kwargs...) =
+    evaluate_widening(_melt_τII, a, EpsII, T, mH2O)
+
+### src/CreepLaw/MeltViscosity.jl => Law.dτII_dεII
+@inline dτII_dεII(a::GiordanoMeltViscosity, EpsII; T = one(precision(a)), mH2O = a.oxd_wt[9] / 100, kwargs...) =
+    _melt_dτII_dεII(a, EpsII, T, mH2O)
+
+### src/CreepLaw/MeltViscosity.jl => Giordano, defaultGiordano, Giordano.Valid
+function GiordanoMeltViscosity(;
+            oxd_wt = (50.42, 1.53, 15.13, 9.81, 7.76, 11.35, 2.83, 0.14, 1.0),
+            MW = (60.0843, 79.8658, 101.961276, 71.8444, 40.3044, 56.0774, 61.97894, 94.196, 18.01528), # Molar weights
+            bb = (159.56, -173.34, 72.13, 75.69, -38.98, -84.08, 141.54, -2.43, -0.91, 17.62) .* K,
+            cc = (2.75, 15.72, 8.32, 10.2, -12.29, -99.54, 0.3) .* K,
+            AT = -4.55NoUnits,
+            BT = 5515.26K,
+            CT = 489.21K,
+            η0 = 1Pas
+        )
+        check_melt_composition(oxd_wt, MW)
+
+        T = float(promote_type(map(typeof, oxd_wt)...))
+        BT, CT = calculate_BT_CT(convert(NTuple{9, T}, oxd_wt), MW, bb, cc)
+
+        ATU = convert(GeoUnit, AT)
+        BTU = convert(GeoUnit, BT)
+        CTU = convert(GeoUnit, CT)
+        η0U = convert(GeoUnit, η0)
+
+        bbU = ntuple(i -> convert(GeoUnit, bb[i]), 10)
+        ccU = ntuple(i -> convert(GeoUnit, cc[i]), 7)
+
+        T1 = eltype(bbU)
+        T2 = eltype(ccU)
+        U = typeof(ATU).types[2]
+        U1 = typeof(BTU).types[2]
+        U2 = typeof(η0U).types[2]
+
+        law = new{T, T1, T2, U, U1, U2}(oxd_wt, MW, bbU, ccU, ATU, BTU, CTU, η0U)
+        check_finite_parameters(law, :AT, :BT, :CT)
+        check_positive_parameters(law, :η0)
+        return law
+    end
+
+### src/CreepLaw/MeltViscosity.jl => ValidOxides, Giordano.Valid
+function check_melt_composition(oxd_wt, MW)
+    (oxd_wt isa NTuple{9, Real} && all(x -> 0 <= x < Inf, oxd_wt) && any(>(0), oxd_wt[1:8]) && oxd_wt[9] <= 100) ||
+        throw(ArgumentError("GiordanoMeltViscosity requires oxd_wt to hold 9 finite concentrations ≥ 0 in wt%, the first eight not all zero and H2O ≤ 100; got oxd_wt = $oxd_wt"))
+    all(x -> 0 < x < Inf, MW) ||
+        throw(ArgumentError("GiordanoMeltViscosity requires finite molar weights MW > 0; got MW = $MW"))
+    return nothing
+end
+
+### src/CreepLaw/MeltViscosity.jl => Giordano.BT, Giordano.CT, btOfMole, ctOfMole, molePercent, normalized, sum8, sum9
+function calculate_BT_CT(oxd_wt, MW, bb, cc)
+    tmp = ntuple(i -> oxd_wt[i], Val(8))
+    sum_oxd_wt = sum(tmp)
+    α = (100 - oxd_wt[9]) / sum_oxd_wt
+    oxd_wt_norm = (
+        @.(tmp * α)...,
+        oxd_wt[9],
+    )
+    oxd_mol = oxd_wt_norm ./ MW
+    oxd_mol = oxd_mol ./ sum(oxd_mol) .* 100
+    # Load composition-basis matrix for multiplication against model-coefficients
+    siti = oxd_mol[1] + oxd_mol[2]
+    tial = oxd_mol[2] + oxd_mol[3]
+    fmm = oxd_mol[4] + oxd_mol[5]
+    nak = oxd_mol[7] + oxd_mol[8]
+    b1 = siti
+    b2 = oxd_mol[3]
+    b3 = oxd_mol[4]
+    b4 = oxd_mol[5]
+    b5 = oxd_mol[6]
+    b6 = oxd_mol[7] + oxd_mol[9]
+    b7 = oxd_mol[9] + log(1 + oxd_mol[9])
+    b12 = siti * fmm
+    b13 = (siti + oxd_mol[3]) * (nak + oxd_mol[9])
+    b14 = oxd_mol[3] * nak
+
+    c1 = oxd_mol[1]
+    c2 = tial
+    c3 = fmm
+    c4 = oxd_mol[6]
+    c5 = nak
+    c6 = log(1 + oxd_mol[9])
+    c11 = (oxd_mol[3] + fmm + oxd_mol[6]) * (nak + oxd_mol[9])
+    bcf = (b1, b2, b3, b4, b5, b6, b7, b12, b13, b14)
+    ccf = (c1, c2, c3, c4, c5, c6, c11)
+
+    BT = sum(bb .* bcf)
+    CT = sum(cc .* ccf)
+    return BT, CT
+end
+
+### src/CreepLaw/MeltViscosity.jl => Giordano.η, Giordano.composition, withWater, vft, floor6, Law.η
+@inline function _melt_η(a::GiordanoMeltViscosity, x, T, mH2O)
+    Tc = precision_of(x)
+    T = convert_precision(Tc, _melt_temperature(x, T, a.CT.unit))
+    mH2O = convert_precision(Tc, mH2O)
+    @unpack_like x Tc AT, BT, CT, η0 = a
+    if mH2O != convert_precision(Tc, a.oxd_wt[9] / 100)
+        oxd_wt = convert_precision(Tc, (a.oxd_wt[1:8]..., 100 * mH2O))
+        bb, cc = x isa Quantity ? convert_precision(Tc, (unpack_units(a.bb), unpack_units(a.cc))) :
+            (unpack_vals(Tc, a.bb), unpack_vals(Tc, a.cc))
+        BT, CT = calculate_BT_CT(oxd_wt, convert_precision(Tc, a.MW), bb, cc)
+    end
+    return η0 * exp10(max(-6, AT + BT / (T - CT)))
+end
+
+### src/CreepLaw/CreepLaw.jl => Linear.Valid, Giordano.Valid
+function check_positive_parameters(law, names::Vararg{Symbol})
+    for name in names
+        v = getfield(law, name)
+        (NumValue(v) > 0 && isfinite(NumValue(v))) ||
+            throw(ArgumentError("$(nameof(typeof(law))) requires a finite $name > 0; got $name = $(UnitValue(v))"))
+    end
+    return nothing
+end
+
+### src/CreepLaw/CreepLaw.jl => Linear.Valid, Giordano.Valid
+function check_finite_parameters(law, names::Vararg{Symbol})
+    for name in names
+        v = getfield(law, name)
+        isfinite(NumValue(v)) ||
+            throw(ArgumentError("$(nameof(typeof(law))) requires a finite $name; got $name = $(UnitValue(v))"))
+    end
+    return nothing
+end
+
+### src/CreepLaw/CreepLaw.jl => Law.εII, Law.τII, Law.dεII_dτII
+@inline function evaluate_widening(kernel::F, a, x, args::Vararg{Any, N}) where {F, N}
+    y, intermediates = kernel(a, x, args...)
+    Tc = precision_of(x)
+    W = _wider(Tc)
+    (W === Tc || !(_needs_wider(y, x) || !_all_normal(intermediates))) && return y
+    y_wide, _ = kernel(a, Units.widen_precision(W, x), args...)
+    return _narrow_like(y, y_wide)
+end
+
+### src/CreepLaw/CreepLaw.jl => Law.εII, Law.dεII_dτII
+@inline simplify_rate(x) = x

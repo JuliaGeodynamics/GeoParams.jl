@@ -324,3 +324,19 @@ settled, add `(ruled: <decision>)` to its `Ruling` field. Do not delete items.
   compressible material and `E` is that of an incompressible one.
 - Ruling: (ruled: B. Any two parameters determine the others, `ν = 1/2` only for
   `Kb = Inf`, and an inconsistent set throws an `ArgumentError`.)
+
+## Melt viscosities: what is the viscosity below the pole?
+
+- Julia: `src/CreepLaw/MeltViscosity.jl`, `_melt_η` of `LinearMeltViscosity` and
+  `GiordanoMeltViscosity`
+- Reading A: the formula, with the floor `10^-6` of the Giordano law, is used at any temperature.
+- Reading B: the laws have no value at `T ≤ T0` or `T ≤ CT`, and return `NaN` or an infinite
+  viscosity there.
+- Modeled: A, in `meltviscosity-linear-sides-of-pole`, `meltviscosity-giordano-below-pole` and
+  `meltviscosity-giordano-floor`
+- Why: the viscosity jumps from infinity just above the pole to almost zero just below it, without a
+  message: `compute_τII(GiordanoMeltViscosity(), 1.0; T)` is `Inf` at `T = 490.0` and `2.0e-6` at
+  `T = 489.0`. A cold cell, or a call without `T`, which then is `1`, so gets the least viscous melt.
+  The docstrings name the range `T > T0` and `T > CT`. Remedies: leave it documented, or return `NaN`
+  or `Inf` below the pole, which changes returned values.
+- Ruling: open
