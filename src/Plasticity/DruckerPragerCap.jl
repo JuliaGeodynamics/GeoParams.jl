@@ -4,7 +4,7 @@ export compute_tensile_cap, compute_flowpotential, compute_flowpotential!
 
 # DruckerPragerCap  -------------------------------------------------------
 """
-    DruckerPragerCap(ϕ=30, Ψ=0, C=10e6Pa, η_vp=1e20Pa*s, Pt=-1e5Pa)
+    DruckerPragerCap(ϕ=30, Ψ=0, C=10e6Pa, η_vp=1e20Pa*s, pT=-1e5Pa)
 
 Sets parameters for Drucker-Prager-Cap plasticity, as described in Popov et al. (2025),
 Geoscientific Model Development. The yield surface has two branches selected by the stress state:
@@ -16,7 +16,11 @@ strength `pT`. The yield function ``F`` and plastic flow potential ``Q`` are
 ```math
     Q = \\tau_{II} - k_q P - \\text{const} \\quad\\text{or}\\quad b\\left(\\sqrt{\\tau_{II}^2 + (P-p_q)^2} - R_f\\right)
 ```
-where the first form is the shear branch and the second the tensile cap. As in [`DruckerPrager`](@ref),
+where the first form is the shear branch and the second the tensile cap. The shear branch of ``F`` applies where
+``\\tau_{II}(p_y - p_d) ≥ \\tau_d(p_y - P)``, with ``(p_d, \\tau_d)`` the delimiter point at which the line and the
+circle ``F = 0`` meet. On the yield surface the branch thus changes at ``P = p_d``; elsewhere the pressure at which it
+changes depends on ``\\tau_{II}``. The branches of ``Q`` are separated in the same way, with ``p_q`` in place of
+``p_y``. As in [`DruckerPrager`](@ref),
 plastic strain rate is ``\\dot{\\varepsilon}^{pl}_{ij} = \\dot{\\lambda}\\,\\partial Q/\\partial \\sigma_{ij}``,
 with `η_vp` providing Duvaut-Lions (Duretz-type) viscoplastic regularisation.
 
@@ -25,7 +29,15 @@ with `η_vp` providing Duvaut-Lions (Duretz-type) viscoplastic regularisation.
 - `ϕ::T`: The friction angle (in degrees).
 - `Ψ::T`: The dilatancy angle (in degrees).
 - `η_vp::T`: The Duvaut-Lions regularisation viscosity for the plasticity model.
-- `pT::T`: The tensile strength (should be < 0).
+- `pT::T`: The tensile strength, a pressure at or below zero and not below the apex ``-C\\cot(ϕ)`` of the shear branch.
+
+The constructor throws an `ArgumentError` unless ``0 ≤ ϕ < 90``, `Ψ`, `C` and `pT` are finite, `pT ≤ 0` and
+``C\\cos(ϕ) + p_T\\sin(ϕ) ≥ 0``. With `pT` at the apex the cap vanishes and the law is Drucker-Prager.
+
+If `softening_ϕ` is a [`LinearSoftening`](@ref), [`NonLinearSoftening`](@ref) or [`DecaySoftening`](@ref), the last
+condition must also hold at the largest friction angle that it gives for any accumulated strain. The range of other
+softening laws is not known to the constructor: where such a law raises `ϕ` so far that `pT` lies below the apex, the
+radius of the cap is zero.
 
 When cohesion softens, `pT` is scaled by the same cohesion ratio to preserve the cap geometry.
 
@@ -49,7 +61,43 @@ DruckerPragerCap(ϕ=30.0, Ψ=0.0, C=1.0e7 Pa, η_vp=1.0e20 Pa s, pT=-100000.0 Pa
     C::GeoUnit{T, U1} = 10.0e6Pa           # Cohesion
     η_vp::GeoUnit{T, U2} = 1.0e20Pa * s      # regularisation viscosity
     pT::GeoUnit{T, U1} = -1.0e5Pa           # Tensile strength
+
+    function DruckerPragerCap{T, U, U1, U2, S1, S2, S3}(
+            softening_ϕ, softening_C, softening_Ψ, ϕ, Ψ, sinϕ, cosϕ, sinΨ, cosΨ, C, η_vp, pT
+        ) where {T, U, U1, U2, S1 <: AbstractSoftening, S2 <: AbstractSoftening, S3 <: AbstractSoftening}
+        s = new{T, U, U1, U2, S1, S2, S3}(
+            softening_ϕ, softening_C, softening_Ψ, ϕ, Ψ, sinϕ, cosϕ, sinΨ, cosΨ, C, η_vp, pT
+        )
+        check_angles(s)
+        check_tensile_strength(s)
+        return s
+    end
 end
+
+# The cap meets the shear branch only for a tensile strength between the apex -C cot(ϕ) and zero. The
+# tolerance admits the apex itself after rounding, also to Float32. The apex rises with ϕ. Softening of
+# the cohesion scales pT too and does not affect the condition.
+function check_tensile_strength(s::DruckerPragerCap)
+    C, pT = NumValue(s.C), NumValue(s.pT)
+    isfinite(C) && isfinite(pT) ||
+        throw(ArgumentError("DruckerPragerCap requires finite C and pT; got C = $(UnitValue(s.C)), pT = $(UnitValue(s.pT))"))
+    pT ≤ 0 ||
+        throw(ArgumentError("DruckerPragerCap requires a tensile strength pT ≤ 0; got pT = $(UnitValue(s.pT))"))
+    above_apex(sinϕ, cosϕ) = -pT * sinϕ ≤ (1 + 16 * eps(Float32)) * C * cosϕ
+    above_apex(NumValue(s.sinϕ), NumValue(s.cosϕ)) ||
+        throw(ArgumentError("DruckerPragerCap requires C cos(ϕ) + pT sin(ϕ) ≥ 0, a tensile strength not below the apex of the shear branch; got C = $(UnitValue(s.C)), pT = $(UnitValue(s.pT)), ϕ = $(UnitValue(s.ϕ))"))
+    ϕ = NumValue(s.ϕ)
+    ϕmax = max_friction_angle(s.softening_ϕ, ϕ)
+    ϕmax == ϕ || (ϕmax < 90 && above_apex(sincosd(ϕmax)...)) ||
+        throw(ArgumentError("DruckerPragerCap requires C cos(ϕ) + pT sin(ϕ) ≥ 0 at every friction angle that softening_ϕ gives; got C = $(UnitValue(s.C)), pT = $(UnitValue(s.pT)), and ϕ up to $ϕmax"))
+    return nothing
+end
+
+# Largest friction angle at any accumulated strain. These laws are monotonic in the strain, so it is
+# reached at one of the ends.
+max_friction_angle(softening::Union{LinearSoftening, NonLinearSoftening, DecaySoftening}, ϕ) =
+    max(ϕ, softening(zero(ϕ), ϕ), softening(oftype(ϕ, Inf), ϕ))
+max_friction_angle(::AbstractSoftening, ϕ) = ϕ
 
 DruckerPragerCap(args...) = _DruckerPragerCap(args[1:3]..., convert.(GeoUnit, args[4:end])...)
 function _DruckerPragerCap(
@@ -95,6 +143,8 @@ function _promote_cap_pressure_units(C::GeoUnit, pT::GeoUnit)
     elseif isdimensional(C) && !isdimensional(pT)
         @warn "DruckerPragerCap: pT was given without units but C carries units; interpreting pT in $(C.unit). " maxlog = 1
         return C, GeoUnit(pT.val * C.unit)
+    elseif isdimensional(C) && pT.unit != C.unit
+        return C, GeoUnit(uconvert(C.unit, pT.val * pT.unit))
     end
     return C, pT
 end
@@ -124,19 +174,24 @@ Compute smooth tensile-cap parameters from Popov et al. (2025).
     b = sqrt(one(T) + kq^2)
     cosa = inv(a)
     sina = k * cosa
-    py = (pT + c * cosa) * inv(one(T) - sina)
-    Ry = py - pT
+    # The radius Ry vanishes where pT reaches the apex -c/k of the shear branch. Every length below is
+    # a multiple of it, so that rounding there neither makes it negative nor divides zero by zero.
+    Ry = max(muladd(k, pT, c), zero(T)) * cosa * inv(one(T) - sina)
+    py = pT + Ry
     pd = @muladd py - Ry * sina
-    τd = @muladd k * pd + c # delimiter point
+    τd = Ry * cosa # delimiter point
     pq = @muladd pd + kq * τd
-    ## plotting parameters (not needed for the model, but useful for plotting the yield surface and flow potential)
     Rf = pq - pT
-    normvRf = sqrt((pd - pq)^2 + τd^2) * inv(Rf)
-    pdf = @muladd (pd - pq) * inv(normvRf) + pq
-    sdf = τd * inv(normvRf)
+    # point where the shear branch of the flow potential touches its cap, and the ratio of the
+    # distance between (pd, τd) and (pq, 0) to Rf
+    sdf = Rf * inv(b)
+    pdf = @muladd pq - kq * sdf
+    normvRf = b * cosa * inv(one(T) - sina + kq * cosa)
 
     return (; k, kq, c, a, b, py, Ry, pd, τd, pq, Rf, pdf, sdf, normvRf)
 end
+# The softened strengths may be dual numbers while the angles are not.
+@inline compute_tensile_cap(args::Vararg{Any, 5}) = compute_tensile_cap(promote(args...)...)
 
 @inline function _soften_cap_cohesion(s, EII, perturbation_C, C, pT)
     C = s.softening_C(EII, C) * perturbation_C
@@ -190,12 +245,14 @@ To recover actual derivatives:  ∂Q/∂τII = 2A_τ,  ∂Q/∂P = -A_p.
 @inline function _Aτ_Ap(cp, τII, P)
     @unpack pq, pd, τd, b, kq = cp
 
+    # Both branches return this type, also when only some of the state are dual numbers.
+    T = promote_type(typeof(τII), typeof(P), typeof(pq))
     if ismode2_flowpotential(pq, pd, τd, τII, P)
-        return one(τII) / 2, kq
+        return one(T) / 2, convert(T, kq)
     else
         Rq = hypot(τII, P - pq)
         if iszero(Rq)
-            return zero(τII), zero(P)
+            return zero(T), zero(T)
         end
         inv_Rq = inv(Rq)
         return b * τII * inv_Rq / 2, - b * (P - pq) * inv_Rq
@@ -364,7 +421,7 @@ function compute_yieldfunction!(
         kwargs...,
     )
     for i in eachindex(F)
-        F[i] = compute_yieldfunction(s; P = P[i], τII = τII[i], Pf = Pf[i], EII = EII[i], perturbation_C = perturbation_C)
+        F[i] = compute_yieldfunction(s; P = P[i], τII = τII[i], Pf = Pf[i], EII = EII[i], perturbation_C = argument_at(perturbation_C, i))
     end
     return nothing
 end
@@ -419,7 +476,7 @@ function compute_flowpotential!(
         kwargs...,
     )
     for i in eachindex(Q)
-        Q[i] = compute_flowpotential(s; P = P[i], τII = τII[i], Pf = Pf[i], EII = EII[i], perturbation_C = perturbation_C)
+        Q[i] = compute_flowpotential(s; P = P[i], τII = τII[i], Pf = Pf[i], EII = EII[i], perturbation_C = argument_at(perturbation_C, i))
     end
     return nothing
 end
@@ -427,14 +484,15 @@ end
 # ∂Q∂P: actual derivative ∂Q/∂P = -Ap
 @inline function ∂Q∂P(
         s::DruckerPragerCap,
-        P::_T;
-        τII = zero(_T),
-        Pf = zero(_T),
-        EII = zero(_T),
-        perturbation_C = one(_T),
+        P;
+        τII = 0.0,
+        Pf = 0.0,
+        EII = 0.0,
+        perturbation_C = 1.0,
         kwargs...,
-    ) where {_T}
+    )
     Tc = precision_of(P)
+    τII, Pf, EII, perturbation_C = convert_precision(Tc, (τII, Pf, EII, perturbation_C))
     @unpack_val Tc sinϕ, cosϕ, sinΨ, ϕ, Ψ, C, pT = s
     ϕ = s.softening_ϕ(EII, ϕ)
     Ψ = s.softening_Ψ(EII, Ψ)
@@ -451,14 +509,15 @@ end
 
 @inline function ∂Q∂τII(
         s::DruckerPragerCap,
-        τII::_T;
-        P = zero(_T),
-        Pf = zero(_T),
-        EII = zero(_T),
-        perturbation_C = one(_T),
+        τII;
+        P = 0.0,
+        Pf = 0.0,
+        EII = 0.0,
+        perturbation_C = 1.0,
         kwargs...,
-    ) where {_T}
-    Tc = precision_of(P)
+    )
+    Tc = precision_of(τII)
+    P, Pf, EII, perturbation_C = convert_precision(Tc, (P, Pf, EII, perturbation_C))
     @unpack_val Tc sinϕ, cosϕ, sinΨ, ϕ, Ψ, C, pT = s
     ϕ = s.softening_ϕ(EII, ϕ)
     Ψ = s.softening_Ψ(EII, Ψ)
@@ -473,14 +532,15 @@ end
 
 @inline function ∂F∂τII(
         s::DruckerPragerCap,
-        τII::_T;
-        P = zero(_T),
-        Pf = zero(_T),
-        EII = zero(_T),
-        perturbation_C = one(_T),
+        τII;
+        P = 0.0,
+        Pf = 0.0,
+        EII = 0.0,
+        perturbation_C = 1.0,
         kwargs...,
-    ) where {_T}
-    Tc = precision_of(P)
+    )
+    Tc = precision_of(τII)
+    P, Pf, EII, perturbation_C = convert_precision(Tc, (P, Pf, EII, perturbation_C))
     @unpack_val Tc sinϕ, cosϕ, sinΨ, ϕ, Ψ, C, pT = s
     ϕ = s.softening_ϕ(EII, ϕ)
     Ψ = s.softening_Ψ(EII, Ψ)
@@ -489,24 +549,26 @@ end
     C, pT = _soften_cap_cohesion(s, EII, perturbation_C, C, pT)
     cp = compute_tensile_cap(sinϕ, cosϕ, sinΨ, C, pT)
 
+    T = promote_type(typeof(τII), typeof(P - Pf), typeof(cp.py))
     if ismode2_yield(cp.py, cp.pd, cp.τd, τII, P - Pf)
-        return one(_T)
+        return one(T)
     else
         Ry = hypot(τII, (P - Pf) - cp.py)
-        return iszero(Ry) ? zero(_T) : cp.a * τII * inv(Ry)
+        return iszero(Ry) ? zero(T) : cp.a * τII * inv(Ry)
     end
 end
 
 @inline function ∂F∂P(
         s::DruckerPragerCap,
-        P::_T;
-        τII = zero(_T),
-        Pf = zero(_T),
-        EII = zero(_T),
-        perturbation_C = one(_T),
+        P;
+        τII = 0.0,
+        Pf = 0.0,
+        EII = 0.0,
+        perturbation_C = 1.0,
         kwargs...,
-    ) where {_T}
+    )
     Tc = precision_of(P)
+    τII, Pf, EII, perturbation_C = convert_precision(Tc, (τII, Pf, EII, perturbation_C))
     @unpack_val Tc sinϕ, cosϕ, sinΨ, ϕ, Ψ, C, pT = s
     ϕ = s.softening_ϕ(EII, ϕ)
     Ψ = s.softening_Ψ(EII, Ψ)
@@ -516,11 +578,12 @@ end
     C, pT = _soften_cap_cohesion(s, EII, perturbation_C, C, pT)
     cp = compute_tensile_cap(sinϕ, cosϕ, sinΨ, C, pT)
 
+    T = promote_type(typeof(τII), typeof(P - Pf), typeof(cp.py))
     if ismode2_yield(cp.py, cp.pd, cp.τd, τII, (P - Pf))
-        return -cp.k
+        return convert(T, -cp.k)
     else
         Ry = hypot(τII, (P - Pf) - cp.py)
-        return iszero(Ry) ? zero(_T) : cp.a * ((P - Pf) - cp.py) * inv(Ry)
+        return iszero(Ry) ? zero(T) : cp.a * ((P - Pf) - cp.py) * inv(Ry)
     end
 end
 
@@ -543,55 +606,55 @@ for t in (:NTuple, :SVector)
     @eval begin
         # --- 3D (6-component Voigt) ---
         # diagonal components: ∂Q/∂τij = Aτ * τij / τII
-        @inline function ∂Q∂τxx(p::DruckerPragerCap, τij::$(t){6, T}; P = zero(T), Pf = zero(T), EII = zero(T), perturbation_C = one(T), kwargs...) where {T}
+        @inline function ∂Q∂τxx(p::DruckerPragerCap, τij::$(t){6, T}; P = 0.0, Pf = 0.0, EII = 0.0, perturbation_C = 1.0, kwargs...) where {T}
             τII = second_invariant(τij)
             Aτ = ∂Q∂τII(p, τII; P = P, Pf = Pf, EII = EII, perturbation_C = perturbation_C)
-            return iszero(τII) ? zero(T) : Aτ * τij[1] / τII
+            return iszero(τII) ? zero(Aτ) * zero(T) : Aτ * τij[1] / τII
         end
-        @inline function ∂Q∂τyy(p::DruckerPragerCap, τij::$(t){6, T}; P = zero(T), Pf = zero(T), EII = zero(T), perturbation_C = one(T), kwargs...) where {T}
+        @inline function ∂Q∂τyy(p::DruckerPragerCap, τij::$(t){6, T}; P = 0.0, Pf = 0.0, EII = 0.0, perturbation_C = 1.0, kwargs...) where {T}
             τII = second_invariant(τij)
             Aτ = ∂Q∂τII(p, τII; P = P, Pf = Pf, EII = EII, perturbation_C = perturbation_C)
-            return iszero(τII) ? zero(T) : Aτ * τij[2] / τII
+            return iszero(τII) ? zero(Aτ) * zero(T) : Aτ * τij[2] / τII
         end
-        @inline function ∂Q∂τzz(p::DruckerPragerCap, τij::$(t){6, T}; P = zero(T), Pf = zero(T), EII = zero(T), perturbation_C = one(T), kwargs...) where {T}
+        @inline function ∂Q∂τzz(p::DruckerPragerCap, τij::$(t){6, T}; P = 0.0, Pf = 0.0, EII = 0.0, perturbation_C = 1.0, kwargs...) where {T}
             τII = second_invariant(τij)
             Aτ = ∂Q∂τII(p, τII; P = P, Pf = Pf, EII = EII, perturbation_C = perturbation_C)
-            return iszero(τII) ? zero(T) : Aτ * τij[3] / τII
+            return iszero(τII) ? zero(Aτ) * zero(T) : Aτ * τij[3] / τII
         end
         # shear components: ∂Q/∂τij = 2Aτ * τij / τII
-        @inline function ∂Q∂τyz(p::DruckerPragerCap, τij::$(t){6, T}; P = zero(T), Pf = zero(T), EII = zero(T), perturbation_C = one(T), kwargs...) where {T}
+        @inline function ∂Q∂τyz(p::DruckerPragerCap, τij::$(t){6, T}; P = 0.0, Pf = 0.0, EII = 0.0, perturbation_C = 1.0, kwargs...) where {T}
             τII = second_invariant(τij)
             Aτ = ∂Q∂τII(p, τII; P = P, Pf = Pf, EII = EII, perturbation_C = perturbation_C)
-            return iszero(τII) ? zero(T) : 2 * Aτ * τij[4] / τII
+            return iszero(τII) ? zero(Aτ) * zero(T) : 2 * Aτ * τij[4] / τII
         end
-        @inline function ∂Q∂τxz(p::DruckerPragerCap, τij::$(t){6, T}; P = zero(T), Pf = zero(T), EII = zero(T), perturbation_C = one(T), kwargs...) where {T}
+        @inline function ∂Q∂τxz(p::DruckerPragerCap, τij::$(t){6, T}; P = 0.0, Pf = 0.0, EII = 0.0, perturbation_C = 1.0, kwargs...) where {T}
             τII = second_invariant(τij)
             Aτ = ∂Q∂τII(p, τII; P = P, Pf = Pf, EII = EII, perturbation_C = perturbation_C)
-            return iszero(τII) ? zero(T) : 2 * Aτ * τij[5] / τII
+            return iszero(τII) ? zero(Aτ) * zero(T) : 2 * Aτ * τij[5] / τII
         end
-        @inline function ∂Q∂τxy(p::DruckerPragerCap, τij::$(t){6, T}; P = zero(T), Pf = zero(T), EII = zero(T), perturbation_C = one(T), kwargs...) where {T}
+        @inline function ∂Q∂τxy(p::DruckerPragerCap, τij::$(t){6, T}; P = 0.0, Pf = 0.0, EII = 0.0, perturbation_C = 1.0, kwargs...) where {T}
             τII = second_invariant(τij)
             Aτ = ∂Q∂τII(p, τII; P = P, Pf = Pf, EII = EII, perturbation_C = perturbation_C)
-            return iszero(τII) ? zero(T) : 2 * Aτ * τij[6] / τII
+            return iszero(τII) ? zero(Aτ) * zero(T) : 2 * Aτ * τij[6] / τII
         end
 
         # --- 2D (3-component Voigt) ---
         # diagonal components of the physical tensor flow direction
-        @inline function ∂Q∂τxx(p::DruckerPragerCap, τij::$(t){3, T}; P = zero(T), Pf = zero(T), EII = zero(T), perturbation_C = one(T), kwargs...) where {T}
+        @inline function ∂Q∂τxx(p::DruckerPragerCap, τij::$(t){3, T}; P = 0.0, Pf = 0.0, EII = 0.0, perturbation_C = 1.0, kwargs...) where {T}
             τII = second_invariant(τij)
             Aτ = ∂Q∂τII(p, τII; P = P, Pf = Pf, EII = EII, perturbation_C = perturbation_C)
-            return iszero(τII) ? zero(T) : Aτ * τij[1] / τII
+            return iszero(τII) ? zero(Aτ) * zero(T) : Aτ * τij[1] / τII
         end
-        @inline function ∂Q∂τyy(p::DruckerPragerCap, τij::$(t){3, T}; P = zero(T), Pf = zero(T), EII = zero(T), perturbation_C = one(T), kwargs...) where {T}
+        @inline function ∂Q∂τyy(p::DruckerPragerCap, τij::$(t){3, T}; P = 0.0, Pf = 0.0, EII = 0.0, perturbation_C = 1.0, kwargs...) where {T}
             τII = second_invariant(τij)
             Aτ = ∂Q∂τII(p, τII; P = P, Pf = Pf, EII = EII, perturbation_C = perturbation_C)
-            return iszero(τII) ? zero(T) : Aτ * τij[2] / τII
+            return iszero(τII) ? zero(Aτ) * zero(T) : Aτ * τij[2] / τII
         end
         # shear component: ∂Q/∂τij = 2Aτ * τij / τII
-        @inline function ∂Q∂τxy(p::DruckerPragerCap, τij::$(t){3, T}; P = zero(T), Pf = zero(T), EII = zero(T), perturbation_C = one(T), kwargs...) where {T}
+        @inline function ∂Q∂τxy(p::DruckerPragerCap, τij::$(t){3, T}; P = 0.0, Pf = 0.0, EII = 0.0, perturbation_C = 1.0, kwargs...) where {T}
             τII = second_invariant(τij)
             Aτ = ∂Q∂τII(p, τII; P = P, Pf = Pf, EII = EII, perturbation_C = perturbation_C)
-            return iszero(τII) ? zero(T) : 2 * Aτ * τij[3] / τII
+            return iszero(τII) ? zero(Aτ) * zero(T) : 2 * Aτ * τij[3] / τII
         end
     end
 end

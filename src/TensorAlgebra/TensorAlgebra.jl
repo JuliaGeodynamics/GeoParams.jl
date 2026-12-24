@@ -12,7 +12,11 @@ import Base: (:)
     elseif size(A) == (3, 3)
         return [A[1, 1], A[2, 2], A[3, 3], A[2, 3], A[1, 3], A[1, 2]]
     end
+    return throw_tensor_size(size(A))
 end
+
+@noinline throw_tensor_size(sz) = throw(ArgumentError(lazy"tensor2voigt requires a 2×2 or 3×3 tensor; got size $sz"))
+@noinline throw_voigt_length(n) = throw(ArgumentError(lazy"voigt2tensor requires a vector of 3 or 6 components; got $n"))
 
 # convert from Voigt to tensor notation
 @inline voigt2tensor_2x2(A) = @SMatrix [A[1] A[3]; A[3] A[2]]
@@ -28,6 +32,7 @@ end
     elseif length(A) == 6
         return voigt2tensor_3x3(A)
     end
+    return throw_voigt_length(length(A))
 end
 
 # tensor averages in staggered grids
@@ -72,6 +77,9 @@ Computes the second invariant ``\\sqrt{\\tfrac{1}{2} A_{ij}A_{ij}}`` of a deviat
 The tensor may be given as an `NTuple`, `SVector`, `SMatrix`, or `Matrix`, or by its independent
 components (Voigt order) for the 2D (`xx, yy, xy`) or 3D (`xx, yy, zz, yz, xz, xy`) case; the
 component forms are differentiable.
+
+The components are squared without scaling: in `Float32`, keep the magnitude of the largest one between `1e-18` and
+`1e18`. Below, the result loses accuracy and then vanishes; above, it overflows.
 """
 @inline second_invariant(A::NTuple) = √(doubledot(A, A) / 2)
 @inline second_invariant(A::SMatrix) = √(doubledot(A, A) / 2)
@@ -143,6 +151,9 @@ terms of `A` at the cell centers around the i-th vertex., and `Axy` is the xy co
     # Compute Azz = -Axx - Ayy element-wise for plane strain
     Azz = ntuple(i -> -Axx[i] - Ayy[i], Val(4))
     return √((average_pow2(Axx) + average_pow2(Ayy) + average_pow2(Azz)) / 2 + Axy^2)
+end
+@inline function second_invariant(Axx::NTuple{4}, Ayy::NTuple{4}, Axy::Number)
+    return second_invariant_staggered(Axx, Ayy, Axy)
 end
 
 """
@@ -230,11 +241,12 @@ Tri-dimensional rotation of the elastic stress where τ is in the Voig notation 
 @inline Base.@propagate_inbounds function rotate_elastic_stress3D(ωi, τ, dt)
     # vorticity
     ω = √(sum(x^2 for x in ωi))
-    iszero(ω) && return SVector(τ)
-    # unit rotation axis
-    n = SVector{3}(inv(ω) * ωi[i] for i in 1:3)
     # integrate rotation angle
     θ = dt * ω / 2
+    # `one(θ)` gives both branches the promoted element type
+    iszero(ω) && return SVector{6}(τ) * one(θ)
+    # unit rotation axis
+    n = SVector{3}(inv(ω) * ωi[i] for i in 1:3)
     # Euler Rodrigues rotation matrix
     R = rodrigues_euler(θ, n)
     # rotate tensor

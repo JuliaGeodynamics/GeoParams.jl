@@ -132,7 +132,7 @@ def druckerPrager2DCSV : String :=
       for C in [1e6, 2e7] do
         for (P, Pf) in [(0.0, 0.0), (1e8, 3e7), (-5e6, 0.0)] do
           for (xx, yy, xy) in [(1e6, -1e6, 0.0), (0.0, 0.0, 3e6), (2e6, 5e5, -7e5),
-              (-4e7, 1e7, 2e7)] do
+              (-4e7, 1e7, 2e7), (0.0, 0.0, 0.0)] do
             k := k + 1
             let τII := TensorAlgebra.secondInvariantVoigt2 xx yy xy
             let pert := if k % 2 == 0 then 1.0 else 0.9
@@ -152,7 +152,7 @@ def druckerPrager3DCSV : String :=
     for (xx, yy, zz, yz, xz, xy) in [(1e6, -1e6, 0.0, 0.0, 0.0, 0.0),
         (0.0, 0.0, 0.0, 0.0, 0.0, 3e6), (0.0, 0.0, 0.0, 2e6, 0.0, 0.0),
         (2e6, 5e5, -2.5e6, 1e5, -3e5, 7e5),
-        (-4e7, 1e7, 3e7, 2e7, 5e6, -1e7)] do
+        (-4e7, 1e7, 3e7, 2e7, 5e6, -1e7), (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)] do
       let dq := DruckerPrager.dQdτ3 xx yy zz yz xz xy
       rows := rows ++ [[xx, yy, zz, yz, xz, xy, dq.1, dq.2.1, dq.2.2.1, dq.2.2.2.1, dq.2.2.2.2.1,
         dq.2.2.2.2.2, DruckerPrager.plasticStrain3 xx yy zz yz xz xy 1.0]]

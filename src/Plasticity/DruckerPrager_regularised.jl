@@ -4,16 +4,16 @@ export DruckerPrager_regularised
 """
     DruckerPrager_regularised(ϕ=30, Ψ=0, C=10e6Pa, η_vp=1e20Pa*s)
 
-Sets parameters for reularised Drucker-Prager plasticity, where the yield stress ``\\sigma_{y}`` is computed by
+Sets parameters for regularized Drucker-Prager plasticity, where the yield stress ``\\sigma_{y}`` is computed by
 ```math
-    \\sigma_{y} = (P-P_f)\\tan(ϕ) + C + 2η_vpε̇II_pl
+    \\sigma_{y} = (P-P_f)\\sin(ϕ) + C\\cos(ϕ) + 2 \\eta_{vp} \\dot{\\varepsilon}^{pl}_{II}
 ```
-with ``\\phi`` being the friction angle (in degrees), ``C`` cohesion, ``P`` dynamic pressure, ``P_f`` the fluid pressure (both positive under compression), ``η_vp`` the regularization viscosity and ``ε̇II_pl`` the invariant of the plastic strainrate
+with ``\\phi`` being the friction angle (in degrees), ``C`` cohesion, ``P`` dynamic pressure, ``P_f`` the fluid pressure (both positive under compression), ``\\eta_{vp}`` the regularization viscosity and ``\\dot{\\varepsilon}^{pl}_{II}`` the invariant of the plastic strain rate.
 
 *Yielding* occurs when the second invariant of the deviatoric stress tensor, ``\\tau_{II}=(0.5\\tau_{ij}\\tau_{ij})^{0.5}`` touches the yield stress.
 This can be computed with the yield function ``F`` and the plastic flow potential ``Q``, which are respectively given by
 ```math
-    F = \\tau_{II} - \\cos(ϕ)C - \\sin(ϕ)(P-P_f) - 2 \\eta_{vp} \\dot{\\varepsilon}ε̇^{pl}_{II}
+    F = \\tau_{II} - \\cos(ϕ)C - \\sin(ϕ)(P-P_f) - 2 \\eta_{vp} \\dot{\\varepsilon}^{pl}_{II}
 ```
 ```math
     Q = \\tau_{II} - \\sin(Ψ)(P-P_f)
@@ -25,6 +25,8 @@ Plasticity is activated when ``F(\\tau_{II}^{trial})`` (the yield function compu
     \\dot{\\varepsilon}^{pl}_{ij} = \\dot{\\lambda} \\frac{\\partial Q}{\\partial \\sigma_{ij}}
 ```
 where ``\\dot{\\lambda}`` is a (scalar) that is nonzero and chosen such that the resulting stress gives ``F(\\tau_{II}^{final})=0``, and ``\\sigma_{ij}=-P + \\tau_{ij}`` denotes the total stress tensor.
+
+The constructor throws an `ArgumentError` unless ``0 ≤ ϕ < 90`` and `Ψ` is finite.
 
 # Example
 ```jldoctest
@@ -43,6 +45,14 @@ Regularized Drucker-Prager plasticity with: C = 1.0e7 Pa, ϕ = 30.0ᵒ, Ψ = 0.0
     cosΨ::GeoUnit{T, U} = cosd(Ψ)NoUnits # Dilation angle
     C::GeoUnit{T, U1} = 10.0e6Pa           # Cohesion
     η_vp::GeoUnit{T, U2} = 1.0e20Pa * s      # regularisation viscosity
+
+    function DruckerPrager_regularised{T, U, U1, U2, S1, S2}(
+            softening_ϕ, softening_C, ϕ, Ψ, sinϕ, cosϕ, sinΨ, cosΨ, C, η_vp
+        ) where {T, U, U1, U2, S1 <: AbstractSoftening, S2 <: AbstractSoftening}
+        s = new{T, U, U1, U2, S1, S2}(softening_ϕ, softening_C, ϕ, Ψ, sinϕ, cosϕ, sinΨ, cosΨ, C, η_vp)
+        check_angles(s)
+        return s
+    end
 end
 
 DruckerPrager_regularised(args...) = promote_construct(DruckerPrager_regularised, args...)
@@ -127,7 +137,7 @@ end
 Computes the plastic yield function `F` for a given second invariant of the deviatoric stress tensor `τII`,  `P` pressure, and `Pf` fluid pressure.
 """
 function compute_yieldfunction(
-        s::DruckerPrager_regularised; P = 0.0, τII = 0.0, Pf = 0.0, λ = 0.0, EII = 0.0, perturbation_C = 1.0
+        s::DruckerPrager_regularised; P = 0.0, τII = 0.0, Pf = 0.0, λ = 0.0, EII = 0.0, perturbation_C = 1.0, kwargs...
     )
     return s(; P = P, τII = τII, Pf = Pf, λ = λ, EII = EII, perturbation_C = perturbation_C)
 end
@@ -137,7 +147,8 @@ end
 
 Computes the plastic yield function `F` for Drucker-Prager plasticity in an in-place manner.
 Required input arrays are pressure `P` and the second invariant of the deviatoric stress tensor `τII` at every point.
-You can optionally provide an array with fluid pressure `Pf` as well.
+You can optionally provide arrays with fluid pressure `Pf`, plastic multiplier `λ` and accumulated plastic strain `EII`
+as well. The factor `perturbation_C` on the cohesion is a number or an array.
 """
 function compute_yieldfunction!(
         F::AbstractArray,
@@ -147,10 +158,15 @@ function compute_yieldfunction!(
         Pf = zero(P),
         λ = zero(P),
         EII = zero(P),
+        perturbation_C = one(eltype(P)),
         kwargs...,
     )
     for i in eachindex(F)
-        F[i] = compute_yieldfunction(s; P = P[i], τII = τII[i], Pf = Pf[i], λ = λ[i], EII = EII[i])
+        F[i] = compute_yieldfunction(
+            s;
+            P = P[i], τII = τII[i], Pf = Pf[i], λ = λ[i], EII = EII[i],
+            perturbation_C = argument_at(perturbation_C, i),
+        )
     end
 
     return nothing
@@ -172,29 +188,30 @@ end
 for t in (:NTuple, :SVector)
     @eval begin
         ## 3D derivatives
-        @inline ∂Q∂τxx(::DruckerPrager_regularised, τij::$(t){6, T}; τII = second_invariant(τij), kwargs...) where {T} = τij[1] / (2 * τII)
-        @inline ∂Q∂τyy(::DruckerPrager_regularised, τij::$(t){6, T}; τII = second_invariant(τij), kwargs...) where {T} = τij[2] / (2 * τII)
-        @inline ∂Q∂τzz(::DruckerPrager_regularised, τij::$(t){6, T}; τII = second_invariant(τij), kwargs...) where {T} = τij[3] / (2 * τII)
-        @inline ∂Q∂τyz(::DruckerPrager_regularised, τij::$(t){6, T}; τII = second_invariant(τij), kwargs...) where {T} = τij[4] / τII
-        @inline ∂Q∂τxz(::DruckerPrager_regularised, τij::$(t){6, T}; τII = second_invariant(τij), kwargs...) where {T} = τij[5] / τII
-        @inline ∂Q∂τxy(::DruckerPrager_regularised, τij::$(t){6, T}; τII = second_invariant(τij), kwargs...) where {T} = τij[6] / τII
+        @inline ∂Q∂τxx(::DruckerPrager_regularised, τij::$(t){6, T}; τII = second_invariant(τij), kwargs...) where {T} = divide_by_invariant(τij[1], 2 * τII)
+        @inline ∂Q∂τyy(::DruckerPrager_regularised, τij::$(t){6, T}; τII = second_invariant(τij), kwargs...) where {T} = divide_by_invariant(τij[2], 2 * τII)
+        @inline ∂Q∂τzz(::DruckerPrager_regularised, τij::$(t){6, T}; τII = second_invariant(τij), kwargs...) where {T} = divide_by_invariant(τij[3], 2 * τII)
+        @inline ∂Q∂τyz(::DruckerPrager_regularised, τij::$(t){6, T}; τII = second_invariant(τij), kwargs...) where {T} = divide_by_invariant(τij[4], τII)
+        @inline ∂Q∂τxz(::DruckerPrager_regularised, τij::$(t){6, T}; τII = second_invariant(τij), kwargs...) where {T} = divide_by_invariant(τij[5], τII)
+        @inline ∂Q∂τxy(::DruckerPrager_regularised, τij::$(t){6, T}; τII = second_invariant(τij), kwargs...) where {T} = divide_by_invariant(τij[6], τII)
         ## 2D derivatives
-        @inline ∂Q∂τxx(::DruckerPrager_regularised, τij::$(t){3, T}; τII = second_invariant(τij), kwargs...) where {T} = τij[1] / (2 * τII)
-        @inline ∂Q∂τyy(::DruckerPrager_regularised, τij::$(t){3, T}; τII = second_invariant(τij), kwargs...) where {T} = τij[2] / (2 * τII)
-        @inline ∂Q∂τxy(::DruckerPrager_regularised, τij::$(t){3, T}; τII = second_invariant(τij), kwargs...) where {T} = τij[3] / τII
+        @inline ∂Q∂τxx(::DruckerPrager_regularised, τij::$(t){3, T}; τII = second_invariant(τij), kwargs...) where {T} = divide_by_invariant(τij[1], 2 * τII)
+        @inline ∂Q∂τyy(::DruckerPrager_regularised, τij::$(t){3, T}; τII = second_invariant(τij), kwargs...) where {T} = divide_by_invariant(τij[2], 2 * τII)
+        @inline ∂Q∂τxy(::DruckerPrager_regularised, τij::$(t){3, T}; τII = second_invariant(τij), kwargs...) where {T} = divide_by_invariant(τij[3], τII)
     end
 end
 
 @inline ∂Q∂τII(p::DruckerPrager_regularised, τII::_T; P = zero(_T), kwargs...) where {_T} = one(_T) / 2
 
 """
-    compute_εII(p::DruckerPrager_regularised{_T,U,U1}, λdot::_T, τII::_T,  P)
+    compute_εII(p::DruckerPrager_regularised, λdot::_T, τII::_T, args::NamedTuple)
 
-This computes plastic strain rate invariant for a given ``λdot``
+Returns the invariant ``\\dot{\\lambda}/2`` of the plastic strain rate for a given ``λdot``, or zero unless the
+yield function is positive at the stress `τII`, the multiplier `λdot` and the remaining state `args`, such as `P`.
+A `τII` or `λ` in `args` is ignored.
 """
-function compute_εII(p::DruckerPrager_regularised{_T, U, U1}, λdot::_T, τII::_T, args::NamedTuple = NamedTuple()) where {_T, U, U1}
-    args = merge(args, (λ = λdot,))
-    F = compute_yieldfunction(p, args)
+function compute_εII(p::DruckerPrager_regularised, λdot::_T, τII::_T, args::NamedTuple = NamedTuple()) where {_T}
+    F = compute_yieldfunction(p, merge(args, (; τII, λ = λdot)))
     return F > 0 ? λdot * ∂Q∂τII(p, τII) : zero(_T)
 end
 

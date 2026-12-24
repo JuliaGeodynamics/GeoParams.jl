@@ -71,6 +71,18 @@ end
     ]
 end
 
+@testset "Unsupported tensor sizes" begin
+    for A in (zeros(2, 3), zeros(4, 4), @SMatrix(zeros(4, 4)))
+        @test_throws ArgumentError tensor2voigt(A)
+        @test_throws "2×2 or 3×3 tensor; got size $(size(A))" tensor2voigt(A)
+    end
+    for A in (zeros(4), @SVector(zeros(2)))
+        @test_throws ArgumentError voigt2tensor(A)
+        @test_throws "3 or 6 components; got $(length(A))" voigt2tensor(A)
+    end
+    @test @inferred(tensor2voigt([1.0 2.0; 2.0 3.0])) == [1.0, 3.0, 2.0]
+end
+
 @testset "Tensor algebra" begin
     # J2 TENSOR INVARIANT: 2D TESTS
     τ_xx, τ_yy, τ_xy = 1.0, 2.0, 3.0
@@ -181,6 +193,14 @@ end
     @test eltype(@inferred GeoParams.rotate_elastic_stress3D((0.5f0, -0.4f0, 0.2f0), τ32, 1.0f-3)) == Float32
     @test eltype(@inferred GeoParams.rotate_elastic_stress3D((0.0f0, 0.0f0, 0.0f0), τ32, 1.0f-3)) == Float32
 
+    # With inputs of different precisions, both vorticity branches return the promoted one.
+    for ω in ((0.0, 0.0, 0.0), (0.5, -0.4, 0.2)), dt in (1.0f0, 1.0)
+        @test eltype(@inferred GeoParams.rotate_elastic_stress3D(ω, τ32, dt)) == Float64
+        @test eltype(@inferred GeoParams.rotate_elastic_stress3D(Float32.(ω), τ32, dt)) == typeof(dt)
+    end
+    # A `Vector` is rotated for every vorticity.
+    @test GeoParams.rotate_elastic_stress3D([0.0, 0.0, 0.0], collect(τ0), dt) == collect(τ0)
+
     # Both rotations reproduce the Jaumann update τ ← R τ Rᵀ with R = exp(W dt) and
     # W = ½(∇v − ∇vᵀ), for a velocity field v = (γ y, 0, 0).
     γ, dt = 0.2, 1.0
@@ -220,5 +240,7 @@ dt = 1.0
     t4 = (0.1, 0.2, 0.3, 0.4)
     @test GeoParams.second_invariant(1.0, 2.0, t4) ≈ 2.659887215654077 rtol = 1.0e-12        # 2D
     @test GeoParams.second_invariant(1.0, 2.0, 3.0, t4, t4, t4) ≈ 2.6879360111431225 rtol = 1.0e-12  # 3D diag scalars
+    @test GeoParams.second_invariant(t4, 2 .* t4, 3.0) === GeoParams.second_invariant_staggered(t4, 2 .* t4, 3.0)       # 2D off-diag scalar
+    @test GeoParams.second_invariant((1.0, 1.0, 1.0, 1.0), (2.0, 2.0, 2.0, 2.0), 3.0) ≈ second_invariant(1.0, 2.0, 3.0)
     @test GeoParams.second_invariant(t4, t4, t4, 0.1, 0.2, 0.3) ≈ 0.5024937810560446 rtol = 1.0e-12   # 3D off-diag scalars
 end

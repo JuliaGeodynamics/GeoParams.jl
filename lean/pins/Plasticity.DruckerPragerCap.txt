@@ -1,4 +1,4 @@
-### src/Plasticity/DruckerPragerCap.jl => modeSwitchPressure
+### src/Plasticity/DruckerPragerCap.jl => ValidCap
 @with_kw_noshow struct DruckerPragerCap{T, U, U1, U2, S1 <: AbstractSoftening, S2 <: AbstractSoftening, S3 <: AbstractSoftening} <: AbstractPlasticity{T}
     softening_ϕ::S1 = NoSoftening()
     softening_C::S2 = NoSoftening()
@@ -13,6 +13,48 @@
     C::GeoUnit{T, U1} = 10.0e6Pa           # Cohesion
     η_vp::GeoUnit{T, U2} = 1.0e20Pa * s      # regularisation viscosity
     pT::GeoUnit{T, U1} = -1.0e5Pa           # Tensile strength
+
+    function DruckerPragerCap{T, U, U1, U2, S1, S2, S3}(
+            softening_ϕ, softening_C, softening_Ψ, ϕ, Ψ, sinϕ, cosϕ, sinΨ, cosΨ, C, η_vp, pT
+        ) where {T, U, U1, U2, S1 <: AbstractSoftening, S2 <: AbstractSoftening, S3 <: AbstractSoftening}
+        s = new{T, U, U1, U2, S1, S2, S3}(
+            softening_ϕ, softening_C, softening_Ψ, ϕ, Ψ, sinϕ, cosϕ, sinΨ, cosΨ, C, η_vp, pT
+        )
+        check_angles(s)
+        check_tensile_strength(s)
+        return s
+    end
+end
+
+### src/Plasticity/DruckerPragerCap.jl => ValidCap
+function check_tensile_strength(s::DruckerPragerCap)
+    C, pT = NumValue(s.C), NumValue(s.pT)
+    isfinite(C) && isfinite(pT) ||
+        throw(ArgumentError("DruckerPragerCap requires finite C and pT; got C = $(UnitValue(s.C)), pT = $(UnitValue(s.pT))"))
+    pT ≤ 0 ||
+        throw(ArgumentError("DruckerPragerCap requires a tensile strength pT ≤ 0; got pT = $(UnitValue(s.pT))"))
+    above_apex(sinϕ, cosϕ) = -pT * sinϕ ≤ (1 + 16 * eps(Float32)) * C * cosϕ
+    above_apex(NumValue(s.sinϕ), NumValue(s.cosϕ)) ||
+        throw(ArgumentError("DruckerPragerCap requires C cos(ϕ) + pT sin(ϕ) ≥ 0, a tensile strength not below the apex of the shear branch; got C = $(UnitValue(s.C)), pT = $(UnitValue(s.pT)), ϕ = $(UnitValue(s.ϕ))"))
+    ϕ = NumValue(s.ϕ)
+    ϕmax = max_friction_angle(s.softening_ϕ, ϕ)
+    ϕmax == ϕ || (ϕmax < 90 && above_apex(sincosd(ϕmax)...)) ||
+        throw(ArgumentError("DruckerPragerCap requires C cos(ϕ) + pT sin(ϕ) ≥ 0 at every friction angle that softening_ϕ gives; got C = $(UnitValue(s.C)), pT = $(UnitValue(s.pT)), and ϕ up to $ϕmax"))
+    return nothing
+end
+
+### src/Plasticity/DruckerPragerCap.jl => ValidCap
+function _promote_cap_pressure_units(C::GeoUnit, pT::GeoUnit)
+    if !isdimensional(C) && isdimensional(pT)
+        @warn "DruckerPragerCap: C was given without units but pT carries units; interpreting C in $(pT.unit). " maxlog = 1
+        return GeoUnit(C.val * pT.unit), pT
+    elseif isdimensional(C) && !isdimensional(pT)
+        @warn "DruckerPragerCap: pT was given without units but C carries units; interpreting pT in $(C.unit). " maxlog = 1
+        return C, GeoUnit(pT.val * C.unit)
+    elseif isdimensional(C) && pT.unit != C.unit
+        return C, GeoUnit(uconvert(C.unit, pT.val * pT.unit))
+    end
+    return C, pT
 end
 
 ### src/Plasticity/DruckerPragerCap.jl => softenedTensileStrength, softenedCapStrengths
@@ -23,7 +65,7 @@ end
     return C, pT
 end
 
-### src/Plasticity/DruckerPragerCap.jl => modeSwitchPressure
+### src/Plasticity/DruckerPragerCap.jl => tensileCap, TensileCap
 @inline function compute_tensile_cap(sinϕ::T, cosϕ::T, sinψ::T, C::T, pT::T) where {T}
     k = sinϕ
     kq = sinψ
@@ -32,16 +74,37 @@ end
     b = sqrt(one(T) + kq^2)
     cosa = inv(a)
     sina = k * cosa
-    py = (pT + c * cosa) * inv(one(T) - sina)
-    Ry = py - pT
+    # The radius Ry vanishes where pT reaches the apex -c/k of the shear branch. Every length below is
+    # a multiple of it, so that rounding there neither makes it negative nor divides zero by zero.
+    Ry = max(muladd(k, pT, c), zero(T)) * cosa * inv(one(T) - sina)
+    py = pT + Ry
     pd = @muladd py - Ry * sina
-    τd = @muladd k * pd + c # delimiter point
+    τd = Ry * cosa # delimiter point
     pq = @muladd pd + kq * τd
-    ## plotting parameters (not needed for the model, but useful for plotting the yield surface and flow potential)
     Rf = pq - pT
-    normvRf = sqrt((pd - pq)^2 + τd^2) * inv(Rf)
-    pdf = @muladd (pd - pq) * inv(normvRf) + pq
-    sdf = τd * inv(normvRf)
+    # point where the shear branch of the flow potential touches its cap, and the ratio of the
+    # distance between (pd, τd) and (pq, 0) to Rf
+    sdf = Rf * inv(b)
+    pdf = @muladd pq - kq * sdf
+    normvRf = b * cosa * inv(one(T) - sina + kq * cosa)
 
     return (; k, kq, c, a, b, py, Ry, pd, τd, pq, Rf, pdf, sdf, normvRf)
 end
+
+### src/Plasticity/DruckerPragerCap.jl => ValidCap
+max_friction_angle(softening::Union{LinearSoftening, NonLinearSoftening, DecaySoftening}, ϕ) =
+    max(ϕ, softening(zero(ϕ), ϕ), softening(oftype(ϕ, Inf), ϕ))
+max_friction_angle(::AbstractSoftening, ϕ) = ϕ
+
+### src/Plasticity/Plasticity.jl => ValidCap
+function check_angles(p::AbstractPlasticity)
+    ϕ, Ψ = NumValue(p.ϕ), NumValue(p.Ψ)
+    0 ≤ ϕ < 90 ||
+        throw(ArgumentError("$(nameof(typeof(p))) requires a friction angle 0 ≤ ϕ < 90 in degrees; got ϕ = $ϕ"))
+    isfinite(Ψ) ||
+        throw(ArgumentError("$(nameof(typeof(p))) requires a finite dilation angle Ψ; got Ψ = $Ψ"))
+    return nothing
+end
+
+### src/Plasticity/DruckerPragerCap.jl => ismode2Yield
+@inline ismode2_yield(py, pd, τd, τII, P) = τII * (py - pd) ≥ τd * (py - P)
