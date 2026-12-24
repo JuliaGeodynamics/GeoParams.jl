@@ -8,7 +8,7 @@ using Parameters, LaTeXStrings, Unitful, ForwardDiff, MuladdMacro
 using SpecialFunctions: erfc
 using ..Units
 using GeoParams:
-    AbstractMaterialParam, AbstractPhaseDiagramsStruct, AbstractMaterialParamsStruct
+    AbstractMaterialParam, AbstractPhaseDiagramsStruct, AbstractMaterialParamsStruct, _plain
 import Base.show, GeoParams.param_info
 using ..MaterialParameters: MaterialParamsInfo
 using Setfield # allows modifying fields in immutable struct
@@ -57,6 +57,26 @@ function check_nonzero(p, name::Symbol, v::GeoUnit)
     iszero(NumValue(v)) &&
         throw(ArgumentError("$(nameof(typeof(p))) divides by $name and requires $name ≠ 0; got $name = $(UnitValue(v))"))
     return nothing
+end
+
+# 1 / (1 + exp(θ)) and the magnitude of its derivative with respect to θ. Only exponentials of
+# nonpositive numbers appear: exp(θ) overflows for large θ (above 88 in Float32), and the
+# derivative, also the one automatic differentiation forms, would then be Inf * 0 = NaN.
+@inline function sigmoid_fraction(θ)
+    e = exp(θ > 0 ? -θ : θ)
+    return (θ > 0 ? e : one(e)) / (1 + e)
+end
+
+@inline function sigmoid_slope(θ)
+    e = exp(θ > 0 ? -θ : θ)
+    return e / (1 + e)^2
+end
+
+# ϕ confined to [0, 1]. The plain value is compared because a dual number whose value rounds to 0 or
+# 1 must keep its derivative; comparisons of dual numbers, as in `clamp`, break such ties by it.
+@inline function confine_fraction(ϕ)
+    v = _plain(ϕ)
+    return v > 1 ? one(ϕ) : v < 0 ? zero(ϕ) : ϕ
 end
 
 # Caricchi  -------------------------------------------------------
@@ -113,9 +133,9 @@ function (p::MeltingParam_Caricchi)(; T, kwargs...)
     Tc = precision_of(T)
     @unpack_val Tc a, b, c = p
     θ = (a - (T - c)) / b
-    ϕ = 1 / (1 + exp(θ))
+    ϕ = sigmoid_fraction(θ)
     if p.apply_bounds
-        ϕ = clamp(ϕ, Tc(0.0), Tc(1.0))
+        ϕ = confine_fraction(ϕ)
     end
     return ϕ
 end
@@ -124,11 +144,11 @@ function compute_dϕdT(p::MeltingParam_Caricchi; T, kwargs...)
     Tc = precision_of(T)
     @unpack_val Tc a, b, c = p
 
-    _b = inv(b)
-    dϕdT = exp((a + c - T) * _b) / (b * ((1 + exp((a + c - T) * _b))^2))
+    θ = (a - (T - c)) / b
+    dϕdT = sigmoid_slope(θ) / b
 
-    ϕ = 1 / (1 + exp((a + c - T) * _b))
-    if p.apply_bounds && (ϕ < 0 || ϕ > 1)
+    ϕ = sigmoid_fraction(θ)
+    if p.apply_bounds && (_plain(ϕ) < 0 || _plain(ϕ) > 1)
         dϕdT = zero(dϕdT)
     end
 
@@ -210,9 +230,9 @@ function (p::MeltingParam_Smooth3rdOrder)(; T, kwargs...)
 
     θ = min(evalpoly(x, (a, b, c, d)), Tc(200.0))
 
-    ϕ = inv(1 + exp(θ))
+    ϕ = sigmoid_fraction(θ)
     if p.apply_bounds
-        ϕ = clamp(ϕ, Tc(0.0), Tc(1.0))
+        ϕ = confine_fraction(ϕ)
     end
     return ϕ
 end
@@ -224,13 +244,12 @@ function compute_dϕdT(p::MeltingParam_Smooth3rdOrder; T, kwargs...)
     x = (T - T0) / Tchar
     θ = min(evalpoly(x, (a, b, c, d)), Tc(200.0))
 
-    dϕdT =
-        -exp(θ) *
-        (1 / (1 + exp(θ))^2) *
-        (b / Tchar + (3d * x^2) / Tchar + (2(T - T0) * c) / (Tchar^2))
+    # Where the slope underflows to zero, dθ/dT may overflow and must not multiply it.
+    slope = sigmoid_slope(θ)
+    dϕdT = slope <= 0 ? zero(slope) : -slope * (evalpoly(x, (b, 2c, 3d)) / Tchar)
 
-    ϕ = inv(1 + exp(θ))
-    if p.apply_bounds && (ϕ < 0 || ϕ > 1)
+    ϕ = sigmoid_fraction(θ)
+    if p.apply_bounds && (_plain(ϕ) < 0 || _plain(ϕ) > 1)
         dϕdT = zero(dϕdT)
     end
 

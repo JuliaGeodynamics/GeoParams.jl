@@ -35,7 +35,7 @@ section Generic
 variable {α : Type} [Scalar α]
 
 /-- Bounds of `MeltingParam_Caricchi` and `MeltingParam_Smooth3rdOrder`: with
-`apply_bounds`, `clamp(ϕ, 0, 1)`. -/
+`apply_bounds`, `confine_fraction(ϕ)`. -/
 def confined (applyBounds : Bool) (ϕ : α) : α :=
   if applyBounds then if lt 1 ϕ then 1 else if lt ϕ 0 then 0 else ϕ else ϕ
 
@@ -44,23 +44,29 @@ def confined (applyBounds : Bool) (ϕ : α) : α :=
 def confinedD (applyBounds : Bool) (ϕ dϕ : α) : α :=
   if applyBounds && (lt ϕ 0 || lt 1 ϕ) then 0 else dϕ
 
+/-- `sigmoid_fraction(θ)`: `1 / (1 + exp θ)`, evaluated without a positive exponent. -/
+def sigmoidFraction (θ : α) : α :=
+  let e := exp (if lt 0 θ then -θ else θ)
+  (if lt 0 θ then e else 1) / (1 + e)
+
+/-- `sigmoid_slope(θ)`: minus the derivative of `sigmoidFraction`. -/
+def sigmoidSlope (θ : α) : α :=
+  let e := exp (if lt 0 θ then -θ else θ)
+  e / ((1 + e) * (1 + e))
+
 /-- The formula of `MeltingParam_Caricchi(; a, b, c)`, without bounds. -/
-def caricchi (a b c T : α) : α :=
-  let θ := (a - (T - c)) / b
-  1 / (1 + exp θ)
+def caricchi (a b c T : α) : α := sigmoidFraction ((a - (T - c)) / b)
 
 /-- `MeltingParam_Caricchi(; a, b, c, apply_bounds)` -/
 def caricchiLaw (applyBounds : Bool) (a b c T : α) : α :=
   confined applyBounds (caricchi a b c T)
 
 /-- The formula of `compute_dϕdT(::MeltingParam_Caricchi; T)`, without bounds. -/
-def caricchi_dϕdT (a b c T : α) : α :=
-  let ib := b⁻¹
-  exp ((a + c - T) * ib) / (b * ((1 + exp ((a + c - T) * ib)) * (1 + exp ((a + c - T) * ib))))
+def caricchi_dϕdT (a b c T : α) : α := sigmoidSlope ((a - (T - c)) / b) / b
 
 /-- `compute_dϕdT(::MeltingParam_Caricchi; T)` -/
 def caricchiLaw_dϕdT (applyBounds : Bool) (a b c T : α) : α :=
-  confinedD applyBounds (1 / (1 + exp ((a + c - T) * b⁻¹))) (caricchi_dϕdT a b c T)
+  confinedD applyBounds (caricchi a b c T) (caricchi_dϕdT a b c T)
 
 /-- `evalpoly(x, (a, b, c, d))` -/
 def poly3 (a b c d x : α) : α := a + x * (b + x * (c + x * d))
@@ -72,7 +78,7 @@ def smooth3θ (a b c d T0 Tchar T : α) : α :=
 
 /-- The formula of `MeltingParam_Smooth3rdOrder(; a, b, c, d, T0, Tchar)`, without bounds. -/
 def smooth3 (a b c d T0 Tchar T : α) : α :=
-  (1 + exp (smooth3θ a b c d T0 Tchar T))⁻¹
+  sigmoidFraction (smooth3θ a b c d T0 Tchar T)
 
 /-- `MeltingParam_Smooth3rdOrder(; a, b, c, d, T0, Tchar, apply_bounds)` -/
 def smooth3Law (applyBounds : Bool) (a b c d T0 Tchar T : α) : α :=
@@ -81,9 +87,8 @@ def smooth3Law (applyBounds : Bool) (a b c d T0 Tchar T : α) : α :=
 /-- The formula of `compute_dϕdT(::MeltingParam_Smooth3rdOrder; T)`, without bounds. -/
 def smooth3_dϕdT (a b c d T0 Tchar T : α) : α :=
   let x := (T - T0) / Tchar
-  let θ := smooth3θ a b c d T0 Tchar T
-  Neg.neg (exp θ) * (1 / ((1 + exp θ) * (1 + exp θ))) *
-    (b / Tchar + 3 * d * (x * x) / Tchar + 2 * (T - T0) * c / (Tchar * Tchar))
+  let slope := sigmoidSlope (smooth3θ a b c d T0 Tchar T)
+  if le slope 0 then 0 else -slope * ((b + x * (2 * c + x * (3 * d))) / Tchar)
 
 /-- `compute_dϕdT(::MeltingParam_Smooth3rdOrder; T)` -/
 def smooth3Law_dϕdT (applyBounds : Bool) (a b c d T0 Tchar T : α) : α :=
@@ -168,6 +173,29 @@ abbrev ValidInterval (Ts Tl : ℝ) : Prop := Ts < Tl
 /-- `MeltingParam_Assimilation` accepts these parameters. -/
 abbrev ValidAssimilation (Ts Tl a : ℝ) : Prop := Ts < Tl ∧ 0 < a
 
+theorem sigmoidFraction_eq (θ : ℝ) : sigmoidFraction θ = 1 / (1 + Real.exp θ) := by
+  simp only [sigmoidFraction, Scalar.exp_real, Scalar.lt_real, decide_eq_true_eq]
+  split_ifs with h
+  · have := Real.exp_pos θ
+    rw [Real.exp_neg]; field_simp; ring
+  · rfl
+
+theorem sigmoidSlope_eq (θ : ℝ) : sigmoidSlope θ = Real.exp θ / (1 + Real.exp θ) ^ 2 := by
+  simp only [sigmoidSlope, Scalar.exp_real, Scalar.lt_real, decide_eq_true_eq]
+  split_ifs with h
+  · have := Real.exp_pos θ
+    rw [Real.exp_neg]; field_simp; ring
+  · ring
+
+theorem sigmoidSlope_pos (θ : ℝ) : 0 < sigmoidSlope θ := by
+  rw [sigmoidSlope_eq]; positivity
+
+/-- Over `ℝ` the slope never vanishes, so the underflow branch is not taken. -/
+theorem smooth3_dϕdT_eq (a b c d T0 Tchar T : ℝ) : smooth3_dϕdT a b c d T0 Tchar T =
+    -sigmoidSlope (smooth3θ a b c d T0 Tchar T) *
+      ((b + (T - T0) / Tchar * (2 * c + (T - T0) / Tchar * (3 * d))) / Tchar) := by
+  simp [smooth3_dϕdT, not_le.2 (sigmoidSlope_pos _)]
+
 theorem confined_of_mem {ϕ : ℝ} (h : 0 < ϕ ∧ ϕ < 1) (ab : Bool) : confined ab ϕ = ϕ := by
   simp [confined, h.1.not_gt, h.2.not_gt]
 
@@ -229,7 +257,7 @@ theorem bounded_laws_outside_witness :
 /-! ### `MeltingParam_Caricchi` -/
 
 private theorem caricchi_mem_raw (a b c T : ℝ) : 0 < caricchi a b c T ∧ caricchi a b c T < 1 := by
-  simp only [caricchi, Scalar.exp_real]
+  simp only [caricchi, sigmoidFraction_eq]
   have := Real.exp_pos ((a - (T - c)) / b)
   exact ⟨by positivity, by rw [div_lt_one (by positivity)]; linarith⟩
 
@@ -239,9 +267,7 @@ private theorem caricchiLaw_eq (ab : Bool) (a b c : ℝ) : caricchiLaw ab a b c 
 private theorem caricchiLaw_dϕdT_eq (ab : Bool) (a b c : ℝ) :
     caricchiLaw_dϕdT ab a b c = caricchi_dϕdT a b c := by
   funext T
-  have e : 1 / (1 + Scalar.exp ((a + c - T) * b⁻¹)) = caricchi a b c T := by
-    simp only [caricchi, show (a + c - T) * b⁻¹ = (a - (T - c)) / b by ring]
-  rw [caricchiLaw_dϕdT, e, confinedD_of_mem (caricchi_mem_raw a b c T)]
+  rw [caricchiLaw_dϕdT, confinedD_of_mem (caricchi_mem_raw a b c T)]
 
 /-- The docstring: with `apply_bounds = true` "ϕ is confined to [0, 1]". The melt fraction is a
 fraction for either value of the flag. -/
@@ -250,6 +276,15 @@ theorem caricchi_mem {a b c : ℝ} (_hb : ValidCaricchi b) (ab : Bool) (T : ℝ)
   rw [caricchiLaw_eq]; exact caricchi_mem_raw a b c T
 
 theorem caricchi_mem_witness : ∃ _a b _c : ℝ, ValidCaricchi b :=
+  ⟨800, 23, 273.15, by norm_num⟩
+
+/-- The docstring: "θ = (a - (T - c)) / b" and "ϕ = 1 / (1 + e^θ)". The law evaluates this
+without a positive exponent. -/
+theorem caricchi_formula {a b c : ℝ} (_hb : ValidCaricchi b) (ab : Bool) (T : ℝ) :
+    caricchiLaw ab a b c T = 1 / (1 + Real.exp ((a - (T - c)) / b)) := by
+  rw [caricchiLaw_eq, caricchi, sigmoidFraction_eq]
+
+theorem caricchi_formula_witness : ∃ _a b _c : ℝ, ValidCaricchi b :=
   ⟨800, 23, 273.15, by norm_num⟩
 
 /-- "The formula never leaves this range, so `apply_bounds = false` gives the same values": the
@@ -268,7 +303,7 @@ theorem caricchi_strictMono {a b c : ℝ} (hb : 0 < b) (ab : Bool) :
     StrictMono (caricchiLaw ab a b c) := by
   rw [caricchiLaw_eq]
   intro x y hxy
-  simp only [caricchi, Scalar.exp_real]
+  simp only [caricchi, sigmoidFraction_eq]
   apply one_div_lt_one_div_of_lt (by positivity)
   gcongr
 
@@ -282,10 +317,9 @@ theorem caricchi_hasDerivAt {a b c : ℝ} (hb : ValidCaricchi b) (ab : Bool) (T 
   rw [caricchiLaw_eq, caricchiLaw_dϕdT_eq]
   have hθ := ((hasDerivAt_const T a).sub ((hasDerivAt_id' T).sub_const c)).div_const b
   have h := (hθ.exp.const_add 1).inv (by positivity)
-  have e : (a + c - T) * b⁻¹ = (a - (T - c)) / b := by ring
-  simp only [caricchi_dϕdT, Scalar.exp_real, e]
+  simp only [caricchi_dϕdT, sigmoidSlope_eq]
   convert h using 1
-  · funext x; simp [caricchi]
+  · funext x; simp [caricchi, sigmoidFraction_eq]
   · simp only [Pi.sub_apply]; field_simp; ring
 
 theorem caricchi_hasDerivAt_witness : ∃ _a b _c : ℝ, ValidCaricchi b :=
@@ -295,7 +329,7 @@ theorem caricchi_hasDerivAt_witness : ∃ _a b _c : ℝ, ValidCaricchi b :=
 
 private theorem smooth3_mem_raw (a b c d T0 Tchar T : ℝ) :
     0 < smooth3 a b c d T0 Tchar T ∧ smooth3 a b c d T0 Tchar T < 1 := by
-  simp only [smooth3, Scalar.exp_real]
+  simp only [smooth3, sigmoidFraction_eq, one_div]
   have := Real.exp_pos (smooth3θ a b c d T0 Tchar T)
   exact ⟨by positivity, inv_lt_one_of_one_lt₀ (by linarith)⟩
 
@@ -334,7 +368,7 @@ theorem smooth3_cap_error {a b c d T0 Tchar : ℝ} (_hc : ValidSmooth3 Tchar) (a
         d * ((T - T0) / Tchar) ^ 3))| ≤ Real.exp (-200) := by
   rw [smooth3Law_eq, show a + b * ((T - T0) / Tchar) + c * ((T - T0) / Tchar) ^ 2 +
     d * ((T - T0) / Tchar) ^ 3 = poly3 a b c d ((T - T0) / Tchar) by simp only [poly3]; ring]
-  simp only [smooth3, smooth3θ, Scalar.exp_real, Scalar.lt_real, decide_eq_true_eq]
+  simp only [smooth3, sigmoidFraction_eq, one_div, smooth3θ, Scalar.lt_real, decide_eq_true_eq]
   set θ := poly3 a b c d ((T - T0) / Tchar)
   split_ifs with h
   · have h1 : Real.exp 200 ≤ Real.exp θ := Real.exp_le_exp.2 h.le
@@ -342,9 +376,9 @@ theorem smooth3_cap_error {a b c d T0 Tchar : ℝ} (_hc : ValidSmooth3 Tchar) (a
     have h2 : (1 + Real.exp θ)⁻¹ ≤ (1 + Real.exp 200)⁻¹ := by gcongr
     have h3 : (1 + Real.exp 200)⁻¹ ≤ (Real.exp 200)⁻¹ := by gcongr; linarith
     have h4 : 0 ≤ (1 + Real.exp θ)⁻¹ := by positivity
-    rw [one_div, abs_of_nonneg (by linarith), Real.exp_neg]
+    rw [abs_of_nonneg (by linarith), Real.exp_neg]
     linarith
-  · rw [one_div, sub_self, abs_zero]; exact (Real.exp_pos _).le
+  · rw [sub_self, abs_zero]; exact (Real.exp_pos _).le
 
 theorem smooth3_cap_error_witness : ∃ _a _b _c _d _T0 Tchar : ℝ, ValidSmooth3 Tchar :=
   ⟨517.9, -1619, 1699, -597.4, 273.15, 1000, by norm_num⟩
@@ -367,10 +401,10 @@ theorem smooth3_hasDerivAt {a b c d T0 Tchar : ℝ} (hc : ValidSmooth3 Tchar)
   have hev : smooth3 a b c d T0 Tchar =ᶠ[𝓝 T] fun x => (1 + Real.exp (g x))⁻¹ := by
     filter_upwards [hcont.preimage_mem_nhds (Iio_mem_nhds hθ)] with x hx
     have hx' : poly3 a b c d ((x - T0) / Tchar) < 200 := hx
-    simp [smooth3, smooth3θ, not_lt.2 hx'.le, hg]
+    simp [smooth3, sigmoidFraction_eq, smooth3θ, not_lt.2 hx'.le, hg]
   have h := (hgd.exp.const_add 1).inv (by positivity)
   refine HasDerivAt.congr_of_eventuallyEq ?_ hev
-  simp only [smooth3_dϕdT, smooth3θ, Scalar.exp_real, Scalar.lt_real]
+  simp only [smooth3_dϕdT_eq, sigmoidSlope_eq, smooth3θ, Scalar.lt_real]
   simp only [show ¬ (200 : ℝ) < poly3 a b c d ((T - T0) / Tchar) from not_lt.2 hθ.le,
     decide_false, Bool.false_eq_true, ↓reduceIte]
   convert h using 1
@@ -404,14 +438,14 @@ private theorem smooth3_monotone {a b c d T0 Tchar : ℝ} (hc : 0 < Tchar) (hd :
   constructor
   · intro x y hxy
     have := hθ.antitone hxy
-    simp only [smooth3, smooth3θ, Scalar.exp_real, Scalar.lt_real, decide_eq_true_eq]
+    simp only [smooth3, sigmoidFraction_eq, one_div, smooth3θ, Scalar.lt_real, decide_eq_true_eq]
     apply inv_anti₀ (by positivity)
     gcongr
     split_ifs <;> linarith
   · intro x hx y hy hxy
     have := hθ hxy
     simp only [mem_ofPred_eq] at hx hy this
-    simp only [smooth3, smooth3θ, Scalar.exp_real, Scalar.lt_real, decide_eq_true_eq,
+    simp only [smooth3, sigmoidFraction_eq, one_div, smooth3θ, Scalar.lt_real, decide_eq_true_eq,
       ite_eq_right hx.not_gt, ite_eq_right hy.not_gt]
     apply inv_strictAnti₀ (by positivity)
     gcongr
@@ -861,6 +895,7 @@ end Real
 def entries : List Registry.Entry := [
   { thm := ``bounded_laws_outside, id := "meltfraction-bounds-outside" },
   { thm := ``caricchi_mem, id := "meltfraction-caricchi-range" },
+  { thm := ``caricchi_formula, id := "meltfraction-caricchi-formula" },
   { thm := ``caricchi_bounds_inactive, id := "meltfraction-caricchi-bounds-inactive" },
   { thm := ``caricchi_strictMono, id := "meltfraction-caricchi-increasing" },
   { thm := ``caricchi_hasDerivAt, id := "meltfraction-caricchi-derivative" },

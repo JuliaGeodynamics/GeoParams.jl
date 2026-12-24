@@ -465,6 +465,50 @@ using LaTeXStrings
         end
     end
 
+    # exp(θ) exceeds floatmax(Float32) for θ > 88, which the cold end of every curve reaches.
+    @testset "sigmoid laws are finite where exp(θ) overflows" begin
+        derivative = GeoParams.ForwardDiff.derivative
+        rhyolite = (; a = 3043.0, b = -10552.0, c = 12204.9, d = -4709.0)
+        for p in (MeltingParam_Smooth3rdOrder(), MeltingParam_Smooth3rdOrder(; rhyolite...))
+            k = map(NumValue, (p.a, p.b, p.c, p.d))
+            T0, Tchar = NumValue(p.T0), NumValue(p.Tchar)
+            for T in 200.0:1.0:2500.0
+                d64 = compute_dϕdT(p, (; T))
+                d32 = @inferred compute_dϕdT(p, (; T = Float32(T)))
+                @test d32 isa Float32
+                @test isfinite(d64) && isfinite(d32)
+                @test d64 >= 0 && d32 >= 0
+                # dϕ/dT = s |θ'|. Rounding perturbs θ by about eps times the sum of its terms, which
+                # changes s by the same relative amount, and θ' by eps times the sum of its terms.
+                x = abs(T - T0) / Tchar
+                ϕ = compute_meltfraction(p, (; T))
+                s = min(ϕ, 1 - ϕ)
+                terms = evalpoly(x, abs.(k))
+                dterms = evalpoly(x, (abs(k[2]), 2abs(k[3]), 3abs(k[4]))) / Tchar
+                @test d32 ≈ d64 rtol = 0 atol = eps(Float32) * (terms * d64 + dterms * s) + floatmin(Float32)
+            end
+            # strictly increasing through the melting range
+            @test all(T -> compute_dϕdT(p, (; T)) > 0, 1000.0:1500.0)
+        end
+        # A narrow or negative width reaches the overflow within 0-5000 K, in Float64 for |b| = 1 K.
+        laws = (
+            MeltingParam_Smooth3rdOrder(), MeltingParam_Smooth3rdOrder(; rhyolite...), MeltingParam_Caricchi(),
+            MeltingParam_Caricchi(; b = 1.0K), MeltingParam_Caricchi(; b = -1.0K),
+        )
+        for p in laws, F in (Float32, Float64)
+            f(T) = compute_meltfraction(p, (; T))
+            df(T) = compute_dϕdT(p, (; T))
+            for T in F(0):F(20):F(5000)
+                @test isfinite(df(T))
+                # Where θ is capped at 200, f is constant and df is of order exp(-200) = 1e-87.
+                @test derivative(f, T) ≈ df(T) rtol = 1.0e4 * eps(F) atol = max(floatmin(F), 1.0e-80)
+                @test isfinite(derivative(df, T))
+            end
+            @test isfinite(df(floatmax(F)))
+            @test 0 <= f(floatmax(F)) <= 1
+        end
+    end
+
     # The docstring of MeltingParam_5thOrder documents the decrease.
     @testset "refuted: meltfraction-poly5-monotone" begin
         p = MeltingParam_5thOrder()
