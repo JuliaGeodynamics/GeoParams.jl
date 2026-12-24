@@ -38,7 +38,7 @@ function (s::T_Conductivity_Whittington)(; T, kwargs...)
     Tc = precision_of(T)
     @unpack_like T Tc a0, a1, b0, b1, c0, c1, molmass, Tcutoff, rho, d, e, f, g = s
 
-    if _plain(T) ≤ Tcutoff
+    if _plain(T) ≤ _plain(Tcutoff)
         return (a0 + b0 * T - c0 / T^2) / molmass * (d / T - e) * rho
     else
         return (a1 + b1 * T - c1 / T^2) / molmass * (f - g * T) * rho
@@ -54,7 +54,7 @@ function (s::T_Conductivity_Whittington)(T::AbstractArray; kwargs...)
     # `map` lets the output element type follow the computation, so both the unitless
     # and the dimensional (Quantity array) paths return a correctly-typed array.
     return map(T) do Ti
-        if _plain(Ti) <= Tcutoff
+        if _plain(Ti) <= _plain(Tcutoff)
             a, b, c = a0, b0, c0
             κ = d / Ti - e
         else
@@ -210,8 +210,7 @@ end
 function (s::T_Conductivity_Moitra)(; T, kwargs...)
     Tc = precision_of(T)
     @unpack_like T Tc a0, b0, a1, b1, Tg = s
-    # Compared like in `T_HeatCapacity_Moitra`, so that a dual number at Tg takes the same branch in both
-    α = T < Tg ? a0 * T^(-41 // 100) + b0 * T : a1 + b1 * T
+    α = _plain(T) < _plain(Tg) ? a0 * T^(-41 // 100) + b0 * T : a1 + b1 * T
     return compute_density(s.ρ, (; T, kwargs...)) * compute_heatcapacity(s.Cp, (; T, kwargs...)) * α
 end
 
@@ -233,10 +232,11 @@ end
     end
 end
 
-### src/Energy/Conductivity.jl => smoothStep
+### src/Energy/HeatCapacity.jl => smoothStep
 @inline function smooth_step(θ)
-    e = exp(θ > 0 ? -θ : θ)
-    return (θ > 0 ? one(e) : e) / (1 + e)
+    positive = _plain(θ) > 0
+    e = exp(positive ? -θ : θ)
+    return (positive ? one(e) : e) / (1 + e)
 end
 
 ### src/Energy/Conductivity.jl => moitraSmoothed, glass, melt, moitraSmoothedLaw

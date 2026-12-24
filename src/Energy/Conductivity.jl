@@ -9,7 +9,7 @@ using Parameters, LaTeXStrings, Unitful
 using ..Units
 using ..Units: _with_eltype
 using ..Density: AbstractDensity, ConstantDensity, HalbachChatterjee_Density, check_positive, compute_density
-using ..HeatCapacity: AbstractHeatCapacity, T_HeatCapacity_Moitra, T_HeatCapacity_Moitra_smoothed, compute_heatcapacity
+using ..HeatCapacity: AbstractHeatCapacity, T_HeatCapacity_Moitra, T_HeatCapacity_Moitra_smoothed, compute_heatcapacity, smooth_step
 using GeoParams: AbstractMaterialParam, AbstractMaterialParamsStruct, @extractors, add_extractor_functions, _plain
 using ..MaterialParameters: MaterialParamsInfo
 import Base.show, GeoParams.param_info
@@ -175,7 +175,7 @@ function (s::T_Conductivity_Whittington)(; T, kwargs...)
     Tc = precision_of(T)
     @unpack_like T Tc a0, a1, b0, b1, c0, c1, molmass, Tcutoff, rho, d, e, f, g = s
 
-    if _plain(T) ≤ Tcutoff
+    if _plain(T) ≤ _plain(Tcutoff)
         return (a0 + b0 * T - c0 / T^2) / molmass * (d / T - e) * rho
     else
         return (a1 + b1 * T - c1 / T^2) / molmass * (f - g * T) * rho
@@ -190,7 +190,7 @@ function (s::T_Conductivity_Whittington)(T::AbstractArray; kwargs...)
     # `map` lets the output element type follow the computation, so both the unitless
     # and the dimensional (Quantity array) paths return a correctly-typed array.
     return map(T) do Ti
-        if _plain(Ti) <= Tcutoff
+        if _plain(Ti) <= _plain(Tcutoff)
             a, b, c = a0, b0, c0
             κ = d / Ti - e
         else
@@ -508,8 +508,7 @@ end
 function (s::T_Conductivity_Moitra)(; T, kwargs...)
     Tc = precision_of(T)
     @unpack_like T Tc a0, b0, a1, b1, Tg = s
-    # Compared like in `T_HeatCapacity_Moitra`, so that a dual number at Tg takes the same branch in both
-    α = T < Tg ? a0 * T^(-41 // 100) + b0 * T : a1 + b1 * T
+    α = _plain(T) < _plain(Tg) ? a0 * T^(-41 // 100) + b0 * T : a1 + b1 * T
     return compute_density(s.ρ, (; T, kwargs...)) * compute_heatcapacity(s.Cp, (; T, kwargs...)) * α
 end
 
@@ -550,13 +549,6 @@ T_Conductivity_Moitra_smoothed(args...) = promote_construct(T_Conductivity_Moitr
 
 function param_info(s::T_Conductivity_Moitra_smoothed)
     return MaterialParamsInfo(; Equation = L"k = \rho c_p \alpha;\ \alpha = (1 - H) \alpha_{glass} + H \alpha_{melt};\ H = 1/(1 + \exp(-4 (T - T_g)/\Delta T_g))")
-end
-
-# 1 / (1 + exp(-θ)). Only exponentials of nonpositive numbers appear: exp(-θ) overflows for θ far
-# below zero (-88 in Float32), and automatic differentiation would then form Inf * 0 = NaN.
-@inline function smooth_step(θ)
-    e = exp(θ > 0 ? -θ : θ)
-    return (θ > 0 ? one(e) : e) / (1 + e)
 end
 
 function (s::T_Conductivity_Moitra_smoothed)(; T, kwargs...)

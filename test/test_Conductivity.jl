@@ -127,12 +127,15 @@ end
     end
 
     # at the branch point, a dual number takes the branch of its value
-    law, T = T_Conductivity_Whittington(), 846.0
-    for slope in (1.0, -1.0)
+    for (law, T) in ((T_Conductivity_Whittington(), 846.0), (T_Conductivity_Moitra(), 1000.0)), slope in (1.0, -1.0)
         T_dual = FD.Dual(T, slope)
         @test FD.value(compute_conductivity(law, (; T = T_dual))) ≈ compute_conductivity(law, (; T))
-        @test FD.value(only(compute_conductivity(law, [T_dual]))) ≈ compute_conductivity(law, (; T))
+        k = [zero(T_dual)]
+        compute_conductivity!(k, law, (; T = [T_dual]))
+        @test FD.value(only(k)) ≈ compute_conductivity(law, (; T))
     end
+    law, T = T_Conductivity_Whittington(), 846.0
+    @test all(s -> FD.value(only(compute_conductivity(law, [FD.Dual(T, s)]))) ≈ compute_conductivity(law, (; T)), (1.0, -1.0))
 end
 
 @testset "TP_Conductivity: array calls promote P and T" begin

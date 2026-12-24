@@ -23,7 +23,7 @@ src/Density/Density.jl	modeled	Density.EquationOfState, Density.Mixtures, Energy
 src/Elasticity/Elasticity.jl	modeled	Elasticity; not modeled: effective strain rate
 src/Energy/Conductivity.jl	modeled	Energy.Conductivity; not modeled: ConstantConductivity
 src/Energy/Energy.jl	excluded: no constitutive law	
-src/Energy/HeatCapacity.jl	modeled	Energy.HeatCapacity; not modeled: ConstantHeatCapacity, Vector_HeatCapacity, enthalpy of phase diagrams
+src/Energy/HeatCapacity.jl	modeled	Energy.Conductivity, Energy.HeatCapacity; not modeled: ConstantHeatCapacity, Vector_HeatCapacity, enthalpy of phase diagrams
 src/Energy/LatentHeat.jl	excluded: constant value	
 src/Energy/RadioactiveHeat.jl	modeled	Energy.Heating; not modeled: ConstantRadioactiveHeat
 src/Energy/Shearheating.jl	modeled	Energy.Heating

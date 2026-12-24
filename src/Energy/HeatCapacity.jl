@@ -10,7 +10,7 @@ using Parameters, LaTeXStrings, Unitful
 using ..Units
 using ..PhaseDiagrams
 using ..Density: ThreePhase_Density, compute_density, check_positive
-using GeoParams: AbstractMaterialParam, AbstractMaterialParamsStruct, @extractors, add_extractor_functions, AbstractPhaseDiagramsStruct
+using GeoParams: AbstractMaterialParam, AbstractMaterialParamsStruct, @extractors, add_extractor_functions, AbstractPhaseDiagramsStruct, _plain
 import Base.show, GeoParams.param_info
 import ..Units: isdimensional
 using ..MaterialParameters: MaterialParamsInfo
@@ -30,6 +30,9 @@ export compute_heatcapacity, # calculation routines
     param_info
 
 include("../Computations.jl")
+
+# Comparisons of `_plain` values: a dual number equal to a bound compares by its partials, which would
+# select the branch, or the `NaN`, of the other side.
 
 # Constant Heat Capacity -------------------------------------------------------
 """
@@ -113,7 +116,7 @@ end
     Tc = precision_of(T)
     @unpack_like T Tc a0, a1, b0, b1, c0, c1, molmass, Tcutoff = a
 
-    if T ≤ Tcutoff
+    if _plain(T) ≤ _plain(Tcutoff)
         return (a0 + b0 * T - c0 / T^2) / molmass
     else
         return (a1 + b1 * T - c1 / T^2) / molmass
@@ -161,7 +164,7 @@ end
 @inline function compute_heatcapacity(a::T_HeatCapacity_Moitra; T, kwargs...)
     Tc = precision_of(T)
     @unpack_like T Tc a0, b0, c0, d0, a1, b1, Tg = a
-    return T < Tg ? a0 + b0 * T + c0 / T^2 + d0 / sqrt(T) : a1 + b1 * T
+    return _plain(T) < _plain(Tg) ? a0 + b0 * T + c0 / T^2 + d0 / sqrt(T) : a1 + b1 * T
 end
 
 function show(io::IO, g::T_HeatCapacity_Moitra)
@@ -206,8 +209,9 @@ end
 # 1 / (1 + exp(-θ)), with exponentials of nonpositive numbers only: for θ far below zero, exp(-θ) overflows and
 # automatic differentiation forms Inf * 0 = NaN.
 @inline function smooth_step(θ)
-    e = exp(θ > 0 ? -θ : θ)
-    return (θ > 0 ? one(e) : e) / (1 + e)
+    positive = _plain(θ) > 0
+    e = exp(positive ? -θ : θ)
+    return (positive ? one(e) : e) / (1 + e)
 end
 
 @inline function compute_heatcapacity(a::T_HeatCapacity_Moitra_smoothed; T, kwargs...)
@@ -269,7 +273,7 @@ end
     ρm, ρx = compute_density(a.ρ.ρmelt, kwargs), compute_density(a.ρ.ρsolid, kwargs)
     cpm, cpx = compute_heatcapacity(a.Cpmelt, kwargs), compute_heatcapacity(a.Cpsolid, kwargs)
     ϕ_m = 1 - (ϕ_x + ϕ_gas)   # 1 - ϕ_x - ϕ_gas rounds below zero for fractions that add up to 1
-    (ϕ_x >= 0 && ϕ_gas >= 0 && ϕ_m >= 0) || return cpm * precision_of(cpm)(NaN)
+    (_plain(ϕ_x) >= 0 && _plain(ϕ_gas) >= 0 && _plain(ϕ_m) >= 0) || return cpm * precision_of(cpm)(NaN)
     ρcp = ϕ_m * ρm * cpm + ϕ_x * ρx * cpx
     ρ = ϕ_m * ρm + ϕ_x * ρx
     iszero(ϕ_gas) && return ρcp / ρ
@@ -521,8 +525,8 @@ end
 # Integral of Cp that equals `h_low` up to `Tb` and continues with the slope of `h_high` above it. With `Tb ≤ 0`
 # no temperature lies in the lower branch, and `h_low`, which contains `1 / T`, is not evaluated at `Tb`.
 @inline function _two_branch_enthalpy(h_low::F1, h_high::F2, Tb, T) where {F1, F2}
-    T ≤ Tb && return h_low(T)
-    Tb > zero(Tb) || return h_high(T)
+    _plain(T) ≤ _plain(Tb) && return h_low(T)
+    _plain(Tb) > zero(_plain(Tb)) || return h_high(T)
     return h_low(Tb) + h_high(T) - h_high(Tb)
 end
 
