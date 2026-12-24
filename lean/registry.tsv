@@ -52,6 +52,11 @@ dislocation-stress-derivative	CreepLaw.Dislocation	proven	GeoParamsSpec.Dislocat
 dislocation-stress-inverts-rate	CreepLaw.Dislocation	proven	GeoParamsSpec.Dislocation.τII_εII
 dislocation-stress-unbounded-without-fugacity	CreepLaw.Dislocation	proven	GeoParamsSpec.Dislocation.τII_tendsto_fugacity
 dislocation-stress-unbounded-without-prefactor	CreepLaw.Dislocation	proven	GeoParamsSpec.Dislocation.τII_tendsto_prefactor
+domain-suspension-accepted-parameters-suffice	Domain.Suspension	proven	GeoParamsSpec.Domain.Suspension.accepted_admissible
+domain-suspension-aspect-ratio-accepted	Domain.Suspension	proven	GeoParamsSpec.Domain.Suspension.keyword_accepts_iff
+domain-suspension-rate-at-most-melt	Domain.Suspension	proven	GeoParamsSpec.Domain.Suspension.εII_some_le
+domain-suspension-rate-nan-range	Domain.Suspension	proven	GeoParamsSpec.Domain.Suspension.εII_nan_range
+domain-suspension-viscosity-nan-range	Domain.Suspension	proven	GeoParamsSpec.Domain.Suspension.ηr_nan_range
 druckerprager-coulomb	Plasticity.DruckerPrager	proven	GeoParamsSpec.DruckerPrager.yieldFunction_pos_iff_coulomb
 druckerprager-flow-gradient	Plasticity.DruckerPrager	proven	GeoParamsSpec.DruckerPrager.dQdτ3_hasDerivAt
 druckerprager-flow-plane-strain	Plasticity.DruckerPrager	proven	GeoParamsSpec.DruckerPrager.dQdτ2_eq_planar
