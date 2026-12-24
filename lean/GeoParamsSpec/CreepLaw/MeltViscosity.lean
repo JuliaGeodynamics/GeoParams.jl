@@ -17,9 +17,10 @@ Specification of `LinearMeltViscosity` and `GiordanoMeltViscosity` in
 where `BT` and `CT` follow from the melt composition. Both laws are linear, `τ = 2 η ε̇`.
 
 Temperatures are plain numbers in the unit of `T₀` and `CT`. At and below the pole, `T ≤ T₀` or
-`T ≤ CT`, Julia returns `NaN` and the definitions return `0 / 0`: that is `NaN` in `Float` and a
-meaningless `0` in `ℝ`, so every theorem about a viscosity assumes a temperature above the pole. The
-golden vectors and Julia tests check the `NaN`. The constructors also reject parameters that are not
+`T ≤ CT`, and for a water content outside `[0, 1]`, Julia returns `NaN` and the definitions return
+`0 / 0`: that is `NaN` in `Float` and a meaningless `0` in `ℝ`, so every theorem about a viscosity
+assumes a temperature above the pole and a water content in `[0, 1]`. The golden vectors check the
+`NaN` at the pole, and Julia tests check it for both. The constructors also reject parameters that are not
 finite; real numbers have none of these. The recomputation in `Float64` of a `Float32` result that
 leaves the range of `Float32` is a matter of rounding and is not modeled. -/
 
@@ -104,10 +105,11 @@ def floor6 (x : α) : α := if lt (-6) x then x else -6
 def vft (η0 AT BT CT T : α) : α :=
   abovePole (η0 * rpow 10 (floor6 (AT + BT / (T - CT)))) (T - CT)
 
-/-- `_melt_η(::GiordanoMeltViscosity, x, T, mH2O)` -/
+/-- `_melt_η(::GiordanoMeltViscosity, x, T, mH2O)`, which is `NaN` for a water content outside
+`[0, 1]` -/
 def Giordano.η (p : Giordano α) (T mH2O : α) : α :=
   let w := p.composition mH2O
-  vft p.η0 p.AT (p.BT w) (p.CT w) T
+  if lt mH2O 0 || lt 1 mH2O then 0 / 0 else vft p.η0 p.AT (p.BT w) (p.CT w) T
 
 /-- `GiordanoMeltViscosity()` -/
 def defaultGiordano : Giordano α where
@@ -326,6 +328,10 @@ theorem composition_normalized (w MW : Fin 9 → ℝ) (k : ℝ) (hw : ValidOxide
     funext i
     simp only [molePercent, hn]
 
+private theorem giordano_eq (p : Giordano ℝ) (T : ℝ) {mH2O : ℝ} (hm : mH2O ∈ Icc 0 1) :
+    p.η T mH2O = vft p.η0 p.AT (p.BT (p.composition mH2O)) (p.CT (p.composition mH2O)) T := by
+  simp [Giordano.η, not_lt.2 hm.1, not_lt.2 hm.2]
+
 /-- "`mH2O` overrides the struct's own `oxd_wt[9]` for that call": the viscosity is that of the law
 constructed with `oxd_wt[9] = 100 mH2O` and evaluated at its stored water content, whether or not
 `BT` and `CT` are recomputed. The constructor accepts that law, and both laws have the same pole. -/
@@ -356,7 +362,9 @@ theorem giordano_water_override (p : Giordano ℝ) (T mH2O : ℝ) (hp : p.Valid)
     exact ⟨i, hi, by simpa [q, withWater, hi] using h⟩
   · rw [hq8]; linarith [hm.2]
   · simp only [h1, h2, Giordano.CT, q]
-  · simp only [Giordano.η, h1, h2, Giordano.BT, Giordano.CT, q]
+  · have hm' : q.oxd 8 / 100 ∈ Icc (0 : ℝ) 1 := by rw [hq8]; simpa using hm
+    rw [giordano_eq p T hm, giordano_eq q T hm', h1, h2]
+    simp only [Giordano.BT, Giordano.CT, q]
 
 /-! ### The viscosity of `GiordanoMeltViscosity` -/
 
@@ -368,14 +376,14 @@ private theorem vft_real (η0 AT BT : ℝ) {CT T : ℝ} (h : CT < T) :
 pole. With `BT > 0` "it is reached only by laws with `AT < -6`, at high temperature": from
 `CT + BT / (-6 - AT)` on. Below the floor's range the viscosity is the documented one without the
 floor, as it is at all `T > CT` for the default `AT = -4.55`. -/
-theorem giordano_floor (p : Giordano ℝ) (T mH2O : ℝ) (hp : p.Valid) (_hm : mH2O ∈ Icc 0 1)
+theorem giordano_floor (p : Giordano ℝ) (T mH2O : ℝ) (hp : p.Valid) (hm : mH2O ∈ Icc 0 1)
     (hT : p.CT (p.composition mH2O) < T) (hB : 0 < p.BT (p.composition mH2O)) :
     p.η0 * 10 ^ (-6 : ℝ) ≤ p.η T mH2O ∧
       (p.η T mH2O = p.η0 * 10 ^ (-6 : ℝ) ↔ p.AT < -6 ∧
         p.CT (p.composition mH2O) + p.BT (p.composition mH2O) / (-6 - p.AT) ≤ T) ∧
       (p.η T mH2O ≠ p.η0 * 10 ^ (-6 : ℝ) → p.η T mH2O = p.η0 *
         10 ^ (p.AT + p.BT (p.composition mH2O) / (T - p.CT (p.composition mH2O)))) := by
-  simp only [Giordano.η, vft_real _ _ _ hT]
+  simp only [giordano_eq p T hm, vft_real _ _ _ hT]
   set B := p.BT (p.composition mH2O)
   set C := p.CT (p.composition mH2O)
   have h0 := hp.η0
@@ -405,7 +413,7 @@ theorem giordano_floor (p : Giordano ℝ) (T mH2O : ℝ) (hp : p.Valid) (_hm : m
 /-- "There, with `BT > 0` as in natural melts, the viscosity decreases with temperature", at
 `T > CT`, for `AT ≥ -6`, as for the default `AT = -4.55`; a smaller `AT` brings in the floor, where
 the viscosity is constant. -/
-theorem giordano_strictAntiOn (p : Giordano ℝ) (mH2O : ℝ) (hp : p.Valid) (_hm : mH2O ∈ Icc 0 1)
+theorem giordano_strictAntiOn (p : Giordano ℝ) (mH2O : ℝ) (hp : p.Valid) (hm : mH2O ∈ Icc 0 1)
     (hA : -6 ≤ p.AT) (hB : 0 < p.BT (p.composition mH2O)) :
     StrictAntiOn (fun T => p.η T mH2O) (Ioi (p.CT (p.composition mH2O))) := by
   intro a ha b hb hab
@@ -414,42 +422,44 @@ theorem giordano_strictAntiOn (p : Giordano ℝ) (mH2O : ℝ) (hp : p.Valid) (_h
   have hb' : p.CT (p.composition mH2O) < b := hb
   have h6 := div_pos hB (sub_pos.2 hb')
   simp only at h
-  simp only [Giordano.η, vft_real _ _ _ ha', vft_real _ _ _ hb']
+  simp only [giordano_eq p _ hm, vft_real _ _ _ ha', vft_real _ _ _ hb']
   rw [max_eq_right (by linarith), max_eq_right (by linarith)]
   exact mul_lt_mul_of_pos_left (ten_pow_lt.2 h) hp.η0
 
 /-- The viscosity decreases "from infinity at `CT` towards `η₀ 10^AT`", for `AT ≥ -6`, as for the
 default `AT = -4.55`. -/
-theorem giordano_limits (p : Giordano ℝ) (mH2O : ℝ) (hp : p.Valid) (_hm : mH2O ∈ Icc 0 1)
+theorem giordano_limits (p : Giordano ℝ) (mH2O : ℝ) (hp : p.Valid) (hm : mH2O ∈ Icc 0 1)
     (hA : -6 ≤ p.AT) (hB : 0 < p.BT (p.composition mH2O)) :
     Tendsto (fun T => p.η T mH2O) (𝓝[>] p.CT (p.composition mH2O)) atTop ∧
       Tendsto (fun T => p.η T mH2O) atTop (𝓝 (p.η0 * 10 ^ p.AT)) := by
   constructor
   · refine ((ten_pow_tendsto.comp (tendsto_atTop_mono (fun _ => le_max_right (-6) _)
       (exponent_tendsto_pole p.AT hB))).const_mul_atTop hp.η0).congr' ?_
-    filter_upwards [self_mem_nhdsWithin] with T hT using (vft_real _ _ _ hT).symm
+    filter_upwards [self_mem_nhdsWithin] with T hT using
+      ((giordano_eq p T hm).trans (vft_real _ _ _ hT)).symm
   · have h := Filter.Tendsto.max (tendsto_const_nhds (x := (-6 : ℝ)))
       (exponent_tendsto_atTop p.AT (p.BT (p.composition mH2O)) (p.CT (p.composition mH2O)))
     rw [max_eq_right hA] at h
     refine (((ten_pow_continuous.tendsto _).comp h).const_mul p.η0).congr' ?_
     filter_upwards [eventually_gt_atTop (p.CT (p.composition mH2O))] with T hT using
-      (vft_real _ _ _ hT).symm
+      ((giordano_eq p T hm).trans (vft_real _ _ _ hT)).symm
 
 /-- "Towards `η₀ 10^AT`" from above: with `BT > 0` the viscosity exceeds `η₀ 10^AT` at every
 temperature above the pole, for any `AT`: the floor only raises it. -/
-theorem giordano_lower_bound (p : Giordano ℝ) (T mH2O : ℝ) (hp : p.Valid) (_hm : mH2O ∈ Icc 0 1)
+theorem giordano_lower_bound (p : Giordano ℝ) (T mH2O : ℝ) (hp : p.Valid) (hm : mH2O ∈ Icc 0 1)
     (hB : 0 < p.BT (p.composition mH2O)) (hT : p.CT (p.composition mH2O) < T) :
     p.η0 * 10 ^ p.AT < p.η T mH2O := by
-  simp only [Giordano.η, vft_real _ _ _ hT]
+  simp only [giordano_eq p T hm, vft_real _ _ _ hT]
   have := div_pos hB (sub_pos.2 hT)
   exact mul_lt_mul_of_pos_left (ten_pow_lt.2 (lt_max_of_lt_right (by linarith))) hp.η0
 
 /-- Invariant: above the pole the viscosity is continuous in temperature, also where it reaches the
 floor `10⁻⁶ η₀`, which it does with `AT < -6`. This holds for every accepted parameter set. -/
-theorem giordano_continuousOn (p : Giordano ℝ) (mH2O : ℝ) (_hp : p.Valid) (_hm : mH2O ∈ Icc 0 1) :
+theorem giordano_continuousOn (p : Giordano ℝ) (mH2O : ℝ) (_hp : p.Valid) (hm : mH2O ∈ Icc 0 1) :
     ContinuousOn (fun T => p.η T mH2O) (Ioi (p.CT (p.composition mH2O))) := by
   refine ContinuousOn.congr (f := fun T => p.η0 * 10 ^ max (-6) (p.AT +
-    p.BT (p.composition mH2O) / (T - p.CT (p.composition mH2O)))) ?_ fun T hT => vft_real _ _ _ hT
+    p.BT (p.composition mH2O) / (T - p.CT (p.composition mH2O)))) ?_ fun T hT =>
+      (giordano_eq p T hm).trans (vft_real _ _ _ hT)
   refine continuousOn_const.mul (ten_pow_continuous.comp_continuousOn
     (continuous_max.comp_continuousOn (continuousOn_const.prodMk (continuousOn_const.add
       (continuousOn_const.div (continuousOn_id.sub continuousOn_const) fun T hT => ?_)))))
@@ -520,7 +530,7 @@ theorem law_viscosity_pos (l : Law ℝ) (hl : l.Valid) : 0 < l.η := by
     simp only [Law.η, linear_real p hl.2]
     exact mul_pos hl.1.η0 (ten_pow_pos _)
   | giordano p T m =>
-    simp only [Law.η, Giordano.η, vft_real _ _ _ hl.2.1]
+    simp only [Law.η, giordano_eq p T hl.2.2, vft_real _ _ _ hl.2.1]
     exact mul_pos hl.1.η0 (ten_pow_pos _)
 
 /-- Invariant: `compute_εII` and `compute_τII` are inverses of each other, for both laws and any

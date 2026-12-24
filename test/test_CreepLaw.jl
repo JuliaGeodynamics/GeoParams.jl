@@ -822,6 +822,49 @@ import GeoParams: ntuple_idx
         @test out == [compute_τII(a, x[i]; T = 1200.0, mH2O = mH2O[i]) for i in eachindex(x)]
     end
 
+    @testset "melt water content outside [0, 1]" begin
+        a = GiordanoMeltViscosity()
+        for f in (compute_εII, compute_τII, dεII_dτII, dτII_dεII), F in (Float32, Float64)
+            for mH2O in F.((-0.01, -0.002, -1, 1.5, NaN, Inf))
+                @test isnan(@inferred f(a, F(1); T = F(1273), mH2O))
+                @test isnan(f(a, F(1); T = F(1273), mH2O = ForwardDiff.Dual(mH2O, one(F))))
+            end
+            for mH2O in F.((0, 0.5, 1))
+                @test isfinite(@inferred f(a, F(1); T = F(1273), mH2O))
+            end
+        end
+        @test isnan(compute_εII(a, 1.0e6Pa; T = 1273K, mH2O = -0.01))
+        out = zeros(2)
+        compute_εII!(out, a, [1.0e6, 1.0e6]; T = 1273.0, mH2O = [0.01, 1.5])
+        @test isfinite(out[1]) && isnan(out[2])
+    end
+
+    @testset "melt viscosity without a temperature" begin
+        basalt, rhyolite = LinearMeltViscosity(), LinearMeltViscosity(; A = -8.159, B = 2.405e4K, T0 = -430.9606K)
+        giordano = GiordanoMeltViscosity()
+        @test isnan(compute_τII(basalt, 1.0)) && isnan(compute_τII(giordano, 1.0))
+        @test isfinite(compute_τII(rhyolite, 1.0))
+        @test isfinite(compute_τII(giordano, 1.0; mH2O = 0.5))
+        for a in (basalt, giordano)
+            a_nd = nondimensionalize(a, GEO_units())
+            @test compute_τII(a_nd, 1.0) == compute_τII(a_nd, 1.0; T = 1.0) < Inf
+        end
+    end
+
+    @testset "no melt stress at zero strain rate" begin
+        for a in (LinearMeltViscosity(), GiordanoMeltViscosity()), F in (Float32, Float64)
+            pole = NumValue(a isa LinearMeltViscosity ? a.T0 : a.CT)
+            T = F(pole + 1)
+            @test dτII_dεII(a, zero(F); T) == Inf
+            @test (@inferred compute_τII(a, zero(F); T)) === zero(F)
+            @test compute_τII(a, zero(F) / s; T = T * K) === zero(F) * Pa
+            @test compute_τII(a, F(1.0e-10); T) == Inf
+            @test ForwardDiff.derivative(ε -> compute_τII(a, ε; T), zero(F)) == Inf
+            # the viscosity is not defined below the pole
+            @test isnan(compute_τII(a, zero(F); T = F(pole - 1)))
+        end
+    end
+
     @testset "derivatives of melt viscosities" begin
         D = ForwardDiff.derivative
         for a in (LinearMeltViscosity(), GiordanoMeltViscosity()), T in (700.0, 1273.0, 1600.0)

@@ -19,7 +19,13 @@ end
 ### src/CreepLaw/MeltViscosity.jl => Law.τII
 @inline function _melt_τII(a, EpsII, args::Vararg{Any, N}) where {N}
     η = _melt_η(a, EpsII, args...)
-    return 2 * η * EpsII, (η,)
+    τ = 2 * η * EpsII
+    # Just above the pole η overflows, and `Inf * 0` would be `NaN` at zero strain rate, where the stress is zero.
+    # The largest finite viscosity keeps the slope of a dual strain rate infinite.
+    if isinf(_plain(ustrip(η))) && iszero(_plain(EpsII))
+        τ = oftype(τ, 2 * (floatmax(precision_of(EpsII)) * unit(η) * EpsII))
+    end
+    return τ, (η,)
 end
 
 ### src/CreepLaw/MeltViscosity.jl => Law.dτII_dεII
@@ -174,6 +180,8 @@ end
     Tc = precision_of(x)
     T = convert_precision(Tc, _melt_temperature(x, T, a.CT.unit))
     mH2O = convert_precision(Tc, mH2O)
+    in_range = 0 <= _plain(mH2O) <= 1
+    mH2O = ifelse(in_range, mH2O, zero(mH2O))
     @unpack_like x Tc AT, BT, CT, η0 = a
     if mH2O != convert_precision(Tc, a.oxd_wt[9] / 100)
         oxd_wt = convert_precision(Tc, (a.oxd_wt[1:8]..., 100 * mH2O))
@@ -181,7 +189,8 @@ end
             (unpack_vals(Tc, a.bb), unpack_vals(Tc, a.cc))
         BT, CT = calculate_BT_CT(oxd_wt, convert_precision(Tc, a.MW), bb, cc)
     end
-    return _above_pole(η0 * exp10(max(-6, AT + BT / (T - CT))), T - CT)
+    η = _above_pole(η0 * exp10(max(-6, AT + BT / (T - CT))), T - CT)
+    return in_range ? η : η * Tc(NaN)
 end
 
 ### src/CreepLaw/CreepLaw.jl => Linear.Valid, Giordano.Valid
