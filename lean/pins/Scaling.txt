@@ -132,9 +132,13 @@ end
         U5 = typeof(RU).types[2]
         name = pointer(ptr2string(Name))
         # Create struct
-        return new{T, U1, U2, U3, U4, U5}(
+        law = new{T, U1, U2, U3, U4, U5}(
             name, nU, rU, AU, EU, VU, RU, Int8(Apparatus), FT, FE
         )
+        check_positive_parameters(law, :n, :R)
+        check_prefactor(law, AU)
+        check_finite_parameters(law, :r, :E, :V)
+        return law
     end
 
 ### src/CreepLaw/DislocationCreep.jl => dislocation
@@ -179,9 +183,13 @@ end
         U5 = typeof(RU).types[2]
         name = pointer(ptr2string(Name))
         # Create struct
-        return new{T, U0, U1, U2, U3, U4, U5}(
+        law = new{T, U0, U1, U2, U3, U4, U5}(
             name, dU, nU, rU, pU, AU, EU, VU, RU, Int8(Apparatus), FT, FE
         )
+        check_positive_parameters(law, :d, :n, :R)
+        check_prefactor(law, AU)
+        check_finite_parameters(law, :r, :p, :E, :V)
+        return law
     end
 
 ### src/CreepLaw/DiffusionCreep.jl => diffusion

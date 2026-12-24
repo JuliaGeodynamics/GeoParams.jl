@@ -123,3 +123,70 @@ settled, add `(ruled: <decision>)` to its `Ruling` field. Do not delete items.
   Other laws built on `GeoUnit` share this.
 - Ruling: open, tracked for a package-wide decision. The docstrings of the four laws of
   `Density.EquationOfState` and `docs/src/man/nondimensionalize.md` state reading A.
+## Creep laws: must the fugacity `f` be positive?
+
+- Julia: `src/CreepLaw/DislocationCreep.jl` and `src/CreepLaw/DiffusionCreep.jl`, `compute_εII` and
+  `compute_τII`; "Water fugacity and water content" in `docs/src/man/creeplaws.md`
+- Reading A: `f > 0` is a precondition. `f = 0` is a dry limit in which a wet law (`r > 0`) does not
+  flow.
+- Reading B: `f = 0` is an error, or selects a dry law.
+- Modeled: A, as the hypothesis `0 < f`, and in `dislocation-rate-zero-without-fugacity`,
+  `dislocation-stress-unbounded-without-fugacity` and their `diffusion-` counterparts
+- Why: for `DislocationCreep(; n = 3.5, r = 1.2)`, `T = 1500.0` and `f = 0.0`, `compute_εII` returns
+  `0.0` and `compute_τII` returns `Inf`. With `f = -1.0` and a non-integer `r` both throw a
+  `DomainError`. The docstrings of both laws and the manual state the precondition and the limit.
+- Ruling: (ruled: A)
+
+## Creep laws: should a constructor reject an `A` whose unit contradicts the exponents?
+
+- Julia: constructors of `DislocationCreep`, `DiffusionCreep` and `GrainBoundarySliding`;
+  `nondimensionalize(::GeoUnit, ::GeoUnits)` in `src/Units.jl`
+- Reading A: `A` must carry `Pa^(-n - r) * m^(-p) / s`, and anything else is a user error.
+- Reading B: the unit of `A` is the caller's responsibility.
+- Modeled: B. The unit of `A` is not part of `Params`.
+- Why: `nondimensionalize` scales `A` by its own unit. For `n = 3`, `r = 0`, the laws with
+  `A = 1.0Pa^-3 / s` and `A = 1.0Pa^-2 / s` have the same `compute_εII` on plain numbers and different
+  scaled `A`; an `A` without unit is not scaled. But A would reject two entries of the database,
+  `Dislocation.wet_olivine1_Hirth_2003` and `Diffusion.wet_olivine1_Hirth_2003`, whose `f` is a
+  dimensionless water content, so that `A` rightly carries `Pa^-n`. It would also reject overrides such
+  as `SetDislocationCreep(law; n = 3.1)`, which keep the unit of the tabulated `A`, and laws given in
+  plain numbers. Remedies: warn in `nondimensionalize`; accept both `Pa^(-n - r)` and `Pa^-n`, and
+  require `A` along with an override of `n`, `r` or `p`; or leave it to the docstrings, which state it.
+- Ruling: (ruled: B. No check, because shipped entries differ; the docstrings state the unit that
+  `nondimensionalize` needs.)
+
+## Grain boundary sliding: should copies of a law keep a custom gas constant?
+
+- Julia: `src/CreepLaw/GrainBoundarySliding.jl`, `remove_tensor_correction`; also
+  `Transform_DislocationCreep`, `Transform_DiffusionCreep` and `Transform_GrainBoundarySliding`
+- Reading A: `remove_tensor_correction` changes only `FT` and `FE`, so `R` is kept.
+- Reading B: `R` is reset to its default.
+- Modeled: neither
+- Why: `R` divides the Arrhenius exponent. In a nondimensionalized law it is about 1, so that the
+  dimensional default `8.3145` in its place divides the exponent by 8.3. The database entries all use
+  the default.
+- Ruling: (ruled: A. `remove_tensor_correction` and the `Transform_*` functions keep `R`.)
+
+## Creep laws: which units may an override of `A` have?
+
+- Julia: `Transform_DiffusionCreep` and `Transform_GrainBoundarySliding`, reached by
+  `SetDiffusionCreep(law; A)` and `SetGrainBoundarySliding(law; A)`
+- Reading A: any unit of the right dimension.
+- Reading B: only a product of a length, `Pa` with a prefix, and a time.
+- Modeled: neither
+- Why: the powers are read from the first and second factor of the unit in alphabetical order, so
+  `A = 1.0e-10Pa^-1 / s` with `p = 0` and `A = 1.0e-10bar^-1 * m^3 / s` throw a `DimensionError`. Remedy:
+  look the powers up by dimension.
+- Ruling: open
+
+## Creep laws: what is the unit of an omitted `f` in the unitful methods?
+
+- Julia: methods for `Quantity` of `DislocationCreep` and `DiffusionCreep`, default `f = 1NoUnits`
+- Reading A: 1 Pa for a law in fugacity, as `docs/src/man/creeplaws.md` says ("1 Pa or 1 H/10⁶ Si").
+- Reading B: a dimensionless 1.
+- Modeled: neither
+- Why: for a law in fugacity the code follows B, and the strain rate has the wrong unit:
+  `compute_εII(SetDislocationCreep(Dislocation.wet_olivine_Hirth_2003), 1.0e6Pa; T = 1500K)` is in
+  `Pa^-1.2 / s`. Its number is that of A. Remedy: choose the unit of the default from that of `A`, or
+  require `f` when `r ≠ 0`.
+- Ruling: open

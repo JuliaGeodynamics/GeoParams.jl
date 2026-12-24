@@ -39,6 +39,9 @@ Laws written with the water content ``C_\mathrm{OH}`` instead take a dimensionle
 are `Dislocation.wet_olivine1_Hirth_2003` and `Diffusion.wet_olivine1_Hirth_2003` (Hirth & Kohlstedt 2003,
 constant ``C_\mathrm{OH}``). Omitting `f` sets it to 1 (1 Pa or 1 H/10⁶ Si), which for a wet law is rarely intended.
 
+`compute_εII` and `compute_τII` are inverses of each other only for `f > 0`. With `f = 0` and `r > 0` the strain rate is
+zero at any stress, and `compute_τII` returns `Inf`.
+
 ## Refitted database entries
 
 Database entries whose name ends in `_refit` hold a prefactor `A` refitted so that the law reproduces the paper's own

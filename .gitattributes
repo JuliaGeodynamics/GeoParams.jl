@@ -1,2 +1,3 @@
 lean/** text eol=lf
 lean/GeoParamsSpec.lean merge=union
+lean/QUESTIONS.md merge=union

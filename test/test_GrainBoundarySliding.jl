@@ -1,10 +1,25 @@
 using Test
 using GeoParams
 using LaTeXStrings
+using Unitful: DimensionError
 import GeoParams.GBS
 
 # measure inside a function: on Julia 1.10, @allocated at test scope counts boxing of the result
 allocs(f::F, args::Vararg{Any, N}) where {F, N} = (f(args...); @allocated f(args...))
+
+# Bytes allocated by keyword calls in a loop. The fixed arity matters: on Julia 1.10, a `Vararg` wrapper
+# of a keyword call allocates by itself.
+function total(law_function::F, law, xs, T, P) where {F}
+    s = zero(eltype(xs))
+    for x in xs
+        s += law_function(law, x; T, P)
+    end
+    return s
+end
+function loop_allocs(law_function::F, law, xs, T, P) where {F}
+    total(law_function, law, xs, T, P)
+    return @allocated total(law_function, law, xs, T, P)
+end
 
 @testset "GrainBoundarySliding" begin
 
@@ -176,4 +191,93 @@ end
         ε = compute_εII(p, σ * 1.0e6 / p.FT, (; T, P, d)) * p.FE
         @test ε ≈ A * σ^n * dfac^-m * exp(-(Q + P * V) / (NumValue(p.R) * T)) rtol = 1.0e-6
     end
+end
+
+@testset "GrainBoundarySliding parameter checks" begin
+    for (name, kw) in (
+            ("d > 0", (; d = 0.0m)),
+            ("n > 0", (; n = 0)),
+            ("A ≥ 0", (; A = -1.0Pa^(-3.5) * m^2 / s)),
+            ("R > 0", (; R = 0.0J / mol / K)),
+            ("p", (; p = NaN, A = 1.0Pa^(-3.5) * m^2 / s)),
+            ("E", (; E = NaN * J / mol)),
+            ("V", (; V = Inf * m^3 / mol)),
+        )
+        @test_throws ArgumentError GrainBoundarySliding(; kw...)
+        @test_throws "GrainBoundarySliding requires a finite $name" GrainBoundarySliding(; kw...)
+    end
+end
+
+@testset "GrainBoundarySliding with A = 0" begin
+    @test_throws "cannot store A" GrainBoundarySliding(; n = 3.5f0, A = 1.0e-55Pa^(-3.5) * m^2 / s)
+    off = GrainBoundarySliding(; n = 3.5, A = 0.0Pa^(-3.5) * m^2 / s)
+    off32 = GrainBoundarySliding(; n = 3.5f0, A = 0.0f0Pa^(-3.5) * m^2 / s)
+    CharDim = GEO_units()
+    for (law, T, P) in ((off, 1500.0, 1.0e9), (nondimensionalize(off, CharDim), 1.0, 1.0), (off32, 1500.0f0, 1.0f9))
+        for x in (zero(T), one(T), 1.0f7 * one(T))
+            @test compute_εII(law, x; T, P) === zero(T)
+            @test dεII_dτII(law, x; T, P) === zero(T)
+        end
+        for x in (1.0f-15 * one(T), one(T))
+            @test compute_τII(law, x; T, P) === typeof(T)(Inf)
+            @test dτII_dεII(law, x; T, P) === typeof(T)(Inf)
+        end
+    end
+    # in series with a viscous element, the law carries no strain rate
+    viscous = LinearViscous(; η = 1.0e21Pa * s)
+    args = (; T = 1500.0, P = 1.0e9)
+    @test compute_τII(CompositeRheology(off, viscous), 1.0e-15, args) ≈ compute_τII(viscous, 1.0e-15, args)
+end
+
+@testset "copies of GrainBoundarySliding keep the gas constant" begin
+    custom = GrainBoundarySliding(; R = 8.0J / mol / K)
+    @test remove_tensor_correction(custom).R.val == 8.0
+    CharDim = GEO_units()
+    @test Transform_GrainBoundarySliding(custom, CharDim).R.val ≈ nondimensionalize(8.0J / mol / K, CharDim)
+    unchanged = (; d = nothing, n = nothing, p = nothing, A = nothing, E = nothing, V = nothing)
+    for law in (custom, nondimensionalize(custom, CharDim))
+        @test Transform_GrainBoundarySliding(law).R.val == law.R.val
+        @test Transform_GrainBoundarySliding(law, unchanged).R.val == law.R.val
+    end
+    law = nondimensionalize(custom, CharDim)
+    @test remove_tensor_correction(law).R.val == law.R.val
+end
+
+@testset "GrainBoundarySliding derivatives at zero stress and strain rate" begin
+    g = GrainBoundarySliding()
+    args, uargs = (; T = 1500.0, P = 1.0e9), (; T = 1500.0K, P = 1.0e9Pa)
+    @test dεII_dτII(g, 0.0; args...) == 0
+    @test dτII_dεII(g, 0.0; args...) == Inf
+    @test iszero(dεII_dτII(g, 0.0Pa; uargs...))
+    linear = GrainBoundarySliding(; n = 1)
+    @test dεII_dτII(linear, 0.0; args...) ≈ dεII_dτII(linear, 1.0e6; args...)
+    @test dτII_dεII(linear, 0.0; args...) ≈ dτII_dεII(linear, 1.0e-15; args...)
+end
+
+# exp(-Q/RT) and σⁿ leave the Float32 range for strain rates and stresses inside it.
+@testset "GrainBoundarySliding in Float32" begin
+    for (law, args, τ) in (
+            (
+                SetGrainBoundarySliding(GBS.hot_dry_olivine_Hirth_2003),
+                (; T = 800.0f0, P = 1.0f9, d = 1.0f-4), 1.0f9,
+            ),
+            (
+                SetGrainBoundarySliding(GBS.ice_GBS_warm_Goldsby_2001, GEO_units()),
+                (; T = 0.3927267f0, P = 100.0f0, d = 1.0f-8), 1.0f-3,
+            ),
+        )
+        args64 = map(Float64, args)
+        ε = Float32(compute_εII(law, Float64(τ); args64...))
+        for (g, x) in ((compute_εII, τ), (dεII_dτII, τ), (compute_τII, ε), (dτII_dεII, ε))
+            y = @inferred g(law, x; args...)
+            @test y isa Float32
+            @test y ≈ g(law, Float64(x); args64...) rtol = 1.0e-4
+            @test loop_allocs(g, law, [x, x], args.T, args.P) == 0
+        end
+    end
+end
+
+@testset "SetGrainBoundarySliding needs a length in the unit of A" begin
+    law = GBS.cold_dry_olivine_Hirth_2003
+    @test_throws DimensionError SetGrainBoundarySliding(law; p = 0NoUnits, A = 1.0e-10Pa^(-3.5) / s)
 end

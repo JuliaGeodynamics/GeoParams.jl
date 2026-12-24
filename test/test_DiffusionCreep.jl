@@ -1,10 +1,25 @@
 using Test
 using GeoParams
 using LaTeXStrings
+using Unitful: DimensionError, @u_str
 import GeoParams.Diffusion
 
 # measure inside a function: on Julia 1.10, @allocated at test scope counts boxing of the result
 allocs(f::F, args::Vararg{Any, N}) where {F, N} = (f(args...); @allocated f(args...))
+
+# Bytes allocated by keyword calls in a loop. The fixed arity matters: on Julia 1.10, a `Vararg` wrapper
+# of a keyword call allocates by itself.
+function total(law_function::F, law, xs, T, P) where {F}
+    s = zero(eltype(xs))
+    for x in xs
+        s += law_function(law, x; T, P)
+    end
+    return s
+end
+function loop_allocs(law_function::F, law, xs, T, P) where {F}
+    total(law_function, law, xs, T, P)
+    return @allocated total(law_function, law, xs, T, P)
+end
 
 @testset "DiffusionCreepLaws" begin
 
@@ -304,4 +319,91 @@ end
     @test p.Apparatus == SimpleShear
     ε = compute_εII(p, σ * 1.0e6 / 2; T, d) * 2 / sqrt(3)
     @test ε ≈ 2.43e11 * σ^2 * (d * 1.0e6)^-1 * exp(-384.0e3 / (NumValue(p.R) * T)) rtol = 1.0e-6
+end
+
+@testset "DiffusionCreep parameter checks" begin
+    for (name, kw) in (
+            ("d > 0", (; d = 0.0m)),
+            ("n > 0", (; n = 0)),
+            ("A ≥ 0", (; A = -1.0Pa^-1 * m^3 / s)),
+            ("R > 0", (; R = 0.0J / mol / K)),
+            ("r", (; r = NaN, A = 1.0Pa^-1 * m^3 / s)),
+            ("p", (; p = Inf, A = 1.0Pa^-1 * m^3 / s)),
+            ("E", (; E = NaN * J / mol)),
+            ("V", (; V = Inf * m^3 / mol)),
+        )
+        @test_throws ArgumentError DiffusionCreep(; kw...)
+        @test_throws "DiffusionCreep requires a finite $name" DiffusionCreep(; kw...)
+    end
+end
+
+@testset "DiffusionCreep with A = 0" begin
+    @test_throws "cannot store A" DiffusionCreep(; n = 3.5f0, r = 0.0f0, A = 1.0e-55Pa^(-3.5) * m^3 / s)
+    off = DiffusionCreep(; n = 3.5, A = 0.0Pa^(-3.5) * m^3 / s)
+    off32 = DiffusionCreep(; n = 3.5f0, r = 0.0f0, A = 0.0f0Pa^(-3.5) * m^3 / s)
+    CharDim = GEO_units()
+    for (law, T, P) in ((off, 1500.0, 1.0e9), (nondimensionalize(off, CharDim), 1.0, 1.0), (off32, 1500.0f0, 1.0f9))
+        for x in (zero(T), one(T), 1.0f7 * one(T))
+            @test compute_εII(law, x; T, P) === zero(T)
+            @test dεII_dτII(law, x; T, P) === zero(T)
+        end
+        for x in (1.0f-15 * one(T), one(T))
+            @test compute_τII(law, x; T, P) === typeof(T)(Inf)
+            @test dτII_dεII(law, x; T, P) === typeof(T)(Inf)
+        end
+    end
+    # in series with a viscous element, the law carries no strain rate
+    viscous = LinearViscous(; η = 1.0e21Pa * s)
+    args = (; T = 1500.0, P = 1.0e9)
+    @test compute_τII(CompositeRheology(off, viscous), 1.0e-15, args) ≈ compute_τII(viscous, 1.0e-15, args)
+end
+
+@testset "copies of DiffusionCreep keep the gas constant" begin
+    custom = DiffusionCreep(; R = 8.0J / mol / K)
+    @test remove_tensor_correction(custom).R.val == 8.0
+    CharDim = GEO_units()
+    @test Transform_DiffusionCreep(custom, CharDim).R.val ≈ nondimensionalize(8.0J / mol / K, CharDim)
+    unchanged = (; d = nothing, n = nothing, r = nothing, p = nothing, A = nothing, E = nothing, V = nothing)
+    for law in (custom, nondimensionalize(custom, CharDim))
+        @test Transform_DiffusionCreep(law).R.val == law.R.val
+        @test Transform_DiffusionCreep(law, unchanged).R.val == law.R.val
+    end
+    law = nondimensionalize(custom, CharDim)
+    @test remove_tensor_correction(law).R.val == law.R.val
+end
+
+# Factors such as σ^7 or exp(-Q/RT) leave the Float32 range for strain rates and stresses inside it.
+@testset "DiffusionCreep in Float32" begin
+    for (law, args, τ) in (
+            (
+                SetDiffusionCreep(Diffusion.calcite_fine_dislocation_Gilgannon_2025),
+                (; T = 2000.0f0, P = 5.0f9, f = 1.0f9, d = 1.0f-2), 1.0f9,
+            ),
+            (
+                SetDiffusionCreep(Diffusion.wet_quartzite_Rutter_2004),
+                (; T = 480.0f0, P = 1.0f9, f = 1.0f0, d = 1.0f-4), 1.0f8,
+            ),
+            (
+                SetDiffusionCreep(Diffusion.dry_clinopyroxene_HierMajumder_2005, GEO_units()),
+                (; T = 1.5709068f0, P = 500.0f0, f = 100.0f0, d = 1.0f-12), 100.0f0,
+            ),
+        )
+        args64 = map(Float64, args)
+        ε = Float32(compute_εII(law, Float64(τ); args64...))
+        for (g, x) in ((compute_εII, τ), (dεII_dτII, τ), (compute_τII, ε), (dτII_dεII, ε))
+            y = @inferred g(law, x; args...)
+            @test y isa Float32
+            @test y ≈ g(law, Float64(x); args64...) rtol = 1.0e-4
+            @test loop_allocs(g, law, [x, x], args.T, args.P) == 0
+        end
+    end
+    # the stored grain size is used in the recomputation as well
+    law = SetDiffusionCreep(Diffusion.calcite_fine_dislocation_Gilgannon_2025; d = 1mm)
+    @test compute_εII(law, 1.0f9; T = 2000.0f0) ≈ compute_εII(law, 1.0e9; T = 2000.0) rtol = 1.0e-4
+end
+
+@testset "SetDiffusionCreep needs a length and a pascal in the unit of A" begin
+    law = Diffusion.dry_anorthite_Rybacki_2006
+    @test_throws DimensionError SetDiffusionCreep(law; p = 0NoUnits, A = 1.0e-10Pa^-1 / s)
+    @test_throws DimensionError SetDiffusionCreep(law; A = 1.0e-10u"bar"^-1 * m^3 / s)
 end

@@ -296,7 +296,7 @@ def gbsCSV : String :=
       "eps_of_tau", "tau_of_eps", "deps_dtau", "dtau_deps"] <| Id.run do
     let mut rows := []
     for (n, p, A, E, V, app) in [(3.5, -2.0, 6.5e-30, 400e3, 18e-6, 1.0),
-        (2.0, -1.0, 1.0e-20, 300e3, 0.0, 3.0)] do
+        (2.0, -1.0, 1.0e-20, 300e3, 0.0, 3.0), (1.0, 0.5, 1.0e-18, 350e3, -5e-6, 2.0)] do
       let (FT, FE) := correction app
       let q : GBS.Params Float := { n, p, A, E, V, R, FT, FE }
       for d in [1e-5, 1e-3] do

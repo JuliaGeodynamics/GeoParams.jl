@@ -9,7 +9,7 @@ export GrainBoundarySliding,
 #=----Grain Boundary Sliding---
 Defines grain boundary sliding parameters
 
-p is the negative defined grain size exponent (value is set negative in the calculation of σ and ε)
+p is the grain size exponent as it enters the flow law, so negative for grain size sensitive weakening
 A is a material specific rheological parameter
 E is the activation energy
 V is the activation volume
@@ -27,7 +27,8 @@ The grain boundary sliding, as used by experimentalists, is given by
 ```
 where
 - ``d`` is the grain size ``[\\mathrm{m}]`` (default 1 mm), stored in the law
-- ``p`` is the exponent of grain size
+- ``n`` is the power law exponent
+- ``p`` is the exponent of grain size, negative if a smaller grain size weakens the material
 - ``A`` is a pre-exponential factor ``[\\mathrm{MPa}^{-n}m^{-p}s^{-1}]`` (if manually defined, ``n`` and ``p`` must be either pre-defined or substituted)
 - ``E`` is the activation energy ``\\mathrm{[kJ/mol]}``
 - ``V`` is the activation volume ``\\mathrm{[m^3/mol]}``
@@ -41,6 +42,17 @@ The grain size used in the computations is the stored field `d`, unless a grain 
 runtime as keyword (or in the `args` NamedTuple), e.g. `compute_εII(gbs, τII; T, P, d = 1e-4)`, in which case
 the runtime value (scalar or array) overrides the stored one. In the Unitful methods `d` must be a length
 (e.g. `d = 100μm`).
+
+The constructor throws an `ArgumentError` unless `d`, `n` and `R` are positive, `A` is not negative and all parameters are
+finite. It does not compare the unit of `A` with the exponents. `nondimensionalize` scales `A` by its unit, so a law
+is only scaled consistently if `A` carries `Pa^-n * m^(-p) / s`.
+
+`A = 0` switches the mechanism off: the strain rate and `dεII_dτII` are zero at any finite stress
+(for `n < 1`, `dεII_dτII` is `NaN` at zero stress), and `compute_τII` returns `Inf` for a positive strain
+rate and `NaN` for a strain rate of zero.
+
+`compute_εII` and `compute_τII` are inverses of each other for `A > 0`, `T > 0` (in Kelvin), `d > 0`
+and a positive stress or strain rate.
 
 # Example
 ```jldoctest
@@ -93,9 +105,13 @@ struct GrainBoundarySliding{T, U0, U1, U2, U3, U4, U5} <: AbstractCreepLaw{T}
         U5 = typeof(RU).types[2]
         name = pointer(ptr2string(Name))
         # Create struct
-        return new{T, U0, U1, U2, U3, U4, U5}(
+        law = new{T, U0, U1, U2, U3, U4, U5}(
             name, dU, nU, pU, AU, EU, VU, RU, Int8(Apparatus), FT, FE
         )
+        check_positive_parameters(law, :d, :n, :R)
+        check_prefactor(law, AU)
+        check_finite_parameters(law, :p, :E, :V)
+        return law
     end
 
     function GrainBoundarySliding(Name, d, n, p, A, E, V, R, Apparatus, FT, FE)
@@ -114,7 +130,7 @@ with the curves of the original publications, as those publications usually do n
 function remove_tensor_correction(s::GrainBoundarySliding)
     name = ptr2string(s.Name)
     return GrainBoundarySliding(;
-        Name = name, d = s.d, n = s.n, p = s.p, A = s.A, E = s.E, V = s.V, Apparatus = Invariant
+        Name = name, d = s.d, n = s.n, p = s.p, A = s.A, E = s.E, V = s.V, R = s.R, Apparatus = Invariant
     )
 end
 
@@ -152,15 +168,19 @@ The grain size `d` defaults to the value stored in `a`; a runtime `d` (scalar) o
         d = nothing,
         args...,
     )
+    return evaluate_widening(_εII, a, TauII, T, P, d)
+end
+
+@inline function _εII(a::GrainBoundarySliding, TauII, T, P, d)
     Tc = precision_of(TauII)
     T, P = convert_precision(Tc, T), convert_precision(Tc, P)
     @unpack_val Tc n, p, A, E, V, R = a
     d = _grain_size(Tc, a, d)
     FT, FE = convert_precision(Tc, a.FT), convert_precision(Tc, a.FE)
 
-    ε = @pow A * (TauII * FT)^n * d^p * exp(-(E + P * V) / (R * T)) / FE
-
-    return ε
+    factors = @pow (A, (TauII * FT)^n, d^p, exp(-(E + P * V) / (R * T)))
+    ε = prod(factors) / FE
+    return ε, _intermediates(factors)
 end
 
 @inline function compute_εII(
@@ -212,14 +232,19 @@ end
         d = nothing,
         args...,
     )
+    return evaluate_widening(_dεII_dτII, a, TauII, T, P, d)
+end
+
+@inline function _dεII_dτII(a::GrainBoundarySliding, TauII, T, P, d)
     Tc = precision_of(TauII)
     T, P = convert_precision(Tc, T), convert_precision(Tc, P)
     @unpack_val Tc n, p, A, E, V, R = a
     d = _grain_size(Tc, a, d)
     FT, FE = convert_precision(Tc, a.FT), convert_precision(Tc, a.FE)
 
-    # computed symbolically
-    return @pow (A * d^p * n * (TauII * FT)^n * exp(-(E + P * V) / (R * T))) / (FE * TauII)
+    factors = @pow ((TauII * FT)^(n - 1), d^p, A, FT, n, exp(-(E + P * V) / (R * T)), inv(FE))
+    dε = prod(factors)
+    return dε, _intermediates(factors)
 end
 
 @inline function dεII_dτII(
@@ -231,8 +256,7 @@ end
     d = _grain_size_units(Tc, a, d)
     FT, FE = convert_precision(Tc, a.FT), convert_precision(Tc, a.FE)
 
-    #computed symbolically
-    return @pow (A * d^p * n * (TauII * FT)^n * exp(-(E + P * V) / (R * T))) / (FE * TauII)
+    return @pow (TauII * FT)^(n - 1) * d^p * A * FT * n * exp(-(E + P * V) / (R * T)) * inv(FE)
 end
 
 """
@@ -249,6 +273,10 @@ The grain size `d` defaults to the value stored in `a`; a runtime `d` (scalar) o
         d = nothing,
         kwargs...,
     )
+    return evaluate_widening(_τII, a, EpsII, T, P, d)
+end
+
+@inline function _τII(a::GrainBoundarySliding, EpsII, T, P, d)
     Tc = precision_of(EpsII)
     T, P = convert_precision(Tc, T), convert_precision(Tc, P)
     @unpack_val Tc n, p, A, E, V, R = a
@@ -257,11 +285,9 @@ The grain size `d` defaults to the value stored in `a`; a runtime `d` (scalar) o
 
     n_inv = inv(n)
 
-    τ = @pow (
-        A^-n_inv * (EpsII * FE)^n_inv * d^(-p * n_inv) * exp(-(E + P * V) / (R * T))^-n_inv
-    ) / FT
-
-    return τ
+    factors = @pow (A^-n_inv, (EpsII * FE)^n_inv, d^(-p * n_inv), exp((E + P * V) / (n * R * T)))
+    τ = prod(factors) / FT
+    return τ, (A, _intermediates(factors)...)
 end
 
 @inline function compute_τII(
@@ -275,11 +301,7 @@ end
 
     n_inv = inv(n)
 
-    τ = @pow (
-        A^-n_inv * (EpsII * FE)^n_inv * d^(-p * n_inv) * exp(-(E + P * V) / (R * T))^-n_inv
-    ) / FT
-
-    return τ
+    return @pow A^-n_inv * (EpsII * FE)^n_inv * d^(-p * n_inv) * exp((E + P * V) / (n * R * T)) / FT
 end
 
 function compute_τII!(
@@ -312,6 +334,10 @@ end
         d = nothing,
         args...,
     )
+    return evaluate_widening(_dτII_dεII, a, EpsII, T, P, d)
+end
+
+@inline function _dτII_dεII(a::GrainBoundarySliding, EpsII, T, P, d)
     Tc = precision_of(EpsII)
     T, P = convert_precision(Tc, T), convert_precision(Tc, P)
     @unpack_val Tc n, p, A, E, V, R = a
@@ -320,11 +346,11 @@ end
 
     n_inv = inv(n)
 
-    # derived symbolically
-    return @pow (
-        A^-n_inv * d^(-p * n_inv) * (EpsII * FE)^n_inv * exp(-(E + P * V) / (R * T))^-n_inv /
-            (EpsII * FT * n)
+    factors = @pow (
+        FE, A^-n_inv, d^(-p * n_inv), (EpsII * FE)^(n_inv - 1), exp((E + P * V) / (n * R * T)),
     )
+    dτ = prod(factors) / (FT * n)
+    return dτ, (A, _intermediates(factors)...)
 end
 
 @inline function dτII_dεII(
@@ -338,11 +364,9 @@ end
 
     n_inv = inv(n)
 
-    # derived symbolically
     return @pow (
-        A^-n_inv * d^(-p * n_inv) * (EpsII * FE)^n_inv * exp(-(E + P * V) / (R * T))^-n_inv /
-            (EpsII * FT * n)
-    )
+        FE * A^-n_inv * d^(-p * n_inv) * (EpsII * FE)^(n_inv - 1) * exp((E + P * V) / (n * R * T))
+    ) / (FT * n)
 end
 
 # Print info
@@ -418,8 +442,9 @@ function Transform_GrainBoundarySliding(pp::AbstractCreepLaw{T}) where {T}
     A_Pa = uconvert(Pa^(power_Pa) * m^(power_m) / s, Value(pp.A))
     E_J = uconvert(J / mol, Value(pp.E))
     V_m3 = uconvert(m^3 / mol, Value(pp.V))
+    R = uconvert(J / mol / K, Value(pp.R))
     Apparatus = pp.Apparatus
-    args = (Name = pp.Name, d = d, n = n, p = p, A = A_Pa, E = E_J, V = V_m3, Apparatus = Apparatus)
+    args = (Name = pp.Name, d = d, n = n, p = p, A = A_Pa, E = E_J, V = V_m3, R = R, Apparatus = Apparatus)
 
     return GrainBoundarySliding(; args...)
 end
@@ -442,8 +467,9 @@ function Transform_GrainBoundarySliding(pp::AbstractCreepLaw, kwargs::NamedTuple
     A_Pa = uconvert(Pa^(power_Pa) * m^(power_m) / s, Value(A_new))
     E_J = uconvert(J / mol, E_new)
     V_m3 = uconvert(m^3 / mol, V_new)
+    R = uconvert(J / mol / K, Value(pp.R))
     Apparatus = pp.Apparatus
-    args = (Name = pp.Name, d = d_new, n = n_new, p = p_new, A = A_Pa, E = E_J, V = V_m3, Apparatus = Apparatus)
+    args = (Name = pp.Name, d = d_new, n = n_new, p = p_new, A = A_Pa, E = E_J, V = V_m3, R = R, Apparatus = Apparatus)
 
     return GrainBoundarySliding(; args...)
 end
