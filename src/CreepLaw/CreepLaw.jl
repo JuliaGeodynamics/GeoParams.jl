@@ -82,12 +82,12 @@ end
 
 @inline unit_power(A) = typeof(A).parameters[2].parameters[1][1].power
 
-# Derivative of a unitful scalar function: ForwardDiff acts on the stripped value.
+# Derivative of a unitful scalar function: ForwardDiff acts on the stripped value. That of a strain rate is in 1/(Pa s).
 function derivative_with_units(f::F, x::Quantity) where {F}
     ux = unit(x)
     uy = unit(f(x))
     d = ForwardDiff.derivative(ξ -> ustrip(uy, f(ξ * ux)), ustrip(x))
-    return d * uy / ux
+    return simplify_rate(d * uy / ux)
 end
 
 # Strain rates in 1/s and derivatives dε̇/dτ in 1/(Pa s) where stresses and parameters mix units such as MPa and Pa.
@@ -374,7 +374,7 @@ end
 
 # Calculation routines for linear viscous rheologies
 @inline function compute_εII(a::ArrheniusType, TauII; T = _unit_temperature(a, TauII), kwargs...)
-    return _evaluate_kernel(_εII, a, TauII, T)
+    return simplify_rate(_evaluate_kernel(_εII, a, TauII, T))
 end
 
 @inline function _εII(a::ArrheniusType, TauII, T)
@@ -390,7 +390,7 @@ function compute_εII!(
         EpsII::AbstractArray{_T, N},
         a::ArrheniusType,
         TauII::AbstractArray;
-        T = one(_T),
+        T = _unit_temperature(a, zero(_T)),
         kwargs...,
     ) where {N, _T}
     for i in each_argument_index(EpsII, TauII, T)
@@ -401,7 +401,7 @@ function compute_εII!(
 end
 
 @inline function dεII_dτII(a::ArrheniusType, TauII; T = _unit_temperature(a, TauII), kwargs...)
-    return _evaluate_kernel(_dεII_dτII, a, TauII, T)
+    return simplify_rate(_evaluate_kernel(_dεII_dτII, a, TauII, T))
 end
 
 @inline function _dεII_dτII(a::ArrheniusType, TauII, T)
@@ -420,14 +420,20 @@ end
 
 @inline function _τII(a::ArrheniusType, EpsII, T)
     η, factor = _arrhenius_viscosity(a, EpsII, T)
-    return 2 * (η * EpsII), (factor, η)
+    τ = 2 * (η * EpsII)
+    # At low temperature η overflows, and `Inf * 0` would be `NaN` at zero strain rate, where the stress is zero.
+    # The largest finite viscosity keeps the slope of a dual strain rate infinite.
+    if isinf(_plain(η)) && iszero(_plain(EpsII))
+        τ = oftype(τ, 2 * (floatmax(precision_of(EpsII)) * unit(η) * EpsII))
+    end
+    return τ, (factor, η)
 end
 
 function compute_τII!(
         TauII::AbstractArray{_T, N},
         a::ArrheniusType,
         EpsII::AbstractArray;
-        T = one(_T),
+        T = _unit_temperature(a, zero(_T)),
         kwargs...,
     ) where {N, _T}
     for i in each_argument_index(TauII, EpsII, T)

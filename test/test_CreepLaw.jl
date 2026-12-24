@@ -822,3 +822,39 @@ end
     @test_throws DimensionMismatch compute_εII!(ε, a, τ; T = ones(2))
     @test_throws DimensionMismatch compute_εII!(ε, a, ones(5); T = 1.0e3)
 end
+
+@testset "ArrheniusType and HerschelBulkley with units" begin
+    arrhenius = ArrheniusType(; η0 = 1.0e20Pa * s, E_η = 6.0e4K, T_O = 0.0K, T_η = 1273.0K)
+    for law in (arrhenius, HerschelBulkley())
+        @test compute_εII(law, 1.0MPa; T = 1000.0K) ≈ compute_εII(law, 1.0e6Pa; T = 1000.0K)
+        @test unit(@inferred(compute_εII(law, 1.0MPa; T = 1000.0K))) == s^-1
+        @test dεII_dτII(law, 1.0MPa; T = 1000.0K) ≈ dεII_dτII(law, 1.0e6Pa; T = 1000.0K)
+        @test unit(@inferred(dεII_dτII(law, 1.0MPa; T = 1000.0K))) == Pa^-1 * s^-1
+        # the default temperature is that of the scalar functions, 1 K
+        T = law isa HerschelBulkley ? (;) : (; T = 1.0K)
+        τ, ε = [1.0e6, 2.0e6]Pa, zeros(2) / s
+        compute_εII!(ε, law, τ)
+        @test ε == compute_εII.(Ref(law), τ; T...)
+        compute_τII!(τ, law, [0.0, 1.0e-15] / s)
+        @test isequal(τ, compute_τII.(Ref(law), [0.0, 1.0e-15] / s; T...))
+    end
+    # plain numbers keep the plain default
+    ε = zeros(Float32, 1)
+    compute_εII!(ε, ArrheniusType(), [1.0f0])
+    @test ε[1] == compute_εII(ArrheniusType(), 1.0f0)
+end
+
+@testset "ArrheniusType: no stress at zero strain rate" begin
+    law = ArrheniusType(; η0 = 1.0e20Pa * s, E_η = 6.0e4K, T_O = 0.0K, T_η = 1273.0K)
+    alloc(law, ε, T) = @allocated compute_τII(law, ε; T)
+    for T in (50.0, 300.0, 1000.0), R in (Float32, Float64)
+        @test @inferred(compute_τII(law, zero(R); T = R(T))) === zero(R)
+        alloc(law, zero(R), R(T))
+        @test alloc(law, zero(R), R(T)) == 0
+        # the slope 2η, which overflows at 50 K
+        @test ForwardDiff.derivative(ε -> compute_τII(law, ε; T = R(T)), zero(R)) == dτII_dεII(law, zero(R); T = R(T))
+        @test ForwardDiff.derivative(T -> compute_τII(law, zero(R); T), R(T)) == 0
+    end
+    @test compute_τII(law, 0.0 / s; T = 50.0K) === 0.0Pa
+    @test compute_τII(law, 1.0e-15; T = 50.0) == Inf
+end

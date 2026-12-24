@@ -62,7 +62,7 @@ end
 
 ### src/CreepLaw/CreepLaw.jl => Arrhenius.εII
 @inline function compute_εII(a::ArrheniusType, TauII; T = _unit_temperature(a, TauII), kwargs...)
-    return _evaluate_kernel(_εII, a, TauII, T)
+    return simplify_rate(_evaluate_kernel(_εII, a, TauII, T))
 end
 
 ### src/CreepLaw/CreepLaw.jl => Arrhenius.εII
@@ -79,12 +79,18 @@ end
 ### src/CreepLaw/CreepLaw.jl => Arrhenius.τII
 @inline function _τII(a::ArrheniusType, EpsII, T)
     η, factor = _arrhenius_viscosity(a, EpsII, T)
-    return 2 * (η * EpsII), (factor, η)
+    τ = 2 * (η * EpsII)
+    # At low temperature η overflows, and `Inf * 0` would be `NaN` at zero strain rate, where the stress is zero.
+    # The largest finite viscosity keeps the slope of a dual strain rate infinite.
+    if isinf(_plain(η)) && iszero(_plain(EpsII))
+        τ = oftype(τ, 2 * (floatmax(precision_of(EpsII)) * unit(η) * EpsII))
+    end
+    return τ, (factor, η)
 end
 
 ### src/CreepLaw/CreepLaw.jl => Arrhenius.dεII_dτII
 @inline function dεII_dτII(a::ArrheniusType, TauII; T = _unit_temperature(a, TauII), kwargs...)
-    return _evaluate_kernel(_dεII_dτII, a, TauII, T)
+    return simplify_rate(_evaluate_kernel(_dεII_dτII, a, TauII, T))
 end
 
 ### src/CreepLaw/CreepLaw.jl => Arrhenius.dεII_dτII
