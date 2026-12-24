@@ -1,5 +1,5 @@
 using Test
-using GeoParams, Unitful
+using GeoParams, Unitful, ForwardDiff
 import GeoParams: fastpow, pow_check, find_ind, find_max_tuple, max_length_tuple,
     ntuple_idx, nreduce, value_and_partial, make_tuple, ptr2string
 
@@ -77,4 +77,27 @@ import GeoParams: fastpow, pow_check, find_ind, find_max_tuple, max_length_tuple
     ex = :(a^b)
     @test GeoParams.substitute_walk(ex) === nothing
     @test ex.args[1] == :pow_check
+end
+
+@testset "derivative of fastpow at subnormal numbers" begin
+    # `n x^(n - 1)`, which `exp(log(x) * n)` gives as `0 * Inf`
+    for (x, n) in ((1.0f-40, 2.5f0), (1.0e-310, 2.5), (1.0e-310, 0.5), (floatmin(Float64), 2.5), (0.3, 2.5))
+        for pow in (fastpow, pow_check)
+            @test pow(x, n) ≈ x^n
+            @test ForwardDiff.derivative(x -> pow(x, n), x) ≈ n * x^(n - 1)
+        end
+    end
+    # normal bases whose power underflows, where the slope does not
+    for (x, n) in ((1.0f-31, 1.5f0), (1.0e-250, 1.5), (1.0e-210, 1.5)), pow in (fastpow, pow_check)
+        @test pow(x, n) === exp(log(x) * n)
+        @test ForwardDiff.derivative(x -> pow(x, n), x) ≈ n * x^(n - 1)
+        @test ForwardDiff.derivative(x -> ForwardDiff.derivative(x -> pow(x, n), x), x) ≈ n * (n - 1) * x^(n - 2)
+    end
+    @test fastpow(2, 2.5) == fastpow(2.0, 2.5)
+end
+
+@testset "plain value of a quantity of dual numbers" begin
+    T = ForwardDiff.Dual(ForwardDiff.Dual(1.5, -1.0), 2.0) * u"mK"
+    @test @inferred(GeoParams._plain(T)) === 1.5u"mK"
+    @test GeoParams._plain(1.5u"mK") === 1.5u"mK"
 end

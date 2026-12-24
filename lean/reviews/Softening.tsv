@@ -1,4 +1,4 @@
-key	6a77685e9e631536d4054abc87ce0434357f8e0deb8fb0649e61a7da540109d9
+key	55001c5113a2a94ef52623c3eea821dd2a71604c8011f90439bfe8faed5dee07
 id	verdict	reason
 softening-decay-decreasing	FAITHFUL	εref > 0 from "unless `εref` is finite and positive"; n ≥ 0 from "`n ≥ 0` for a value that decays"; the parameter, a cohesion or a friction angle, is not negative; x ≥ 0 since accumulated strain is not negative, which keeps the power base at least 1. Excludes a missing inverse, or 1 - x/εref as the base
 softening-decay-initial-value	FAITHFUL	εref > 0 from "unless `εref` is finite and positive"; every n and every parameter. Documented as "`max_value / (x/εref + 1)^n`". Excludes (x/εref)^n without the + 1, or max_value (1 - (x/εref + 1)^-n), which starts at zero

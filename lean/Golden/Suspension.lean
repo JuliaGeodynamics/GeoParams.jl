@@ -48,15 +48,26 @@ def suspensionCSV : String :=
           if j == 9.0 || j == 10.0 || j == 2.0 || j == 4.0 || j == 8.0 then continue
           for (k, m) in melts do
             for ε in [1e-14, 1e-6, 1e-2, 0.3, 20.0] do
-              for (ϕx, ϕg) in [(0.0, 0.0), (0.2, 0.0), (0.0, 0.3), (0.15, 0.1), (0.3, 0.35)] do
+              -- without a crystal law, also crystals without melt, and bubbles that do not change the
+              -- viscosity in fractions that sum to 1 within rounding
+              let filled := if i == 1.0 then [(1.0, 0.0)] ++ (if j == 1.0 then [(0.9, 0.1)] else []) else []
+              for (ϕx, ϕg) in [(0.0, 0.0), (0.2, 0.0), (0.0, 0.3), (0.15, 0.1), (0.3, 0.35)] ++ filled do
                 let τ := τII c g m ε ϕx ϕg
                 let inverse := if rateIndependent i && rateIndependent j then
                   [εII c g m τ ϕx ϕg, dεII_dτII c g m τ ϕx ϕg] else [-1.0, dεII_dτII_rate c g m τ ε ϕx ϕg]
                 rows := rows ++ [[i, j, k, ε, ϕx, ϕg, τ, dτII_dεII c g m ε ϕx ϕg] ++ inverse]
       return rows
 
+/-- Volume fraction of bubbles in the bubbly melt: the quotient, the fractions without melt, and fractions
+whose sum exceeds 1 by less and by more than the allowance. -/
+def bubbleFractionCSV : String :=
+  csv ["phi_x", "phi_gas", "phi_b"] <|
+    [(0.0, 0.0), (0.0, 1.0), (0.3, 0.35), (0.9, 0.05), (1.0, 0.0), (0.9, 0.1), (0.3, 0.7), (1.0, 5e-16),
+      (0.7, 0.3 + 5e-16), (0.9, 0.1 + 5e-15), (0.7, 0.4)].map fun (ϕx, ϕg) => [ϕx, ϕg, bubbleFraction ϕx ϕg]
+
 def main (args : List String) : IO Unit := do
   let dir : System.FilePath := args.headD "."
   IO.FS.createDirAll dir
   IO.FS.writeFile (dir / "RelativeViscosity.csv") relativeViscosityCSV
   IO.FS.writeFile (dir / "Suspension.csv") suspensionCSV
+  IO.FS.writeFile (dir / "BubbleFraction.csv") bubbleFractionCSV

@@ -125,3 +125,23 @@ function compute_εII(p::DruckerPrager_regularised, λdot::_T, τII::_T, args::N
     F = compute_yieldfunction(p, merge(args, (; τII, λ = λdot)))
     return F > 0 ? λdot * ∂Q∂τII(p, τII) : zero(_T)
 end
+
+### src/Plasticity/Plasticity.jl => Law
+function check_precomputed(p, name, expected, angle)
+    tol = 16 * eps(Float32) * max(1, deg2rad(abs(angle)))
+    abs(NumValue(getfield(p, name)) - expected) ≤ tol ||
+        throw_parameter(p, name, "$name = $expected for the angle $angle, from which it is computed if not given")
+    return nothing
+end
+
+### src/Plasticity/Plasticity.jl => Law
+function check_cohesion(p)
+    C = NumValue(p.C)
+    isnan(C) && throw_parameter(p, :C, "a cohesion C that is a number")
+    isinf(C) && return nothing
+    p.softening_C isa Union{LinearSoftening, NonLinearSoftening, DecaySoftening} || return nothing
+    Cmin, Cmax = softened_range(p.softening_C, C)
+    Cmin ≥ zero(C) ||
+        throw(ArgumentError("$(nameof(typeof(p))) requires a cohesion C ≥ 0 at every accumulated strain; softening_C gives C between $Cmin and $Cmax"))
+    return nothing
+end

@@ -488,6 +488,19 @@ function _check_characteristic_values(; values...)
     return nothing
 end
 
+# The scales derived from characteristic values in range can overflow or underflow.
+function _check_derived_scales(g::GeoUnits)
+    for name in (
+            :s, :kg, :Amount, :time, :N, :J, :W, :area, :volume, :velocity, :density, :acceleration,
+            :force, :strainrate, :heatcapacity, :conductivity, :chemicaldiffusion,
+        )
+        v = getproperty(g, name)
+        (ustrip(v) > 0 && isfinite(ustrip(v))) ||
+            throw(ArgumentError("the characteristic values give $name = $v; every derived scale must be finite and positive"))
+    end
+    return g
+end
+
 """
     GEO_units(;length=1000km, temperature=1000C, stress=10MPa, viscosity=1e20Pas)
 
@@ -496,7 +509,8 @@ Creates a non-dimensionalization object using GEO units.
 GEO units implies that upon dimensionalization, `time` will be in `Myr`, `length` in `km`, stress in `MPa`, etc.
 which is more convenient for typical geodynamic simulations than SI units
 The characteristic values given as input can be in arbitrary units (`km` or `m`), provided the unit is specified.
-Throws an `ArgumentError` unless they are finite and positive (the temperature in K).
+Throws an `ArgumentError` unless they are finite and positive (the temperature in K), and so are all scales
+derived from them, such as the time and the mass.
 
 # Examples:
 ```jldoctest
@@ -548,27 +562,30 @@ function GEO_units(; length = 1000km, temperature = 1000C, stress = 10MPa, visco
     Sigma_SI = uconvert(Pa, 1.0 * Sigma)
     _check_characteristic_values(; length = Le_SI, temperature = T_SI, stress = Sigma_SI, viscosity = Eta)
     Time_SI = Eta / Sigma_SI
-    Amount_SI = upreferred(Sigma_SI * Le_SI^3 / (Unitful.R * T_SI))   # gas constant becomes 1
+    Amount_SI = upreferred(Sigma_SI * Le_SI^3 / (Unitful.R * T_SI))   # gas constant becomes 1, up to the digits of a law's `R`
     t = uconvert(Myr, Time_SI)
 
-    return GeoUnits{GEO}(;
-        length = Le,
-        temperature = T,
-        stress = Sigma,
-        viscosity = Eta,
-        time = t,
-        m = Le_SI,
-        K = T_SI,
-        Pa = Sigma_SI,
-        s = Time_SI,
-        Amount = Amount_SI,
+    return _check_derived_scales(
+        GeoUnits{GEO}(;
+            length = Le,
+            temperature = T,
+            stress = Sigma,
+            viscosity = Eta,
+            time = t,
+            m = Le_SI,
+            K = T_SI,
+            Pa = Sigma_SI,
+            s = Time_SI,
+            Amount = Amount_SI,
+        )
     )
 end
 
 """
     CharUnits = SI_units(length=1000m, temperature=1000K, stress=10Pa, viscosity=1e20)
 
-Specify the characteristic values using SI units. Throws an `ArgumentError` unless they are finite and positive.
+Specify the characteristic values using SI units. Throws an `ArgumentError` unless they and all scales derived
+from them, such as the time and the mass, are finite and positive.
 
 # Examples:
 ```jldoctest
@@ -617,27 +634,30 @@ function SI_units(; length = 1000m, temperature = 1000K, stress = 10Pa, viscosit
     Sigma_SI = uconvert(Pa, 1.0 * Sigma)
     _check_characteristic_values(; length = Le_SI, temperature = T_SI, stress = Sigma_SI, viscosity = Eta)
     Time_SI = Eta / Sigma_SI
-    Amount_SI = upreferred(Sigma_SI * Le_SI^3 / (Unitful.R * T_SI))   # gas constant becomes 1
+    Amount_SI = upreferred(Sigma_SI * Le_SI^3 / (Unitful.R * T_SI))   # gas constant becomes 1, up to the digits of a law's `R`
     t = uconvert(s, Time_SI)
 
-    return GeoUnits{SI}(;
-        length = Le,
-        temperature = T,
-        stress = Sigma,
-        viscosity = Eta,
-        time = t,
-        m = Le_SI,
-        K = T_SI,
-        Pa = Sigma_SI,
-        s = Time_SI,
-        Amount = Amount_SI,
+    return _check_derived_scales(
+        GeoUnits{SI}(;
+            length = Le,
+            temperature = T,
+            stress = Sigma,
+            viscosity = Eta,
+            time = t,
+            m = Le_SI,
+            K = T_SI,
+            Pa = Sigma_SI,
+            s = Time_SI,
+            Amount = Amount_SI,
+        )
     )
 end
 
 """
     CharUnits = NO_units(length=1, temperature=1, stress=1, viscosity=1)
 
-Specify the characteristic values in non-dimensional units. Throws an `ArgumentError` unless they are finite and positive.
+Specify the characteristic values in non-dimensional units. Throws an `ArgumentError` unless they and all scales
+derived from them, such as the time and the mass, are finite and positive.
 They are plain numbers, so [`nondimensionalize`](@ref) and [`dimensionalize`](@ref) throw an `ArgumentError` for values
 that have a dimension.
 
@@ -675,16 +695,19 @@ function NO_units(; length = 1, temperature = 1, stress = 1, viscosity = 1)
     Eta = viscosity
     Time = Eta / Sigma
 
-    return GeoUnits{NONE}(;
-        length = Le,
-        temperature = T,
-        stress = Sigma,
-        viscosity = Eta,
-        time = Time,
-        m = Le,
-        K = T,
-        Pa = Sigma,
-        s = Time,
+    # `1.0 *`: the volume and other products exceed the range of `Int64`
+    return _check_derived_scales(
+        GeoUnits{NONE}(;
+            length = Le,
+            temperature = T,
+            stress = Sigma,
+            viscosity = Eta,
+            time = Time,
+            m = 1.0 * Le,
+            K = 1.0 * T,
+            Pa = 1.0 * Sigma,
+            s = 1.0 * Time,
+        )
     )
 end
 
@@ -1204,7 +1227,6 @@ end
 
 # This replaces the viewer of the Unitful package, such that the printing of units is done as floats (better)
 function Unitful.superscript(i::Rational{Int64}; io = nothing)
-    string(superscript(float(i)))
     if io === nothing
         iocontext_value = nothing
     else
@@ -1250,6 +1272,18 @@ function Unitful.superscript(i::Float64)
             '\u2070'
         elseif c == '.'
             '\u0387'
+        elseif c == 'e'
+            '\u1d49'
+        elseif c == 'I'
+            '\u1d35'
+        elseif c == 'n'
+            '\u207f'
+        elseif c == 'f'
+            '\u1da0'
+        elseif c == 'N'
+            '\u1d3a'
+        elseif c == 'a'
+            '\u1d43'
         else
             error("unexpected character")
         end

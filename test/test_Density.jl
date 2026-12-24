@@ -781,3 +781,25 @@ end
         @test (@inferred derivative(P -> f(insoluble)(P, 1200.0), P)) == 0
     end
 end
+
+@testset "mixture densities have one type for P and T of different precision" begin
+    laws = (ConstantDensity(ρ = 1kg / m^3), IdealGas_Density(), RedlichKwong_Density(), T_Density(), PT_Density())
+    for ρmelt in (ConstantDensity(), PT_Density(), T_Density(), Compressible_Density()), ρgas in laws
+        bubbles = BubbleFlow_Density(; ρmelt, ρgas, c0 = 0.04)
+        mixture = ThreePhase_Density(; ρmelt, ρgas)
+        for (TP, TT) in Iterators.product((Float32, Float64), (Float32, Float64))
+            R = promote_type(TP, TT)
+            # below and above the pressure at which all volatiles are dissolved
+            for P in (1.0e6, 1.0e9)
+                @test @inferred(compute_density(bubbles, (; P = TP(P), T = TT(1000)))) isa R
+            end
+            for ϕ_gas in (0, 0.1f0)
+                @test compute_density(mixture, (; P = TP(1.0e7), T = TT(1000), ϕ_gas, ϕ_x = 0.0f0)) isa R
+            end
+        end
+    end
+    # without a temperature the pressure sets the type
+    for P in (1.0f6, 1.0f9)
+        @test @inferred(compute_density(BubbleFlow_Density(c0 = 0.04), (; P))) isa Float32
+    end
+end

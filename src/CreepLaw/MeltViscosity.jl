@@ -30,7 +30,13 @@ end
 
 @inline function _melt_τII(a, EpsII, args::Vararg{Any, N}) where {N}
     η = _melt_η(a, EpsII, args...)
-    return 2 * η * EpsII, (η,)
+    τ = 2 * η * EpsII
+    # Just above the pole η overflows, and `Inf * 0` would be `NaN` at zero strain rate, where the stress is zero.
+    # The largest finite viscosity keeps the slope of a dual strain rate infinite.
+    if isinf(_plain(ustrip(η))) && iszero(_plain(EpsII))
+        τ = oftype(τ, 2 * (floatmax(precision_of(EpsII)) * unit(η) * EpsII))
+    end
+    return τ, (η,)
 end
 
 @inline _melt_dτII_dεII(a, EpsII, args::Vararg{Any, N}) where {N} = 2 * _melt_η(a, EpsII, args...)
@@ -58,7 +64,11 @@ and ``\\eta_0`` is the scaling viscosity, ``A`` and ``B`` are constants, ``T_0``
 
 The law describes melts at ``T > T_0``. There, with ``B > 0``, the viscosity decreases with temperature from infinity
 at ``T_0`` towards ``\\eta_0 10^A``. At ``T \\le T_0`` the viscosity is not defined: the viscosity, the strain rate, the
-stress and their derivatives are `NaN`. This includes calls without `T`, which defaults to 1.
+stress and their derivatives are `NaN`.
+
+Always pass `T`. A call without it takes `T = 1`, which is 1 K for a dimensional law and the characteristic temperature
+for a nondimensional one. That call returns `NaN` only if ``T_0`` is at or above this temperature, and otherwise a
+finite number without a warning, as for the rhyolite below.
 
 The constructor throws an `ArgumentError` unless `η0` is positive and all parameters are finite.
 
@@ -349,7 +359,11 @@ The law describes melts at ``T > CT``. There, with ``BT > 0`` as in natural melt
 temperature from infinity at ``CT`` towards ``\\eta_0 10^{AT}``. The floor ``10^{-6}`` of ``\\eta/\\eta_0`` is below
 ``10^{AT}`` for the default ``AT``, so it is reached only by laws with ``AT < -6``, at high temperature.
 At ``T \\le CT`` the viscosity is not defined and the floor does not apply: the viscosity, the strain rate, the
-stress and their derivatives are `NaN`. This includes calls without `T`, which defaults to 1.
+stress and their derivatives are `NaN`.
+
+Always pass `T`. A call without it takes `T = 1`, which is 1 K for a dimensional law and the characteristic temperature
+for a nondimensional one. That call returns `NaN` only if ``CT``, which depends on the water content, is at or above
+this temperature, and otherwise a finite number without a warning.
 
 ## Parameters
 - `oxd_wt::NTuple{9,T}`: Melt composition as 9-element Tuple containing concentrations
@@ -364,8 +378,8 @@ negative, the first eight do not all vanish, H2O does not exceed 100 wt%, and al
 `compute_εII`/`compute_τII` (and their derivatives) also accept an `mH2O`
 keyword (melt water content, mass fraction between 0 and 1) that overrides the struct's own
 `oxd_wt[9]` for that call, recomputing only the water-dependent aggregates. The
-in-place versions accept a number or an array.
-`mH2O` is accepted as given: GeoParams does not check it for consistency
+in-place versions accept a number or an array. Outside [0, 1] the results are `NaN`, as they are at ``T \\le CT``.
+Otherwise `mH2O` is accepted as given: GeoParams does not check it for consistency
 with any `Solubility` or other closure's dissolved-water output — that is
 the caller's/solver's responsibility.
 
@@ -483,11 +497,14 @@ function calculate_BT_CT(oxd_wt, MW, bb, cc)
 end
 
 # Viscosity in the precision and units of the state `x`. BT and CT are recomputed only for a water
-# content `mH2O` (mass fraction) other than the stored one.
+# content `mH2O` (mass fraction) other than the stored one. Outside [0, 1] the viscosity is `NaN`; there the
+# composition is evaluated without water, since `calculate_BT_CT` takes the logarithm of the water content.
 @inline function _melt_η(a::GiordanoMeltViscosity, x, T, mH2O)
     Tc = precision_of(x)
     T = convert_precision(Tc, _melt_temperature(x, T, a.CT.unit))
     mH2O = convert_precision(Tc, mH2O)
+    in_range = 0 <= _plain(mH2O) <= 1
+    mH2O = ifelse(in_range, mH2O, zero(mH2O))
     @unpack_like x Tc AT, BT, CT, η0 = a
     if mH2O != convert_precision(Tc, a.oxd_wt[9] / 100)
         oxd_wt = convert_precision(Tc, (a.oxd_wt[1:8]..., 100 * mH2O))
@@ -495,7 +512,8 @@ end
             (unpack_vals(Tc, a.bb), unpack_vals(Tc, a.cc))
         BT, CT = calculate_BT_CT(oxd_wt, convert_precision(Tc, a.MW), bb, cc)
     end
-    return _above_pole(η0 * exp10(max(-6, AT + BT / (T - CT))), T - CT)
+    η = _above_pole(η0 * exp10(max(-6, AT + BT / (T - CT))), T - CT)
+    return in_range ? η : η * Tc(NaN)
 end
 
 #calculation routine

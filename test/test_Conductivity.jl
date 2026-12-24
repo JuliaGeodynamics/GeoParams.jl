@@ -1,4 +1,4 @@
-using Test, GeoParams
+using Test, GeoParams, Unitful
 import ForwardDiff as FD
 
 @testset "Conductivity: call forms" begin
@@ -151,4 +151,23 @@ end
     for law in (IAPWS_H2O_Conductivity(), GasMixture_Conductivity()), P in ((;), (; P = 0.0))
         @test isnan(compute_conductivity(law, (; T = 1200.0, P...)))
     end
+end
+
+@testset "a unitful dual temperature at a branch point" begin
+    alloc(f, law, T) = @allocated f(law, (; T))
+    for (f, law, T0) in (
+            (compute_heatcapacity, T_HeatCapacity_Moitra(), 1000.0), (compute_conductivity, T_Conductivity_Moitra(), 1000.0),
+            (compute_heatcapacity, T_HeatCapacity_Whittington(), 846.0), (compute_conductivity, T_Conductivity_Whittington(), 846.0),
+        )
+        plain = f(law, (; T = T0))
+        for partial in (-1.0, 1.0), T in (FD.Dual(T0, partial) * K, FD.Dual(1000 * T0, partial) * u"mK", FD.Dual(T0 / 1000, partial) * u"kK")
+            y = f(law, (; T))
+            # the type of a unitful constant density depends on whether the law is dimensional
+            law isa T_Conductivity_Moitra || @inferred f(law, (; T))
+            @test FD.value(ustrip(upreferred(y))) ≈ plain
+            alloc(f, law, T)
+            @test alloc(f, law, T) == 0
+        end
+    end
+    @test FD.value(ustrip(compute_heatcapacity(T_HeatCapacity_Moitra(), (; T = FD.Dual(1000.0, -1.0) * K)))) == 1650.0
 end

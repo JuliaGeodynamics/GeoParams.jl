@@ -435,7 +435,7 @@ end
     dry = DislocationCreep(; n = 3.5)
     @test compute_εII(dry, 1.0e6; T = 1500.0, f = 0.0) == compute_εII(dry, 1.0e6; T = 1500.0)
     # an omitted `f` is dimensionless in the unitful methods, which leaves Pa^-r in the strain rate
-    @test_throws DimensionError uconvert(s^-1, compute_εII(wet, 1.0e6Pa; T = 1500.0K))
+    @test_throws "gives a result of dimension" compute_εII(wet, 1.0e6Pa; T = 1500.0K)
 end
 
 @testset "DislocationCreep in Float32 with a prefactor outside its normal range" begin

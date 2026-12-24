@@ -29,8 +29,8 @@ where ``\\dot{\\lambda}`` is a (scalar) that is nonzero and chosen such that the
 
 The constructor throws an `ArgumentError` unless ``0 ≤ ϕ < 90``, `Ψ` is finite and `C` is not `NaN`. If
 `softening_ϕ` is a [`LinearSoftening`](@ref), [`NonLinearSoftening`](@ref) or [`DecaySoftening`](@ref), the friction
-angles that it gives at any accumulated strain must lie in the same range; the range of other softening laws is not
-known to the constructor. The fields `sinϕ`, `cosϕ`, `sinΨ` and `cosΨ` are computed from the angles, and giving other
+angles that it gives at any accumulated strain must lie in the same range. If `softening_C` is one of these laws, it must
+not give a cohesion below zero. The range of other softening laws is not known to the constructor. The fields `sinϕ`, `cosϕ`, `sinΨ` and `cosΨ` are computed from the angles, and giving other
 values throws an `ArgumentError`.
 
 # Example
@@ -239,6 +239,8 @@ end
     Without dilation (`Ψ = 0`), `K` may be infinite, as for incompressible elasticity. With dilation, an infinite `K`
     gives `λ = 0` for `dt > 0` and `NaN` for `dt = 0`, where the product `K dt` has no limit. At zero stress the flow
     direction `∂Q∂τ` is zero and hardening does not contribute.
+    The friction and dilation angles are the stored ones: `softening_ϕ` is not applied, and there is no keyword for
+    the accumulated strain.
     Equations from Duretz et al. 2019 G3
 """
 @inline function lambda(F::T, p::DruckerPrager, ηve::T, ηvp::T; K = zero(T), dt = zero(T), h = zero(T), τij = (one(T), one(T), one(T))) where {T}

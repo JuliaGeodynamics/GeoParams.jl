@@ -80,17 +80,17 @@ end
 @inline dτII_dεII(a::HerschelBulkley, EpsII::Quantity; T = 1K, kwargs...) = derivative_with_units(ε -> compute_τII(a, ε; T), EpsII)
 
 """
-    compute_εII!(EpsII::AbstractArray{_T, N}, a::HerschelBulkley, TauII::AbstractArray; T = one(_T), kwargs...)
+    compute_εII!(EpsII::AbstractArray{_T, N}, a::HerschelBulkley, TauII::AbstractArray; T, kwargs...)
 
 In-place function for the second invariant of the strain rate for Herschel-Bulkley rheology.
 
-`T` may be a scalar, applied to every element, or an array indexed alongside `TauII`.
+`T` may be a scalar, applied to every element, or an array indexed alongside `TauII`. Its default is 1, or 1 K for unitful arrays.
 """
 function compute_εII!(
         EpsII::AbstractArray{_T, N},
         a::HerschelBulkley,
         TauII::AbstractArray;
-        T = one(_T),
+        T = _T <: Quantity ? 1K : one(_T),
         kwargs...,
     ) where {_T, N}
     for i in each_argument_index(EpsII, TauII, T)
@@ -108,17 +108,17 @@ end
 @inline compute_τII(a::HerschelBulkley, EpsII::Quantity; T = 1K, kwargs...) = compute_hb_τII(a, EpsII; T)
 
 """
-    compute_τII!(TauII::AbstractArray{_T, N}, a::HerschelBulkley, EpsII::AbstractArray; T = one(_T), kwargs...)
+    compute_τII!(TauII::AbstractArray{_T, N}, a::HerschelBulkley, EpsII::AbstractArray; T, kwargs...)
 
 In-place function for the second invariant of the stress for Herschel-Bulkley rheology.
 
-`T` may be a scalar, applied to every element, or an array indexed alongside `EpsII`.
+`T` may be a scalar, applied to every element, or an array indexed alongside `EpsII`. Its default is 1, or 1 K for unitful arrays.
 """
 function compute_τII!(
         TauII::AbstractArray{_T, N},
         a::HerschelBulkley,
         EpsII::AbstractArray;
-        T = one(_T),
+        T = _T <: Quantity ? 1K : one(_T),
         kwargs...,
     ) where {_T, N}
     for i in each_argument_index(TauII, EpsII, T)

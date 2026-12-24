@@ -194,7 +194,7 @@ end
 
     ε = @pow A * (TauII * FT)^n * d^p * exp(-(E + P * V) / (R * T)) / FE
 
-    return ε
+    return result_in_unit(a, ε, s^-1)
 end
 
 """
@@ -256,7 +256,9 @@ end
     d = _grain_size_units(Tc, a, d)
     FT, FE = convert_precision(Tc, a.FT), convert_precision(Tc, a.FE)
 
-    return @pow (TauII * FT)^(n - 1) * d^p * A * FT * n * exp(-(E + P * V) / (R * T)) * inv(FE)
+    dε = @pow (TauII * FT)^(n - 1) * d^p * A * FT * n * exp(-(E + P * V) / (R * T)) * inv(FE)
+
+    return result_in_unit(a, dε, Pa^-1 * s^-1)
 end
 
 """
@@ -301,7 +303,9 @@ end
 
     n_inv = inv(n)
 
-    return @pow A^-n_inv * (EpsII * FE)^n_inv * d^(-p * n_inv) * exp((E + P * V) / (n * R * T)) / FT
+    τ = @pow A^-n_inv * (EpsII * FE)^n_inv * d^(-p * n_inv) * exp((E + P * V) / (n * R * T)) / FT
+
+    return result_in_unit(a, τ, Pa)
 end
 
 function compute_τII!(
@@ -364,9 +368,11 @@ end
 
     n_inv = inv(n)
 
-    return @pow (
+    dτ = @pow (
         FE * A^-n_inv * d^(-p * n_inv) * (EpsII * FE)^(n_inv - 1) * exp((E + P * V) / (n * R * T))
     ) / (FT * n)
+
+    return result_in_unit(a, dτ, Pa * s)
 end
 
 # Print info

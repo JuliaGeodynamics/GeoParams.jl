@@ -1,4 +1,4 @@
-key	c1def09d7a12f390940920db914bf0563436e906eb260976cbee233672492b95
+key	866995c7c05d8be737fc914c645960038d692a70151834582be6c51f45e1aa65
 id	verdict	reason
 peierls-increasing	FAITHFUL	parameters from "throws an `ArgumentError` unless `q`, `o`, `TauP`, `A`, `E` and `R` are finite and positive", FT and FE > 0 from CorrectionFactor, T > 0 as an absolute temperature; on the documented range "For stresses ``0 ≤ σ_d ≤ σ_p`` the strain rate increases with stress", a nonempty interval on which the clamp is inactive and the power bases are nonnegative. Excludes a missing minus sign before E/(RT), or (σ_p/σ_d)^o
 peierls-inverse-strain-rate	FAITHFUL	parameters from "throws an `ArgumentError` unless `q`, `o`, `TauP`, `A`, `E` and `R` are finite and positive", FT and FE > 0 from CorrectionFactor, T > 0 as an absolute temperature; ε is restricted to the rates that the law reaches, "from ``A e^{-E/RT}`` to ``A``" over F_E, a nonempty interval since E > 0, outside which the inverse is clamped and the claim would fail. Also places the stress in 0 ≤ F_T τ ≤ τ_P. Excludes exponents q and o in place of 1/q and 1/o, or a stress not divided by F_T

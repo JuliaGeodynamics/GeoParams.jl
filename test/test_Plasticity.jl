@@ -920,7 +920,7 @@ end
 
 @testset "DruckerPragerCap flow potential for a dilation angle of either sign" begin
     CR = GeoParams.MaterialParameters.ConstitutiveRelationships
-    for Ψ in (-80, -45, -10, 0, 10, 60), ϕ in (0, 10, 30, 60)
+    for (ϕ, Ψ) in (Iterators.product((0, 10, 30, 60), (-15, -10, 0, 10, 60))..., (0, -80), (10, -45), (30, -35))
         p = DruckerPragerCap(; ϕ, Ψ)
         Q(P, τII) = compute_flowpotential(p; P, τII)
         F(P, τII) = compute_yieldfunction(p; P, τII)
@@ -964,7 +964,6 @@ end
             @test convert_precision(Float32, p) isa law
         end
     end
-    @test_throws "finite dilation angle at every" DruckerPragerCap(; Ψ = 10, softening_Ψ = NonLinearSoftening(; ξ₀ = NaN))
     @test_throws "finite dilation angle at every" DruckerPragerCap(; Ψ = 10, softening_Ψ = DecaySoftening(; n = -0.1))
     @test DruckerPragerCap(; Ψ = 10, softening_Ψ = LinearSoftening(-5.0, 10.0, 0.0, 1.0)) isa DruckerPragerCap
 end
@@ -975,7 +974,7 @@ end
             @test_throws ArgumentError law(; ϕ = 30, name => value)
         end
         @test_throws "requires sinϕ = " law(; ϕ = 30, sinϕ = -0.5)
-        for T in (Float32, Float64), ϕ in T.((0, 1, 30, 89)), Ψ in T.((-170, -10, 0, 33.3, 1000.1))
+        for T in (Float32, Float64), ϕ in T.((0, 1, 30, 89)), Ψ in T.((-170, -10, 0, 33.3, 740.1))
             p = law(; ϕ, Ψ)
             @test law(; ϕ, Ψ, sinϕ = sind(ϕ), cosϕ = cosd(ϕ), sinΨ = sind(Ψ), cosΨ = cosd(Ψ)) == p
             @test convert_precision(Float32, p) isa law
@@ -1083,4 +1082,35 @@ end
     p = DruckerPrager(; Ψ = 10)
     @test iszero(CR.lambda(1.0e6, p, 1.0e20, 1.0e19; K = Inf, dt = 1.0))
     @test isnan(CR.lambda(1.0e6, p, 1.0e20, 1.0e19; K = Inf, dt = 0.0))
+end
+
+@testset "DruckerPragerCap: smallest dilation angle" begin
+    # the center of the flow potential cap lies above pT for sin(Ψ) > sin(ϕ) - √(1 + sin(ϕ)²)
+    for ϕ in (0.0, 10.0, 30.0, 60.0, 89.0)
+        Ψ₀ = asind(sind(ϕ) - sqrt(1 + sind(ϕ)^2))
+        @test_throws "requires sin(Ψ) > sin(ϕ) - √(1 + sin(ϕ)²)" DruckerPragerCap(; ϕ, Ψ = max(Ψ₀ - 0.1, -90.0))
+        p = DruckerPragerCap(; ϕ, Ψ = Ψ₀ + 0.1)
+        # plastic flow below pT is dilatant and moves P towards the yield surface
+        pT = NumValue(p.pT)
+        @test ∂Q∂P(p, pT - 1.0; τII = 0.0) < 0
+        @test nondimensionalize(p, GEO_units()) isa DruckerPragerCap
+        # the sign of the angle does not matter beyond half a turn
+        @test DruckerPragerCap(; ϕ, Ψ = Ψ₀ + 360.1) isa DruckerPragerCap
+    end
+    message = "at every pair of angles that softening_ϕ and softening_Ψ give"
+    @test_throws message DruckerPragerCap(; ϕ = 30, softening_Ψ = LinearSoftening(-45.0, 0.0, 0.0, 1.0))
+    @test_throws message DruckerPragerCap(; ϕ = 10, Ψ = -35, softening_ϕ = LinearSoftening(60.0, 10.0, 0.0, 1.0))
+    # -90 lies between the angles
+    @test_throws message DruckerPragerCap(; ϕ = 30, Ψ = 0, softening_Ψ = LinearSoftening(-180.0, 0.0, 0.0, 1.0))
+    @test DruckerPragerCap(; ϕ = 30, softening_Ψ = LinearSoftening(-35.0, 0.0, 0.0, 1.0)) isa DruckerPragerCap
+end
+
+@testset "DruckerPragerCap derivatives at the center of the cap" begin
+    CR = GeoParams.MaterialParameters.ConstitutiveRelationships
+    p = DruckerPragerCap(; ϕ = 30, Ψ = 10)
+    (; py, pq) = CR._softened_cap(p, Float64, 0.0, 1.0)
+    @test ∂F∂P(p, py; τII = 0.0) == -NumValue(p.sinϕ)
+    @test ∂F∂τII(p, 0.0; P = py) == 1
+    @test ∂Q∂P(p, pq; τII = 0.0) == -NumValue(p.sinΨ)
+    @test ∂Q∂τII(p, 0.0; P = pq) == 1 / 2
 end

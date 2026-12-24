@@ -33,6 +33,12 @@ include("lean_golden/common.jl")
         end
     end
 
+    @testset "bubble fraction" begin
+        for (; phi_x, phi_gas, phi_b) in read_golden("BubbleFraction.csv")
+            @test agree(GeoParams.MaterialParameters.ConstitutiveRelationships.bubble_fraction(phi_x, phi_gas), phi_b)
+        end
+    end
+
     @testset "suspensions" begin
         dislocation = DislocationCreep(;
             n = 3.5NoUnits, r = 0.0NoUnits, A = 1.0e-16Pa^(-7 // 2) / s, E = 3.0e5J / mol, V = 1.0e-5m^3 / mol,

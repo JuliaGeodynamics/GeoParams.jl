@@ -12,6 +12,7 @@ public import GeoParamsSpec.MeltFraction
 public import GeoParamsSpec.Elasticity
 public import GeoParamsSpec.Composite
 public import GeoParamsSpec.Scaling
+public import GeoParamsSpec.Scaling.Viscous
 public import GeoParamsSpec.CreepLaw.GrainBoundarySliding
 public import GeoParamsSpec.CreepLaw.Peierls
 public import GeoParamsSpec.CreepLaw.VolumeBoundaryDiffusion

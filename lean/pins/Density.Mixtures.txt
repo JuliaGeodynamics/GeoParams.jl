@@ -191,8 +191,9 @@ end
 
 ### src/Density/Density.jl => bubbleFlow, threePhase
 @inline function zero_density(ρ, args)
-    Tc = precision_of(ρ)
-    return zero(ρ) * convert_precision(Tc, one(get(args, :P, 0))) * convert_precision(Tc, one(get(args, :T, 0)))
+    P, T = get(args, :P, 0), get(args, :T, 0)
+    Tc = precision_of((ρ, P, T))
+    return zero(ρ) * convert_precision(Tc, one(P)) * convert_precision(Tc, one(T))
 end
 
 ### src/Density/Density.jl => threePhase, Law

@@ -28,8 +28,9 @@ where ``\\dot{\\lambda}`` is a (scalar) that is nonzero and chosen such that the
 
 The constructor throws an `ArgumentError` unless ``0 ≤ ϕ < 90``, `Ψ` is finite, `C` is not `NaN`, and `η_vp` is finite
 and not negative. If `softening_ϕ` is a [`LinearSoftening`](@ref), [`NonLinearSoftening`](@ref) or
-[`DecaySoftening`](@ref), the friction angles that it gives at any accumulated strain must lie in the same range; the
-range of other softening laws is not known to the constructor. The fields `sinϕ`, `cosϕ`, `sinΨ` and `cosΨ` are computed
+[`DecaySoftening`](@ref), the friction angles that it gives at any accumulated strain must lie in the same range. If
+`softening_C` is one of these laws, it must not give a cohesion below zero. The range of other softening laws is not
+known to the constructor. The fields `sinϕ`, `cosϕ`, `sinΨ` and `cosΨ` are computed
 from the angles, and giving other values throws an `ArgumentError`.
 
 # Example

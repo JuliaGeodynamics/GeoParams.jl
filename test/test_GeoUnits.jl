@@ -789,3 +789,19 @@ using ForwardDiff
         @test law.ρ0.val === 2900.0
     end
 end
+
+@testset "range of the characteristic values" begin
+    # integers: the volume exceeds typemax(Int64)
+    CD = NO_units(; length = 2900000, stress = 3, temperature = 2)
+    @test CD.volume ≈ 2.4389e19
+    @test CD.length === 2900000
+    @test (CD.m, CD.K, CD.Pa, CD.s) === (2.9e6, 2.0, 3.0, 1 / 3)
+    # scales derived from valid input: the time and the mass
+    message = "the characteristic values give s = Inf"
+    @test_throws message SI_units(; viscosity = 1.0e300Pas, stress = 1.0e-20Pa)
+    @test_throws message GEO_units(; viscosity = 1.0e300Pas, stress = 1.0e-20Pa)
+    @test_throws message NO_units(; viscosity = 1.0e300, stress = 1.0e-20)
+    @test_throws "give kg = Inf" SI_units(; viscosity = 1.0e200Pas)
+    @test_throws "give s = 0.0" SI_units(; viscosity = 1.0e-300Pas, stress = 1.0e100Pa)
+    @test_throws ArgumentError SI_units(; viscosity = 1.0e200Pas)
+end

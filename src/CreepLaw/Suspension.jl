@@ -31,7 +31,9 @@ struct Roscoe1952_Crystals{T} <: AbstractRelativeViscosity
     ϕ_max::T  # maximum packing fraction
     n::T      # exponent
 
+    # The checks apply to the converted values, which rounding can move out of range.
     function Roscoe1952_Crystals{T}(ϕ_max, n) where {T}
+        ϕ_max, n = convert(T, ϕ_max), convert(T, n)
         0 < ϕ_max <= 1 || throw(ArgumentError("Roscoe1952_Crystals: ϕ_max must lie in (0, 1], got $ϕ_max"))
         (n > 0 && isfinite(n)) || throw(ArgumentError("Roscoe1952_Crystals: n must be positive and finite, got $n"))
         return new{T}(ϕ_max, n)
@@ -65,7 +67,8 @@ describe their suspensions as Herschel–Bulkley fluids; this law is their consi
 - Mueller, S., Llewellin, E. W., & Mader, H. M. (2010). The rheology of suspensions of solid particles. Proceedings of the Royal Society A, 466(2116), 1201–1228. https://doi.org/10.1098/rspa.2009.0445
 """
 function Mueller2010_Crystals(; aspect_ratio)
-    aspect_ratio >= 1 || throw(ArgumentError("Mueller2010_Crystals: aspect_ratio must be at least 1, got $aspect_ratio"))
+    1 <= aspect_ratio < Inf ||
+        throw(ArgumentError("Mueller2010_Crystals: aspect_ratio must be at least 1 and finite, got $aspect_ratio"))
     return Roscoe1952_Crystals(2 / (0.321 * aspect_ratio + 3.02), 2)
 end
 
@@ -157,10 +160,10 @@ struct Mader2013_Bubbles{T, U1, U2} <: AbstractCapillaryViscosity
 
     function Mader2013_Bubbles(r, Γ)
         rU, ΓU = convert(GeoUnit, r), convert(GeoUnit, Γ)
-        (rU.val > 0 && isfinite(rU.val)) || throw(ArgumentError("bubble radius r must be positive and finite, got $r"))
-        (ΓU.val > 0 && isfinite(ΓU.val)) || throw(ArgumentError("surface tension Γ must be positive and finite, got $Γ"))
         T = float(promote_type(typeof(rU.val), typeof(ΓU.val)))
         rU, ΓU = GeoUnit(T(rU.val), rU.unit, rU.isdimensional), GeoUnit(T(ΓU.val), ΓU.unit, ΓU.isdimensional)
+        (rU.val > 0 && isfinite(rU.val)) || throw(ArgumentError("bubble radius r must be positive and finite, got $r"))
+        (ΓU.val > 0 && isfinite(ΓU.val)) || throw(ArgumentError("surface tension Γ must be positive and finite, got $Γ"))
         return new{T, typeof(rU.unit), typeof(ΓU.unit)}(rU, ΓU)
     end
 end
@@ -215,13 +218,13 @@ struct Vona2011_Crystals{T, U} <: AbstractRateDependentViscosity
     γ̇0::GeoUnit{T, U}  # reference shear rate
 
     function Vona2011_Crystals(ϕ_max, a, γ̇0)
+        γU = convert(GeoUnit, γ̇0)
+        T = float(promote_type(typeof(ϕ_max), typeof(a), typeof(γU.val)))
+        ϕ_max, a, γU = T(ϕ_max), T(a), GeoUnit(T(γU.val), γU.unit, γU.isdimensional)
         0 < ϕ_max <= 1 || throw(ArgumentError("Vona2011_Crystals: ϕ_max must lie in (0, 1], got $ϕ_max"))
         (a >= 0 && isfinite(a)) || throw(ArgumentError("Vona2011_Crystals: a must be non-negative and finite, got $a"))
-        γU = convert(GeoUnit, γ̇0)
         (γU.val > 0 && isfinite(γU.val)) ||
             throw(ArgumentError("Vona2011_Crystals: the reference shear rate γ̇0 must be positive and finite, got $γ̇0"))
-        T = float(promote_type(typeof(ϕ_max), typeof(a), typeof(γU.val)))
-        γU = GeoUnit(T(γU.val), γU.unit, γU.isdimensional)
         return new{T, typeof(γU.unit)}(ϕ_max, a, γU)
     end
 end
@@ -327,8 +330,14 @@ own conditions hold can together have a stress that decreases with strain rate. 
 `compute_εII` returns one of them. It returns `NaN` for volume fractions outside their range and if it finds no
 strain rate.
 
+Rounding can make the sum of fractions that fill the suspension, such as `ϕ_x = 0.9` and `ϕ_gas = 0.1`, exceed 1. A sum
+up to ``1 + 4ϵ``, with ``ϵ`` the machine epsilon of the precision of the calculation, therefore counts as ``\\phi_b = 1``, and
+``\\phi_b`` is `NaN` or above its range for a larger sum. Without gas ``\\phi_b = 0``, also at `ϕ_x = 1`, where no melt is left.
+
 At maximum packing ``\\eta_r`` is infinite: `compute_εII` and `dεII_dτII` return zero at every stress, the limit of slow flow
 as the volume fraction approaches packing, and `compute_τII` is `NaN` at zero strain rate, where it is not determined.
+The exception is a melt law whose stress exponent is below 1: it has an infinite ``d\\dot{\\varepsilon}_{II}/d\\tau_{II}``
+at zero stress, where `dεII_dτII` is `NaN` at maximum packing.
 
 The crystal and gas volume fractions of the whole suspension are passed at runtime as `ϕ_x` and `ϕ_gas`, the
 same keywords that [`ThreePhase_Density`](@ref GeoParams.MaterialParameters.Density.ThreePhase_Density) uses, e.g. `compute_εII(law, τII; T, ϕ_x = 0.3, ϕ_gas = 0.1)`.
@@ -380,7 +389,8 @@ end
     compute_relative_viscosity(a::Suspension, args)
 
 Relative viscosity ``\\eta_r = \\eta / \\eta_\\mathrm{melt}`` of the law `f` at volume fraction `ϕ`, or of
-the suspension `a`, which is ``\\eta_{r,x}(\\phi_x)\\,\\eta_{r,g}(\\phi_\\mathrm{gas}/(1 - \\phi_x))``. `args` is a
+the suspension `a`, which is ``\\eta_{r,x}(\\phi_x)\\,\\eta_{r,g}(\\phi_\\mathrm{gas}/(1 - \\phi_x))``, with the allowance for
+rounding described in [`Suspension`](@ref). `args` is a
 `NamedTuple` that must contain `ϕ_x` and `ϕ_gas`; its other entries are ignored.
 
 # Example
@@ -390,15 +400,29 @@ julia> compute_relative_viscosity(IshiiZuber1979_Bubbles(), 0.5)
 ```
 """
 @inline function compute_relative_viscosity(a::Suspension; ϕ_x, ϕ_gas, kwargs...)
-    return compute_relative_viscosity(a.crystals, ϕ_x) * compute_relative_viscosity(a.bubbles, ϕ_gas / (1 - ϕ_x))
+    return compute_relative_viscosity(a.crystals, ϕ_x) * compute_relative_viscosity(a.bubbles, bubble_fraction(ϕ_x, ϕ_gas))
 end
 @inline compute_relative_viscosity(a::Suspension, args) = compute_relative_viscosity(a; args...)
+
+# Gas fraction ϕ_gas / (1 - ϕ_x) of the bubbly melt. The allowance applies to the sum ϕ_x + ϕ_gas, because the rounding
+# error of the quotient grows as 1 / (1 - ϕ_x). A dual number keeps its partials where these are defined.
+@inline function bubble_fraction(ϕ_x, ϕ_gas)
+    ϕ_x, ϕ_gas = promote(float(ϕ_x), float(ϕ_gas))
+    ϕ_b = ϕ_gas / (1 - ϕ_x)
+    melt, gas = 1 - _plain(ϕ_x), _plain(ϕ_gas)
+    iszero(melt) && iszero(gas) && return zero(ϕ_b)
+    0 <= melt < gas <= melt + 4 * eps(typeof(gas)) || return ϕ_b
+    return iszero(melt) ? one(ϕ_b) : ϕ_b - (_plain(ϕ_b) - 1)
+end
 
 # η_r = η_r,x η_r,g at strain rate EpsII and, if `slope` is true, d ln η_r / d ln ε̇ (otherwise 0). Crystals are
 # sheared at 2ε̇; bubbles fill the fraction ϕ_gas / (1 - ϕ_x) of the bubbly melt, sheared at √(η_r,x / (1 - ϕ_x)) ε̇.
 @inline function relative_viscosity_and_slope(a::Suspension, EpsII, ϕ_x, ϕ_gas, slope; kwargs...)
     ηrx, sx = relative_viscosity_and_slope(a.crystals, ϕ_x, 2 * EpsII)
-    ηrg, sg = bubble_viscosity_and_slope(a.bubbles, a.law, sqrt(ηrx / (1 - ϕ_x)) * EpsII, ϕ_gas / (1 - ϕ_x), slope; kwargs...)
+    ε = sqrt(ηrx / (1 - ϕ_x)) * EpsII
+    # without melt the shear between the crystals is infinite, and there are no bubbles that it deforms
+    iszero(1 - _plain(ϕ_x)) && (ε = zero(ε))
+    ηrg, sg = bubble_viscosity_and_slope(a.bubbles, a.law, ε, bubble_fraction(ϕ_x, ϕ_gas), slope; kwargs...)
     return ηrx * ηrg, sx + sg * (1 + sx / 2)
 end
 
@@ -433,7 +457,7 @@ end
 # Fluidity of the suspension in the precision `Tc`, at strain rate zero if it depends on the strain rate
 @inline function relative_fluidity(a::Suspension, ::Type{Tc}, ϕ_x, ϕ_gas) where {Tc}
     ϕx, ϕg = convert_precision(Tc, ϕ_x), convert_precision(Tc, ϕ_gas)
-    return relative_fluidity(a.crystals, ϕx) * relative_fluidity(a.bubbles, ϕg / (1 - ϕx))
+    return relative_fluidity(a.crystals, ϕx) * relative_fluidity(a.bubbles, bubble_fraction(ϕx, ϕg))
 end
 
 @inline function compute_εII(a::Suspension, TauII; ϕ_x, ϕ_gas, kwargs...)
@@ -456,7 +480,8 @@ const RateDependentSuspension = Union{
 @inline is_rate_free(ε, φ) = iszero(_plain(ustrip(ε))) || !(_plain(φ) >= floatmin(_plain(φ)))
 
 # The melt law fixes η_r(ε̇) ε̇ = ε̇_law(τII), solved for x = ln ε̇ by Newton iteration. Where rounding or a slope close to
-# zero defeats a step, the bracket [lo, hi] of the root is halved instead.
+# zero defeats a step, the bracket [lo, hi] of the root is halved instead. The residual is `NaN` where a rate leaves the
+# range of `Tc`; that bounds the search from above, but the bracket then holds a root only if a positive residual is found.
 @inline function compute_εII(a::RateDependentSuspension, TauII; ϕ_x, ϕ_gas, kwargs...)
     Tc = precision_of(TauII)
     _plain(ustrip(TauII)) < 0 && return -compute_εII(a, -TauII; ϕ_x, ϕ_gas, kwargs...)   # τ(ε̇) is odd
@@ -473,25 +498,29 @@ const RateDependentSuspension = Union{
     end
     # η_r is largest at zero strain rate, so the residual is not positive at lnε + ln φ; no upper bound is known
     lo, hi, width = _plain(lnε) + _plain(log(φ)) - 1, Tc(Inf), one(Tc)
+    ghi = Tc(NaN)   # residual at hi
     x, _ = promote(lnε, φ)
     for i in 1:200
         g, dg = residual(x)
         x0, g0 = _plain(x), _plain(g)
-        isnan(g0) && break
         dx = g / dg
         abs(_plain(dx)) < sqrt(eps(Tc)) && return exp(correct_partials(residual, x - dx)) * u
         # the sum log(ηr) + x - lnε has no digits below a few eps of its terms
         abs(g0) <= 4 * eps(Tc) * max(1, abs(x0), abs(_plain(lnε))) && return exp(correct_partials(residual, x)) * u
-        g0 < 0 ? (lo = x0) : (hi = x0)
+        g0 < 0 ? (lo = x0) : ((hi, ghi) = (x0, g0))
+        # Steps move the value only: far from the root the partials of dx can overflow. `correct_partials` sets them.
         if i <= 50 && lo < _plain(x - dx) < hi
-            x -= dx
+            x = oftype(x, _plain(x - dx))
         elseif isinf(hi)
             x += width
             width *= 2
         else
             mid = lo + (hi - lo) / 2
-            lo < mid < hi || return exp(correct_partials(residual, x)) * u
-            x += mid - x0
+            if !(lo < mid < hi)
+                isfinite(ghi) || break
+                return exp(correct_partials(residual, x)) * u
+            end
+            x = oftype(x, mid)
         end
     end
     return oftype(x, NaN) * u

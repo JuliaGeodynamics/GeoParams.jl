@@ -62,10 +62,11 @@ function check_fraction(p, names::Vararg{Symbol})
 end
 
 # Zero density of the type that a law gives for the pressure and temperature in `args`, which is a
-# dual number if one of them is. `ρ` sets the precision and the unit.
+# dual number if one of them is, in the widest precision of the three. `ρ` sets the unit.
 @inline function zero_density(ρ, args)
-    Tc = precision_of(ρ)
-    return zero(ρ) * convert_precision(Tc, one(get(args, :P, 0))) * convert_precision(Tc, one(get(args, :T, 0)))
+    P, T = get(args, :P, 0), get(args, :T, 0)
+    Tc = precision_of((ρ, P, T))
+    return zero(ρ) * convert_precision(Tc, one(P)) * convert_precision(Tc, one(T))
 end
 
 export compute_density, # calculation routines
