@@ -638,6 +638,8 @@ end
     CharUnits = NO_units(length=1, temperature=1, stress=1, viscosity=1)
 
 Specify the characteristic values in non-dimensional units. Throws an `ArgumentError` unless they are finite and positive.
+They are plain numbers, so [`nondimensionalize`](@ref) and [`dimensionalize`](@ref) throw an `ArgumentError` for values
+that have a dimension.
 
 # Examples:
 ```jldoctest
@@ -816,7 +818,8 @@ function nondimensionalize(
 end
 
 # `x`, the scaled value of `param`, in the type `T` in which `param` is stored. `ref` is the value
-# before scaling: a result that `T` turns into zero or infinity is an error, unless `ref` was.
+# before scaling: a result that is zero, subnormal or infinite in `T` is an error, unless `ref` was
+# zero or not finite. A subnormal number has fewer significant digits than `T` promises.
 function _narrow(::Type{T}, x, ref, param) where {T}
     y = convert(T, x)
     any(_out_of_range.(y, ustrip.(ref))) && _throw_out_of_range(precision_of(param.val), param)
@@ -824,7 +827,7 @@ function _narrow(::Type{T}, x, ref, param) where {T}
 end
 
 @inline _out_of_range(y, ref) =
-    (isfinite(_plain(ref)) && !isfinite(_plain(y))) || (iszero(_plain(y)) && !iszero(_plain(ref)))
+    isfinite(_plain(ref)) && !(iszero(_plain(ref)) ? iszero(_plain(y)) : _isnormal(float(y)))
 
 @noinline function _throw_out_of_range(::Type{T}, param) where {T}
     from, to = param.isdimensional ? ("dimensional", "nondimensional") : ("nondimensional", "dimensional")
@@ -848,7 +851,7 @@ function compute_units(
         param::GeoUnit{<:Union{T, AbstractArray{T}}, U}, g::GeoUnits
     ) where {T, U}
     value = convert(T, _characteristic_value(param, g))
-    (isfinite(_plain(value)) && !iszero(_plain(value))) ||
+    _isnormal(float(value)) ||
         throw(ArgumentError("the characteristic value of $(param.unit) is outside the range of $T"))
     return upreferred(param.unit) * value               # this is done for type-stability
 end
@@ -860,6 +863,7 @@ _characteristic_value(param::GeoUnit, g::GeoUnits) =
 function _characteristic_value(::Type{W}, param, g) where {W}
     dim = Unitful.dimension(param.unit)              # Basic SI units
     dim == NoDims && return one(W)
+    g isa GeoUnits{NONE} && throw(ArgumentError("NO_units() cannot scale dimensional values, got one with unit $(param.unit); use GEO_units or SI_units"))
     bases = map(dimension_types(dim)) do y
         convert(W, upreferred(getproperty(g, Unitful.name(y))).val)::W      # Retrieve the characteristic value from structure g
     end
@@ -877,7 +881,7 @@ end
 Non-dimensionalizes a material parameter structure (e.g., Density, CreepLaw)
 
 Throws an `ArgumentError` that names the law and the field if a nonzero finite parameter would
-become zero or infinite in the precision of the law.
+become zero, subnormal or infinite in the precision of the law.
 """
 @generated function nondimensionalize(
         MatParam::T, g::Union{GeoUnits, Nothing}
@@ -1061,7 +1065,7 @@ end
 Dimensionalizes a material parameter structure (e.g., Density, CreepLaw)
 
 Throws an `ArgumentError` that names the law and the field if a nonzero finite parameter would
-become zero or infinite in the precision of the law.
+become zero, subnormal or infinite in the precision of the law.
 """
 @generated function dimensionalize(
         MatParam::AbstractMaterialParam, g::Union{GeoUnits, Nothing}

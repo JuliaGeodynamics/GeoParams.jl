@@ -717,6 +717,15 @@ using ForwardDiff
         @test_throws "outside the range of Float64" nondimensionalize(1.0e303Pa^-1, CD)
         @test_throws "outside the range of Float32" nondimensionalize(ForwardDiff.Dual(1.0f35, 1.0f0) / Pa, CD)
 
+        # a subnormal result has lost digits; the characteristic density is 1e21 kg/m^3
+        @test_throws "outside the range of Float32" nondimensionalize(1.0f-18kg / m^3, CD)
+        @test_throws "outside the range of Float32" nondimensionalize(GeoUnit(Float32[1, 1.0e-18]kg / m^3), CD)
+        @test nondimensionalize(1.0f-16kg / m^3, CD) ≈ 1.0f-37
+        @test nondimensionalize(1.0e-18kg / m^3, CD) ≈ 1.0e-39
+        @test_throws ["ConstantDensity.ρ", "outside the range of Float32"] nondimensionalize(ConstantDensity(; ρ = 1.0f-18kg / m^3), CD)
+        nd = GeoUnit{Float32, typeof(Pa^-1)}(1.0f-32, Pa^-1, false)
+        @test_throws "outside the range of Float32" dimensionalize(nd, CD)
+
         # laws name the parameter, through every enclosing law
         law = DislocationCreep(; n = 5.0f0, r = 0.0f0, A = 1.0f0Pa^-5.0f0 / s, E = 4.0f5J / mol, V = 0.0f0m^3 / mol, R = 8.3145f0J / mol / K)
         @test_throws ["DislocationCreep.A", "outside the range of Float32"] nondimensionalize(law, CD)
@@ -729,6 +738,15 @@ using ForwardDiff
         @test iszero(nondimensionalize(off, CD).A.val)
         @test nondimensionalize(Inf32 * Pa, CD) === Inf32
         @test isnan(nondimensionalize(NaN32 * Pa, CD))
+    end
+
+    @testset "NO_units cannot scale dimensional values" begin
+        CD = NO_units()
+        msg = "NO_units() cannot scale dimensional values"
+        @test_throws msg nondimensionalize(10.0Pa, CD)
+        @test_throws ["PT_Density.ρ0", msg] nondimensionalize(PT_Density(), CD)
+        @test_throws msg dimensionalize(2.0, Pa, CD)
+        @test_throws msg compute_units(GeoUnit(1.0Pa), CD)
     end
 
     @testset "laws with a dual number in one parameter" begin

@@ -149,7 +149,7 @@ function compute_units(
         param::GeoUnit{<:Union{T, AbstractArray{T}}, U}, g::GeoUnits
     ) where {T, U}
     value = convert(T, _characteristic_value(param, g))
-    (isfinite(_plain(value)) && !iszero(_plain(value))) ||
+    _isnormal(float(value)) ||
         throw(ArgumentError("the characteristic value of $(param.unit) is outside the range of $T"))
     return upreferred(param.unit) * value               # this is done for type-stability
 end
@@ -162,6 +162,7 @@ _characteristic_value(param::GeoUnit, g::GeoUnits) =
 function _characteristic_value(::Type{W}, param, g) where {W}
     dim = Unitful.dimension(param.unit)              # Basic SI units
     dim == NoDims && return one(W)
+    g isa GeoUnits{NONE} && throw(ArgumentError("NO_units() cannot scale dimensional values, got one with unit $(param.unit); use GEO_units or SI_units"))
     bases = map(dimension_types(dim)) do y
         convert(W, upreferred(getproperty(g, Unitful.name(y))).val)::W      # Retrieve the characteristic value from structure g
     end
@@ -197,7 +198,7 @@ end
 
 ### src/Units.jl => nondimensionalize, dimensionalize
 @inline _out_of_range(y, ref) =
-    (isfinite(_plain(ref)) && !isfinite(_plain(y))) || (iszero(_plain(y)) && !iszero(_plain(ref)))
+    isfinite(_plain(ref)) && !(iszero(_plain(ref)) ? iszero(_plain(y)) : _isnormal(float(y)))
 
 ### src/Units.jl => dimensionalize
 function dimensionalize(param_ND::GeoUnit{T, U}, g::GeoUnits) where {T, U}

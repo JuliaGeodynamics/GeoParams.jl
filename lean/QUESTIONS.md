@@ -337,4 +337,5 @@ settled, add `(ruled: <decision>)` to its `Ruling` field. Do not delete items.
   `dimensionalize(2.0, Pa, NO_units())` all throw `FieldError: type Int64 has no field val`, because
   `upreferred` of a plain number has no `val`. The docstring, "all quantities are treated as plain
   numbers", does not say what happens to a parameter with units.
-- Ruling: open
+- Ruling: (ruled: A. Scaling a dimensional value with `NO_units()` throws an `ArgumentError` that
+  says so.)
