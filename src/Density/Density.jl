@@ -337,8 +337,8 @@ c =
 
 Possible values for a are 3.2e-6-6.4e-6Pa``^{-1/2}`` where the lower value corresponds to mafic magmas at rather large pressures (400-600MPa) and the higher value to felsic magmas at low pressures (0 to 100-200MPa) (after Slezin (2003))
 
-The pressure is not passed on: `ρmelt` and `ρgas` are evaluated with the other arguments and their default `P = 0`.
-A gas law in which the density vanishes at `P = 0`, such as [`IdealGas_Density`](@ref), therefore gives `0` or `NaN`.
+`ρmelt` and `ρgas` receive the same arguments as the mixture, so an equation of state is evaluated at its `P` and
+`T`. Both densities must be positive there; [`IdealGas_Density`](@ref) is zero at `P = 0`.
 
 The law is stated for `P ≥ 0`. `a` must not be negative; with `a = 0` all volatiles are free gas at any pressure.
 A call with a plain number for `P` uses the stored value of `a` as given, so `a` must then be in SI units
@@ -391,8 +391,9 @@ end
 # Calculation routines
 @inline function (rho::BubbleFlow_Density)(; P = 0.0e0, kwargs...)
     Tc = precision_of(P)
-    ρmelt = compute_density(rho.ρmelt, kwargs)
-    ρgas = compute_density(rho.ρgas, kwargs)
+    args = (; P, kwargs...)
+    ρmelt = compute_density(rho.ρmelt, args)
+    ρgas = compute_density(rho.ρgas, args)
     @unpack_like P Tc c0, a = rho
 
     cutoff = c0^2 / a^2
@@ -796,7 +797,11 @@ end
     # Skip the gas EOS entirely when no gas is present: a zero-weighted term
     # must not depend on ρgas's domain restrictions (RedlichKwong_Density and
     # HalbachChatterjee_Density return NaN for P ≤ 0, IdealGas_Density for P = T = 0).
-    ρgas = iszero(ϕ_gas) ? zero(ρmelt) : compute_density(rho.ρgas, kwargs)
+    # The typed zero gives both branches one type when P or T is a dual number.
+    args = values(kwargs)
+    Tc = precision_of(ρmelt)
+    ρ0 = zero(ρmelt) * convert_precision(Tc, one(get(args, :P, 0))) * convert_precision(Tc, one(get(args, :T, 0)))
+    ρgas = iszero(ϕ_gas) ? ρ0 : compute_density(rho.ρgas, kwargs) + ρ0
     ϕ_m = 1 - ϕ_x - ϕ_gas
     return @muladd ϕ_m * ρmelt + ϕ_gas * ρgas + ϕ_x * ρsolid
 end

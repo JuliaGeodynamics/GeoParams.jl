@@ -1,4 +1,5 @@
 using Test, GeoParams, StaticArrays, LaTeXStrings
+using Unitful: ustrip
 import ForwardDiff.derivative
 
 @testset "Density.jl" begin
@@ -706,15 +707,48 @@ end
     @test occursin("ρ = ρgas*δ + ρmelt*(1-β)*(1-δ);", string(GasPyroclast_Density()))
 end
 
-@testset "BubbleFlow_Density evaluates its sub-laws at P = 0" begin
-    melt = PT_Density(; ρ0 = 2200kg / m^3)
-    law = BubbleFlow_Density(; ρmelt = melt, c0 = 0.05)
-    args = (; P = 5.0e8, T = 1200.0)   # all volatiles are dissolved
-    @test compute_density(law, args) ≈ compute_density(melt, (; P = 0.0, args.T))
-    @test compute_density(law, args) < compute_density(melt, args) - 1000
+@testset "BubbleFlow_Density evaluates its sub-laws at the pressure" begin
+    melt, gas = PT_Density(; ρ0 = 2200kg / m^3), IdealGas_Density()
+    law = BubbleFlow_Density(; ρmelt = melt, ρgas = gas, c0 = 0.05)
+    T = 1200.0
+    for P in (1.0e5, 5.0e7, 5.0e8)   # all volatiles are dissolved at the last one
+        x = 0.05 - min(0.05, 4.1e-6 * sqrt(P))
+        ρ = inv(x / compute_density(gas, (; P, T)) + (1 - x) / compute_density(melt, (; P, T)))
+        @test compute_density(law, (; P, T)) ≈ ρ
+        @test compute_density(law, (; P = P * Pa, T = T * K)) ≈ ρ * kg / m^3
+        @test compute_density(law, (; P = Float32(P), T = Float32(T))) ≈ ρ rtol = 1.0e-5
+        @test derivative(P -> compute_density(law, (; P, T)), P) > 0
+    end
+end
 
-    # The ideal gas has no density at P = 0.
-    law = BubbleFlow_Density(; ρgas = IdealGas_Density(), c0 = 0.05)
-    @test compute_density(law, (; P = 5.0e7, T = 1200.0)) == 0
-    @test isnan(compute_density(law, args))
+@testset "ThreePhase_Density infers one type for dual states" begin
+    f(law, ϕ_gas) = (P, T) -> compute_density(law, (; P, T, ϕ_gas, ϕ_x = 0.2))
+    for gas in (IdealGas_Density(), RedlichKwong_Density(), HalbachChatterjee_Density(), ConstantDensity())
+        law = ThreePhase_Density(; ρgas = gas)
+        for ϕ_gas in (0.0, 0.1)
+            ρ = @inferred f(law, ϕ_gas)(1.0e8, 1200.0)
+            @test f(law, ϕ_gas)(1.0e8Pa, 1200.0K) ≈ ρ * kg / m^3
+            @test (@inferred derivative(P -> f(law, ϕ_gas)(P, 1200.0), 1.0e8)) ≈
+                ϕ_gas * derivative(P -> compute_density(gas, (; P, T = 1200.0)), 1.0e8)
+            @test (@inferred derivative(T -> f(law, ϕ_gas)(1.0e8, T), 1200.0)) ≈
+                ϕ_gas * derivative(T -> compute_density(gas, (; P = 1.0e8, T)), 1200.0)
+        end
+    end
+    @test compute_density(ThreePhase_Density(), (; P = 1.0f8, T = 1200.0f0, ϕ_gas = 0.1f0)) isa Float32
+end
+
+@testset "Phase averages with units" begin
+    phases = (
+        SetMaterialParams(; Phase = 1, Density = PT_Density()),
+        SetMaterialParams(; Phase = 2, Density = ConstantDensity(; ρ = 2200kg / m^3)),
+    )
+    args = (; P = 1.0e8Pa, T = 1000.0K)
+    ρ = 0.3 * compute_density(PT_Density(), args) + 0.7 * 2200kg / m^3
+    for ratios in ((0.3, 0.7), SVector(0.3, 0.7))
+        @test compute_density_ratio(ratios, phases, args) ≈ ρ
+        @test compute_density(phases, ratios, args) ≈ ρ
+        plain = map(ustrip, args)
+        @test (@inferred compute_density_ratio(ratios, phases, plain)) ≈ ustrip(ρ)
+        @test (@inferred compute_density(phases, ratios, plain)) ≈ ustrip(ρ)
+    end
 end
