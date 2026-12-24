@@ -185,7 +185,7 @@ end
 
 # Derivatives of yield function
 @inline ∂F∂τII(p::DruckerPrager_regularised, τII::_T; kwargs...) where {_T} = _T(1)
-@inline ∂F∂P(p::DruckerPrager_regularised, P::_T; kwargs...) where {_T} = -convert_precision(precision_of(P), NumValue(p.sinϕ))
+@inline ∂F∂P(p::DruckerPrager_regularised, P; EII = 0.0, kwargs...) = -_softened_sinϕ(p, precision_of(P), EII)
 @inline ∂F∂λ(p::DruckerPrager_regularised, τII::_T; P = zero(_T), kwargs...) where {_T} = -2 * convert_precision(precision_of(τII), NumValue(p.η_vp)) * ∂Q∂τII(p, τII, P = P)
 
 # Derivatives w.r.t stress tensor

@@ -64,6 +64,14 @@ softened_range(::AbstractSoftening, x) = (x, x)
     return ifelse(iszero(_plain(τII)), zero(r), r)
 end
 
+# Sine of the friction angle in effect at the accumulated strain `EII`, in the precision `Tc`, as in the
+# yield functions: of the stored angle at zero strain.
+@inline function _softened_sinϕ(p, ::Type{Tc}, EII) where {Tc}
+    @unpack_val Tc ϕ, sinϕ = p
+    EII = convert_precision(Tc, EII)
+    return p.softening_ϕ isa NoSoftening || iszero(EII) ? sinϕ : sind(p.softening_ϕ(EII, ϕ))
+end
+
 include("DruckerPrager.jl")    # DP plasticity
 include("DruckerPrager_regularised.jl")    # regularized DP plasticity
 include("DruckerPragerCap.jl")    # DP plasticity with tensile cap
@@ -117,7 +125,8 @@ function ∂F∂τII end
 """
     ∂F∂P(p::AbstractPlasticity, args; kwargs...)
 
-Returns the derivative of the yield function `F` with respect to pressure, ``\\partial F/\\partial P``.
+Returns the derivative of the yield function `F` with respect to pressure, ``\\partial F/\\partial P``, at the
+state given by the keyword arguments. The accumulated strain `EII` softens the friction angle as in `F`.
 """
 function ∂F∂P end
 

@@ -1007,6 +1007,18 @@ end
     end
 end
 
+@testset "pressure derivative of F with a softened friction angle" begin
+    softening_ϕ = LinearSoftening(10.0, 30.0, 0.0, 1.0)
+    for law in (DruckerPrager, DruckerPrager_regularised), T in (Float32, Float64), EII in T.((0, 0.3, 2))
+        for p in (law(), law(; softening_ϕ))
+            d = @inferred ∂F∂P(p, T(1.0e8); EII)
+            @test d isa T
+            @test d ≈ ForwardDiff.derivative(P -> compute_yieldfunction(p; P, τII = T(1.0e8), EII), T(1.0e8))
+            @test ∂F∂P(p, T(1.0e8), (; EII, τII = T(1.0e8))) === d
+        end
+    end
+end
+
 @testset "DruckerPragerCap plastic strain-rate invariant" begin
     p = DruckerPragerCap(; Ψ = 10)
     for (P, τII) in ((1.0e8, 1.0e8), (1.0e6, 2.0e7), (-1.0e6, 1.0e6), (1.0e8, 1.0e6)), T in (Float32, Float64)
