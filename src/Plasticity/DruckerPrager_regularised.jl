@@ -4,16 +4,16 @@ export DruckerPrager_regularised
 """
     DruckerPrager_regularised(ϕ=30, Ψ=0, C=10e6Pa, η_vp=1e20Pa*s)
 
-Sets parameters for reularised Drucker-Prager plasticity, where the yield stress ``\\sigma_{y}`` is computed by
+Sets parameters for regularized Drucker-Prager plasticity, where the yield stress ``\\sigma_{y}`` is computed by
 ```math
-    \\sigma_{y} = (P-P_f)\\tan(ϕ) + C + 2η_vpε̇II_pl
+    \\sigma_{y} = (P-P_f)\\sin(ϕ) + C\\cos(ϕ) + 2 \\eta_{vp} \\dot{\\varepsilon}^{pl}_{II}
 ```
-with ``\\phi`` being the friction angle (in degrees), ``C`` cohesion, ``P`` dynamic pressure, ``P_f`` the fluid pressure (both positive under compression), ``η_vp`` the regularization viscosity and ``ε̇II_pl`` the invariant of the plastic strainrate
+with ``\\phi`` being the friction angle (in degrees), ``C`` cohesion, ``P`` dynamic pressure, ``P_f`` the fluid pressure (both positive under compression), ``\\eta_{vp}`` the regularization viscosity and ``\\dot{\\varepsilon}^{pl}_{II}`` the invariant of the plastic strain rate.
 
 *Yielding* occurs when the second invariant of the deviatoric stress tensor, ``\\tau_{II}=(0.5\\tau_{ij}\\tau_{ij})^{0.5}`` touches the yield stress.
 This can be computed with the yield function ``F`` and the plastic flow potential ``Q``, which are respectively given by
 ```math
-    F = \\tau_{II} - \\cos(ϕ)C - \\sin(ϕ)(P-P_f) - 2 \\eta_{vp} \\dot{\\varepsilon}ε̇^{pl}_{II}
+    F = \\tau_{II} - \\cos(ϕ)C - \\sin(ϕ)(P-P_f) - 2 \\eta_{vp} \\dot{\\varepsilon}^{pl}_{II}
 ```
 ```math
     Q = \\tau_{II} - \\sin(Ψ)(P-P_f)

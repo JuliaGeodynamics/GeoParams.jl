@@ -77,6 +77,9 @@ Computes the second invariant ``\\sqrt{\\tfrac{1}{2} A_{ij}A_{ij}}`` of a deviat
 The tensor may be given as an `NTuple`, `SVector`, `SMatrix`, or `Matrix`, or by its independent
 components (Voigt order) for the 2D (`xx, yy, xy`) or 3D (`xx, yy, zz, yz, xz, xy`) case; the
 component forms are differentiable.
+
+The components are squared without scaling: in `Float32`, keep the magnitude of the largest one between `1e-18` and
+`1e18`. Below, the result loses accuracy and then vanishes; above, it overflows.
 """
 @inline second_invariant(A::NTuple) = √(doubledot(A, A) / 2)
 @inline second_invariant(A::SMatrix) = √(doubledot(A, A) / 2)
