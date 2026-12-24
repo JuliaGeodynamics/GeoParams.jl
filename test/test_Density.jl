@@ -600,6 +600,26 @@ import ForwardDiff.derivative
     @test derivative(x -> compute_density(x_D, (P = args.P, T = x)), args.T) == -0.28465196140071125
     @test derivative(x -> compute_density(x_D, (P = x, T = args.T)), args.P) == 1.8927791855898677e-7
 
+    # integer and mixed oxide contents
+    oxd_int = (50, 1, 15, 10, 8, 11, 3, 1, 1)
+    @test Melt_DensityX(oxd_wt = oxd_int)(; P = 1.0e8, T = 1473.15) == Melt_DensityX(oxd_wt = float.(oxd_int))(; P = 1.0e8, T = 1473.15)
+    @test isbits(Melt_DensityX(oxd_wt = (50.42, 1.53, 15.13, 9.81, 7.76, 11.35, 2.83, 0, 1)))
+    # Float32 state with a water override, for a law stored in Float64
+    let args32 = (; P = 1.0f8, T = 1473.15f0), args64 = (; P = 1.0e8, T = 1473.15)
+        @test @inferred(compute_density(x_D, args32)) isa Float32
+        ρ32 = @inferred compute_density(x_D, (; args32..., mH2O = 0.05f0))
+        @test ρ32 isa Float32
+        @test ρ32 ≈ compute_density(x_D, (; args64..., mH2O = 0.05)) rtol = 1.0e-6
+        for mH2O in (0.01f0, 0.05f0)
+            @test ustrip(compute_density(x_D, (; P = 1.0f8Pa, T = 1473.15f0K, mH2O))) isa Float32
+        end
+    end
+    # oxide contents are normalized by their sum, molar weights divide
+    @test_throws "Melt_DensityX requires oxd_wt ≥ 0 with a positive sum" Melt_DensityX(oxd_wt = ntuple(_ -> 0.0, 9))
+    @test_throws "Melt_DensityX requires oxd_wt ≥ 0" Melt_DensityX(oxd_wt = (50.0, 0, 0, 0, 0, 0, 0, 0, -5.0))
+    @test_throws "Melt_DensityX requires oxd_wt ≥ 0" Melt_DensityX(oxd_wt = (NaN, 0, 0, 0, 0, 0, 0, 0, 1.0))
+    @test_throws "Melt_DensityX requires MW > 0" Melt_DensityX(MW = ntuple(_ -> 0.0, 9) .* (kg / mol))
+
     rheologies = (
         SetMaterialParams(;
             Name = "Crust",
