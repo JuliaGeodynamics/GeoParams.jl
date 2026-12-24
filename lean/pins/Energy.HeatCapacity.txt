@@ -1,0 +1,158 @@
+### src/Density/Density.jl => Whittington, Moitra.cpSmoothed
+function check_positive(p, names::Vararg{Symbol})
+    for name in names
+        v = getfield(p, name)
+        0 < NumValue(v) < Inf ||
+            throw(ArgumentError("$(nameof(typeof(p))) requires $name > 0; got $name = $(UnitValue(v))"))
+    end
+    return nothing
+end
+
+### src/Energy/HeatCapacity.jl => Whittington, whittingtonDefault
+@with_kw_noshow struct T_HeatCapacity_Whittington{T, U1, U2, U3, U4, U5} <:
+    AbstractHeatCapacity{T}
+    # Note: the resulting curve was visually compared with Fig. 2 of the paper
+    a0::GeoUnit{T, U1} = 199.5J / mol / K                # prefactor for low T       (T<= 846 K)
+    a1::GeoUnit{T, U1} = 229.32J / mol / K               # prefactor for high T      (T>  846 K)
+    b0::GeoUnit{T, U2} = 0.0857J / mol / K^2             # linear term for low T     (T<= 846 K)
+    b1::GeoUnit{T, U2} = 0.0323J / mol / K^2             # linear term for high T    (T>  846 K)
+    c0::GeoUnit{T, U3} = 5.0e6J / mol * K                  # quadratic term for low T  (T<= 846 K)
+    c1::GeoUnit{T, U3} = 47.9e-6J / mol * K              # quadratic term for high T (T>  846 K)
+    molmass::GeoUnit{T, U4} = 0.22178kg / mol               # average molar mass
+    Tcutoff::GeoUnit{T, U5} = 846K                        # cutoff temperature
+
+    function T_HeatCapacity_Whittington{T, U1, U2, U3, U4, U5}(a0, a1, b0, b1, c0, c1, molmass, Tcutoff) where {T, U1, U2, U3, U4, U5}
+        p = new{T, U1, U2, U3, U4, U5}(a0, a1, b0, b1, c0, c1, molmass, Tcutoff)
+        check_positive(p, :molmass)
+        return p
+    end
+end
+
+### src/Energy/HeatCapacity.jl => Whittington.cp
+@inline function compute_heatcapacity(a::T_HeatCapacity_Whittington; T, kwargs...)
+    Tc = precision_of(T)
+    @unpack_like T Tc a0, a1, b0, b1, c0, c1, molmass, Tcutoff = a
+
+    if T ≤ Tcutoff
+        return (a0 + b0 * T - c0 / T^2) / molmass
+    else
+        return (a1 + b1 * T - c1 / T^2) / molmass
+    end
+end
+
+### src/Energy/HeatCapacity.jl => Moitra, moitraDefault
+@with_kw_noshow struct T_HeatCapacity_Moitra{T, U1, U2, U3, U4, U5} <: AbstractHeatCapacity{T}
+    a0::GeoUnit{T, U1} = 2020.0J / kg / K               # glass (T < Tg)
+    b0::GeoUnit{T, U2} = -0.133J / kg / K^2
+    c0::GeoUnit{T, U3} = 4.54e6J * K / kg
+    d0::GeoUnit{T, U4} = -21100.0J / kg / K^(1 // 2)
+    a1::GeoUnit{T, U1} = 2150.0J / kg / K               # melt (T ≥ Tg)
+    b1::GeoUnit{T, U2} = -0.5J / kg / K^2
+    Tg::GeoUnit{T, U5} = 1000.0K                        # glass transition temperature
+end
+
+### src/Energy/HeatCapacity.jl => Moitra.cp, Moitra.glass, Moitra.melt
+@inline function compute_heatcapacity(a::T_HeatCapacity_Moitra; T, kwargs...)
+    Tc = precision_of(T)
+    @unpack_like T Tc a0, b0, c0, d0, a1, b1, Tg = a
+    return T < Tg ? a0 + b0 * T + c0 / T^2 + d0 / sqrt(T) : a1 + b1 * T
+end
+
+### src/Energy/HeatCapacity.jl => Moitra.cpSmoothed
+@with_kw_noshow struct T_HeatCapacity_Moitra_smoothed{T, U1, U2, U3, U4, U5} <: AbstractHeatCapacity{T}
+    a0::GeoUnit{T, U1} = 2020.0J / kg / K               # glass
+    b0::GeoUnit{T, U2} = -0.133J / kg / K^2
+    c0::GeoUnit{T, U3} = 4.54e6J * K / kg
+    d0::GeoUnit{T, U4} = -21100.0J / kg / K^(1 // 2)
+    a1::GeoUnit{T, U1} = 2150.0J / kg / K               # melt
+    b1::GeoUnit{T, U2} = -0.5J / kg / K^2
+    Tg::GeoUnit{T, U5} = 1000.0K                        # glass transition temperature
+    ΔTg::GeoUnit{T, U5} = 20.0K                         # width of the transition
+
+    function T_HeatCapacity_Moitra_smoothed{T, U1, U2, U3, U4, U5}(a0, b0, c0, d0, a1, b1, Tg, ΔTg) where {T, U1, U2, U3, U4, U5}
+        p = new{T, U1, U2, U3, U4, U5}(a0, b0, c0, d0, a1, b1, Tg, ΔTg)
+        check_positive(p, :ΔTg)
+        return p
+    end
+end
+
+### src/Energy/HeatCapacity.jl => logistic
+@inline function smooth_step(θ)
+    e = exp(θ > 0 ? -θ : θ)
+    return (θ > 0 ? one(e) : e) / (1 + e)
+end
+
+### src/Energy/HeatCapacity.jl => Moitra.cpSmoothed, smoothStep
+@inline function compute_heatcapacity(a::T_HeatCapacity_Moitra_smoothed; T, kwargs...)
+    Tc = precision_of(T)
+    @unpack_like T Tc a0, b0, c0, d0, a1, b1, Tg, ΔTg = a
+    H = smooth_step(4 * (T - Tg) / ΔTg)
+    return (1 - H) * (a0 + b0 * T + c0 / T^2 + d0 / sqrt(T)) + H * (a1 + b1 * T)
+end
+
+### src/Energy/HeatCapacity.jl => threePhase, ValidFractions
+@inline function compute_heatcapacity(a::ThreePhase_HeatCapacity; ϕ_gas = 0, ϕ_x = 0, kwargs...)
+    ρm, ρx = compute_density(a.ρ.ρmelt, kwargs), compute_density(a.ρ.ρsolid, kwargs)
+    cpm, cpx = compute_heatcapacity(a.Cpmelt, kwargs), compute_heatcapacity(a.Cpsolid, kwargs)
+    ϕ_m = 1 - (ϕ_x + ϕ_gas)   # 1 - ϕ_x - ϕ_gas rounds below zero for fractions that add up to 1
+    (ϕ_x >= 0 && ϕ_gas >= 0 && ϕ_m >= 0) || return cpm * precision_of(cpm)(NaN)
+    ρcp = ϕ_m * ρm * cpm + ϕ_x * ρx * cpx
+    ρ = ϕ_m * ρm + ϕ_x * ρx
+    iszero(ϕ_gas) && return ρcp / ρ
+    ρg = compute_density(a.ρ.ρgas, kwargs)
+    return (ρcp + ϕ_gas * ρg * compute_heatcapacity(a.Cpgas, kwargs)) / (ρ + ϕ_gas * ρg)
+end
+
+### src/Density/Density.jl => threePhaseDensity
+@inline function (rho::ThreePhase_Density)(; ϕ_gas = 0, ϕ_x = 0, kwargs...)
+    ρmelt = compute_density(rho.ρmelt, kwargs)
+    ρsolid = compute_density(rho.ρsolid, kwargs)
+    # Skip the gas EOS entirely when no gas is present: a zero-weighted term
+    # must not depend on ρgas's domain restrictions (RedlichKwong_Density and
+    # HalbachChatterjee_Density return NaN for P ≤ 0, IdealGas_Density for P = T = 0).
+    ρgas = iszero(ϕ_gas) ? zero(ρmelt) : compute_density(rho.ρgas, kwargs)
+    ϕ_m = 1 - ϕ_x - ϕ_gas
+    return @muladd ϕ_m * ρmelt + ϕ_gas * ρgas + ϕ_x * ρsolid
+end
+
+### src/Energy/HeatCapacity.jl => latent
+@inline function compute_heatcapacity(
+        a::Latent_HeatCapacity{_T};
+        dϕdT = nothing,
+        kwargs...
+    ) where {_T}
+    Cp = compute_heatcapacity(a.Cp, kwargs)
+    isnothing(dϕdT) && return Cp
+
+    Tc = precision_of((; dϕdT, kwargs...))
+    @unpack_like dϕdT Tc Q_L = a
+    return Cp + Q_L * dϕdT      # latent heat contribution
+end
+
+### src/Energy/HeatCapacity.jl => latentEnthalpy
+@inline compute_enthalpy(a::Latent_HeatCapacity; dϕdT = 0, kwargs...) = compute_enthalpy(a.Cp, kwargs)
+
+### src/Energy/HeatCapacity.jl => twoBranch
+@inline function _two_branch_enthalpy(h_low::F1, h_high::F2, Tb, T) where {F1, F2}
+    T ≤ Tb && return h_low(T)
+    Tb > zero(Tb) || return h_high(T)
+    return h_low(Tb) + h_high(T) - h_high(Tb)
+end
+
+### src/Energy/HeatCapacity.jl => Whittington.enthalpy
+@inline function compute_enthalpy(a::T_HeatCapacity_Whittington; T, kwargs...)
+    Tc = precision_of(T)
+    @unpack_like T Tc a0, a1, b0, b1, c0, c1, molmass, Tcutoff = a
+    h_low(T) = (a0 * T + b0 * T^2 / 2 + c0 / T) / molmass
+    h_high(T) = (a1 * T + b1 * T^2 / 2 + c1 / T) / molmass
+    return _two_branch_enthalpy(h_low, h_high, Tcutoff, T)
+end
+
+### src/Energy/HeatCapacity.jl => Moitra.enthalpy
+@inline function compute_enthalpy(a::T_HeatCapacity_Moitra; T, kwargs...)
+    Tc = precision_of(T)
+    @unpack_like T Tc a0, b0, c0, d0, a1, b1, Tg = a
+    h_glass(T) = a0 * T + b0 * T^2 / 2 - c0 / T + 2 * d0 * sqrt(T)
+    h_melt(T) = a1 * T + b1 * T^2 / 2
+    return _two_branch_enthalpy(h_glass, h_melt, Tg, T)
+end

@@ -237,3 +237,16 @@ settled, add `(ruled: <decision>)` to its `Ruling` field. Do not delete items.
   field, which changes the positional constructor; or B, which multiplies every value by
   `ϕ_ref^(-n)`, a factor of `1e6` for the defaults; or C, which changes calls without a porosity.
 - Ruling: A. The field is kept and the docstring states that it is not used.
+
+## Shear heating: which arguments are in Voigt notation?
+
+- Julia: `src/Energy/Shearheating.jl`, methods of `_compute_shearheating` for `Voigt2D` and `Voigt3D`
+- Reading A: every tuple of 3 or 6 entries is a symmetric tensor whose shear components count twice.
+- Reading B: only a tuple whose entries all have the same type is; any other container holds all
+  components.
+- Modeled: A, in `shearVoigt2` and `shearVoigt3`
+- Why: under B, one entry of another type halves the shear terms without a message. For
+  `s = ConstantShearheating(1.0)` and `ε = (1.0, 1.0, 1.0)`, `compute_shearheating(s, (1.0, 2.0, 3), ε)`
+  would be `6.0` instead of `9.0`, and the derivative with respect to a shear stress by `ForwardDiff`
+  `1.0` instead of `2.0`. Vectors and static vectors hold all components, as the docstring states.
+- Ruling: (ruled: A. 3 or 6 entries are Voigt notation for any element types.)
