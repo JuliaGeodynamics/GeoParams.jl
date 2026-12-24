@@ -50,6 +50,10 @@ jobs:
           include-matrix: false
       - uses: julia-actions/julia-buildpkg@latest
       - uses: julia-actions/julia-runtest@latest
+        env:
+          # Metal 1.13.0 does not precompile on Julia 1.14.0-rc1 (fixed by JuliaGPU/Metal.jl#1240, not released yet). The CPU tests do not
+          # load Metal, so packages are precompiled when they are loaded instead. Remove this once a Metal release has the fix.
+          JULIA_PKG_PRECOMPILE_AUTO: ${{ (matrix.version == 'pre' && matrix.arch == 'aarch64') && '0' || '1' }}
         with:
           coverage: ${{ matrix.version == '1' && matrix.os == 'ubuntu-latest' && matrix.arch == 'x64' }}
       - uses: julia-actions/julia-processcoverage@v1
