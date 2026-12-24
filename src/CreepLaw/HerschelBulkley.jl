@@ -142,7 +142,7 @@ end
     T = hb_temperature(v, x, convert_precision(Tc, T))
     @unpack_like x Tc η0, τ0, ηr, Q, Tr = v
     lnη = log(uconvert(NoUnits, ηr / η0)) + uconvert(NoUnits, Q * (1 / T - 1 / Tr))
-    return η0, τ0, τ0 / (2 * η0), lnη, convert_precision(Tc, v.n)
+    return η0, τ0, simplify_rate(τ0 / (2 * η0)), lnη, convert_precision(Tc, v.n)
 end
 
 # τII / τ0 at x = εII / εr > 0, where (ηT / η0) x^(1/n) = exp(lnη + log(x) / n)
@@ -176,16 +176,6 @@ function to compute the viscosity if TauII is given
     return compute_hb_viscosity_εII(v, compute_hb_εII(v, τII; T); T)
 end
 
-# Newton steps on the derivatives of the root x only, for nested Duals up to second order; its value stays
-@inline hb_correct_partials(f::F, x) where {F} = x
-@inline function hb_correct_partials(f::F, x::ForwardDiff.Dual) where {F}
-    for _ in 1:2
-        y, dydx = value_and_partial(f, x)
-        x -= (y - _plain(y)) / dydx
-    end
-    return x
-end
-
 """
     compute_hb_εII(a::HerschelBulkley, TauII; T = one(precision(a)), kwargs...)
 
@@ -201,7 +191,7 @@ Strain rate for a given stress, by Newton iteration.
     τ̃ = uconvert(NoUnits, τII / τ0)
     # the Newton derivative is 0 * Inf at x = 0; below yield ε ≈ τII / 2η0, exact at zero
     iszero(_plain(τ̃)) && return τ̃ * εr
-    fres(x) = hb_stress_ratio(x, lnη, n) - τ̃
+    residual(x) = value_and_partial(ξ -> hb_stress_ratio(ξ, lnη, n) - τ̃, x)
 
     # Initial guess. For x < 1, τ̃ ≈ x + (ηT / η0) x^(1 + 1/n): the root is near the smaller of the roots of
     # τ̃ = x, where η ≈ η0, and of τ̃ = (ηT / η0) x^(1 + 1/n), whose logarithm is lnx.
@@ -227,19 +217,19 @@ Strain rate for a given stress, by Newton iteration.
     xbest, best = x, oftype(noise, Inf)
     it_max = 100
     for _ in 1:it_max
-        f, dfdx = value_and_partial(fres, x)
+        f, dfdx = residual(x)
         Δx = f / dfdx
         if abs(_plain(f)) <= noise && !(abs(_plain(Δx)) < tol * _plain(x))
-            abs(_plain(f)) < best || return hb_correct_partials(fres, xbest) * εr
+            abs(_plain(f)) < best || return correct_partials(residual, xbest) * εr
             xbest, best = x, abs(_plain(f))
         end
         x -= Δx
         if abs(Δx) < tol * abs(x)
             # one more step: the derivatives carried by a Dual x converge one iteration
             # behind its value
-            f, dfdx = value_and_partial(fres, x)
+            f, dfdx = residual(x)
             Δx = f / dfdx
-            abs(_plain(Δx)) < tol * _plain(x) || return hb_correct_partials(fres, x) * εr
+            abs(_plain(Δx)) < tol * _plain(x) || return correct_partials(residual, x) * εr
             return (x - Δx) * εr
         end
     end

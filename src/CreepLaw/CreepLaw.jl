@@ -90,6 +90,23 @@ function derivative_with_units(f::F, x::Quantity) where {F}
     return d * uy / ux
 end
 
+# Strain rates in 1/s and derivatives dε̇/dτ in 1/(Pa s) where stresses and parameters mix units such as MPa and Pa.
+# Plain numbers, and the results of laws whose parameters give other dimensions, are returned as they are.
+@inline simplify_rate(x) = x
+@inline simplify_rate(x::Quantity{<:Any, dimension(1 / s)}) = uconvert(s^-1, x)
+@inline simplify_rate(x::Quantity{<:Any, dimension(1 / (Pa * s))}) = uconvert(Pa^-1 * s^-1, x)
+
+# Newton steps on the derivatives that a Dual root x carries, for nested Duals up to second order; its value stays.
+# `f(x)` returns the residual and its slope.
+@inline correct_partials(f::F, x) where {F} = x
+@inline function correct_partials(f::F, x::ForwardDiff.Dual) where {F}
+    for _ in 1:2
+        y, dydx = f(x)
+        x -= (y - _plain(y)) / dydx
+    end
+    return x
+end
+
 """
     find_creep_law(mod::Module, name::AbstractString) -> Union{Function, Nothing}
 

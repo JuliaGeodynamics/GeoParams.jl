@@ -607,6 +607,7 @@ import GeoParams: ntuple_idx
         @test compute_εII(x1_Q, τ; T = 1000C) ≈ compute_εII(x1_Q, τ; T = 1273.15) rtol = 1.0e-12
         @test dεII_dτII(x1_Q, 200MPa; T = 1273K) ≈ dεII_dτII(x1_Q, τ; T = 1273.0) / (Pa * s) rtol = 1.0e-12
         @test dτII_dεII(x1_Q, ε / s; T = 1273K) ≈ dτII_dεII(x1_Q, ε; T = 1273.0) * Pa * s rtol = 1.0e-12
+        @test unit(compute_εII(HerschelBulkley(τ0 = 100MPa), 200MPa; T = 1273K)) == s^-1
     end
 
     @testset "Herschel-Bulkley invalid parameters" begin

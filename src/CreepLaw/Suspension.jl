@@ -264,6 +264,28 @@ compute_relative_viscosity(f::AbstractRateDependentViscosity, ϕ) =
     return ηr, zero(ηr)
 end
 
+# Fluidity 1 / η_r, for a law that depends on a rate its value at rate zero, where the liquid around the bubbles
+# has no stress. It is 0 at maximum packing with finite derivatives, unlike inv(η_r).
+@inline relative_fluidity(f::Union{Nothing, AbstractRelativeViscosity}, ϕ) = inv(compute_relative_viscosity(f, ϕ))
+@inline function relative_fluidity(f::Roscoe1952_Crystals, ϕ)
+    ϕ = float(ϕ)
+    ϕ_max = convert(typeof(ϕ), f.ϕ_max)
+    0 <= _plain(ϕ) <= _plain(ϕ_max) || return oftype(ϕ, NaN)
+    return (1 - ϕ / ϕ_max)^convert(typeof(ϕ), f.n)
+end
+@inline function relative_fluidity(::Union{IshiiZuber1979_Bubbles, Mader2013_Bubbles}, ϕ)
+    ϕ = float(ϕ)
+    0 <= _plain(ϕ) <= 1 || return oftype(ϕ, NaN)
+    return 1 - ϕ
+end
+@inline function relative_fluidity(f::Vona2011_Crystals, ϕ)
+    ϕ = float(ϕ)
+    Tc = typeof(ϕ)
+    ϕ_max, a = convert(Tc, f.ϕ_max), convert(Tc, f.a)
+    0 <= _plain(ϕ) <= _plain(ϕ_max) || return Tc(NaN)
+    return (1 - ϕ / ϕ_max)^(2 * (1 - a * log10(Tc(1.0e-30))))
+end
+
 # capillary number r τII / Γ of a bubble in liquid at stress TauII
 @inline function capillary_number(f::AbstractCapillaryViscosity, TauII)
     Tc = precision_of(TauII)
@@ -292,9 +314,21 @@ Crystal laws such as [`Vona2011_Crystals`](@ref) depend on its shear rate ``2\\d
 [`Mader2013_Bubbles`](@ref) depend on the capillary number, which the stress of the melt sets at the strain rate
 ``\\sqrt{\\eta_{r,x}/(1 - \\phi_x)}\\,\\dot{\\varepsilon}_{II}`` of the bubbly melt, the average melt strain rate
 that dissipates the same energy as the crystal suspension (Chateau et al. 2008). Then `compute_τII` stays explicit, and
-`compute_εII` solves for ``\\dot{\\varepsilon}_{II}`` by Newton iteration and returns `NaN` if it does not converge. At
-high gas fractions the stress of capillary bubble laws can decrease with strain rate, so the strain rate at a
-given stress need not be unique; [`Vona2011_Crystals`](@ref) gives the same condition for crystals near maximum packing.
+`compute_εII` solves for ``\\dot{\\varepsilon}_{II}`` by Newton iteration, with bisection where a Newton step fails.
+
+The strain rate at a given stress is unique if the stress increases with strain rate. For a Newtonian melt with
+[`Mader2013_Bubbles`](@ref) this holds if
+```math
+    (1 - \\phi_b)^{-4/3} < 1 + 2n, \\qquad n = 1 + 2a\\log_{10}(1 - \\phi_x/\\phi_m),
+```
+with ``n > 0`` the flow index of [`Vona2011_Crystals`](@ref), and ``n = 1`` for crystals that do not depend on the strain
+rate or none: then ``\\phi_b < 1 - 9^{-3/8} \\approx 0.561``. Shear-thinning crystals lower this limit, so crystals and bubbles whose
+own conditions hold can together have a stress that decreases with strain rate. Where several strain rates have the given stress,
+`compute_εII` returns one of them. It returns `NaN` for volume fractions outside their range and if it finds no
+strain rate.
+
+At maximum packing ``\\eta_r`` is infinite: `compute_εII` and `dεII_dτII` return zero at every stress, the limit of slow flow
+as the volume fraction approaches packing, and `compute_τII` is `NaN` at zero strain rate, where it is not determined.
 
 The crystal and gas volume fractions of the whole suspension are passed at runtime as `ϕ_x` and `ϕ_gas`, the
 same keywords that [`ThreePhase_Density`](@ref GeoParams.MaterialParameters.Density.ThreePhase_Density) uses, e.g. `compute_εII(law, τII; T, ϕ_x = 0.3, ϕ_gas = 0.1)`.
@@ -401,54 +435,84 @@ end
     return ηr * (1 + s) * dτII_dεII(a.law, ηr * EpsII; ϕ_x, ϕ_gas, kwargs...)
 end
 
+# Fluidity of the suspension in the precision `Tc`, at strain rate zero if it depends on the strain rate
+@inline function relative_fluidity(a::Suspension, ::Type{Tc}, ϕ_x, ϕ_gas) where {Tc}
+    ϕx, ϕg = convert_precision(Tc, ϕ_x), convert_precision(Tc, ϕ_gas)
+    return relative_fluidity(a.crystals, ϕx) * relative_fluidity(a.bubbles, ϕg / (1 - ϕx))
+end
+
 @inline function compute_εII(a::Suspension, TauII; ϕ_x, ϕ_gas, kwargs...)
-    ηr = compute_relative_viscosity(a, precision_of(TauII), ϕ_x, ϕ_gas)
-    return compute_εII(a.law, TauII; ϕ_x, ϕ_gas, kwargs...) / ηr
+    φ = relative_fluidity(a, precision_of(TauII), ϕ_x, ϕ_gas)
+    return simplify_rate(compute_εII(a.law, TauII; ϕ_x, ϕ_gas, kwargs...) * φ)
 end
 
 @inline function dεII_dτII(a::Suspension, TauII; ϕ_x, ϕ_gas, kwargs...)
-    ηr = compute_relative_viscosity(a, precision_of(TauII), ϕ_x, ϕ_gas)
-    return dεII_dτII(a.law, TauII; ϕ_x, ϕ_gas, kwargs...) / ηr
+    φ = relative_fluidity(a, precision_of(TauII), ϕ_x, ϕ_gas)
+    return simplify_rate(dεII_dτII(a.law, TauII; ϕ_x, ϕ_gas, kwargs...) * φ)
 end
 
-# The melt law fixes η_r(ε̇) ε̇ = ε̇_law(τII); Newton iteration on ln ε̇ solves it for ε̇.
-# Suspensions whose relative viscosity depends on the strain rate
-@inline function compute_εII(
-        a::Union{
-            Suspension{T, L, <:AbstractRateDependentViscosity} where {T, L <: AbstractCreepLaw{T}},
-            Suspension{T, L, X, <:AbstractRateDependentViscosity} where {T, L <: AbstractCreepLaw{T}, X},
-        },
-        TauII; ϕ_x, ϕ_gas, kwargs...
-    )
+const RateDependentSuspension = Union{
+    Suspension{T, L, <:AbstractRateDependentViscosity} where {T, L <: AbstractCreepLaw{T}},
+    Suspension{T, L, X, <:AbstractRateDependentViscosity} where {T, L <: AbstractCreepLaw{T}, X},
+}
+
+# η_r equals its value at zero strain rate where the melt has no stress, and at maximum packing, where nothing flows.
+# There 1 / φ overflows. A volume fraction outside its range has φ = NaN and is caught here too.
+@inline is_rate_free(ε, φ) = iszero(_plain(ustrip(ε))) || !(_plain(φ) >= floatmin(_plain(φ)))
+
+# The melt law fixes η_r(ε̇) ε̇ = ε̇_law(τII), solved for x = ln ε̇ by Newton iteration. Where rounding or a slope close to
+# zero defeats a step, the bracket [lo, hi] of the root is halved instead.
+@inline function compute_εII(a::RateDependentSuspension, TauII; ϕ_x, ϕ_gas, kwargs...)
     Tc = precision_of(TauII)
     _plain(ustrip(TauII)) < 0 && return -compute_εII(a, -TauII; ϕ_x, ϕ_gas, kwargs...)   # τ(ε̇) is odd
-    ϕx, ϕg = convert_precision(Tc, ϕ_x), convert_precision(Tc, ϕ_gas)
-    ε_law = compute_εII(a.law, TauII; ϕ_x, ϕ_gas, kwargs...)  # η_r ε̇
+    ε_law = simplify_rate(compute_εII(a.law, TauII; ϕ_x, ϕ_gas, kwargs...))  # η_r ε̇
+    φ = relative_fluidity(a, Tc, ϕ_x, ϕ_gas)
+    is_rate_free(ε_law, φ) && return ε_law * φ
+
     u = oneunit(ε_law)
-    if iszero(_plain(ustrip(ε_law)))
-        # η_r is constant next to ε̇ = 0
-        return ε_law / first(relative_viscosity_and_slope(a, zero(ε_law), ϕx, ϕg, false; ϕ_x, ϕ_gas, kwargs...))
-    end
+    ϕx, ϕg = convert_precision(Tc, ϕ_x), convert_precision(Tc, ϕ_gas)
     lnε = log(ε_law / u)
-    x = lnε
-    for _ in 1:50
-        ηr, s = relative_viscosity_and_slope(a, exp(x) * u, ϕx, ϕg, true; ϕ_x, ϕ_gas, kwargs...)
-        isinf(_plain(ηr)) && return zero(ε_law)   # no flow at maximum packing
-        dx = (log(ηr) + x - lnε) / (1 + s)
-        x -= dx
-        abs(dx) < sqrt(eps(Tc)) && return exp(x) * u
+    function residual(x)
+        ηr, slope = relative_viscosity_and_slope(a, exp(x) * u, ϕx, ϕg, true; ϕ_x, ϕ_gas, kwargs...)
+        return log(ηr) + x - lnε, 1 + slope
     end
-    return Tc(NaN) * u
+    # η_r is largest at zero strain rate, so the residual is not positive at lnε + ln φ; no upper bound is known
+    lo, hi, width = _plain(lnε) + _plain(log(φ)) - 1, Tc(Inf), one(Tc)
+    x, _ = promote(lnε, φ)
+    for i in 1:200
+        g, dg = residual(x)
+        x0, g0 = _plain(x), _plain(g)
+        isnan(g0) && break
+        dx = g / dg
+        abs(_plain(dx)) < sqrt(eps(Tc)) && return exp(correct_partials(residual, x - dx)) * u
+        # the sum log(ηr) + x - lnε has no digits below a few eps of its terms
+        abs(g0) <= 4 * eps(Tc) * max(1, abs(x0), abs(_plain(lnε))) && return exp(correct_partials(residual, x)) * u
+        g0 < 0 ? (lo = x0) : (hi = x0)
+        if i <= 50 && lo < _plain(x - dx) < hi
+            x -= dx
+        elseif isinf(hi)
+            x += width
+            width *= 2
+        else
+            mid = lo + (hi - lo) / 2
+            lo < mid < hi || return exp(correct_partials(residual, x)) * u
+            x += mid - x0
+        end
+    end
+    return oftype(x, NaN) * u
 end
 
-@inline function dεII_dτII(
-        a::Union{
-            Suspension{T, L, <:AbstractRateDependentViscosity} where {T, L <: AbstractCreepLaw{T}},
-            Suspension{T, L, X, <:AbstractRateDependentViscosity} where {T, L <: AbstractCreepLaw{T}, X},
-        },
-        TauII; kwargs...
-    )
-    return inv(dτII_dεII(a, compute_εII(a, TauII; kwargs...); kwargs...))
+# From dτ/dε̇ = η_r (1 + d ln η_r / d ln ε̇) dτ_law/dε̇, evaluated at the melt strain rate η_r ε̇ = ε̇_law(τII)
+@inline function dεII_dτII(a::RateDependentSuspension, TauII; ϕ_x, ϕ_gas, kwargs...)
+    Tc = precision_of(TauII)
+    _plain(ustrip(TauII)) < 0 && return dεII_dτII(a, -TauII; ϕ_x, ϕ_gas, kwargs...)   # τ(ε̇) is odd
+    dε_law = simplify_rate(dεII_dτII(a.law, TauII; ϕ_x, ϕ_gas, kwargs...))
+    φ = relative_fluidity(a, Tc, ϕ_x, ϕ_gas)
+    ε = compute_εII(a, TauII; ϕ_x, ϕ_gas, kwargs...)
+    is_rate_free(ε, φ) && return dε_law * φ * one(ε)   # `one` carries the Duals of ε
+    ϕx, ϕg = convert_precision(Tc, ϕ_x), convert_precision(Tc, ϕ_gas)
+    ηr, slope = relative_viscosity_and_slope(a, ε, ϕx, ϕg, true; ϕ_x, ϕ_gas, kwargs...)
+    return dε_law / (ηr * (1 + slope))
 end
 
 function compute_εII!(
