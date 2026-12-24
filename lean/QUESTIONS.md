@@ -238,6 +238,17 @@ settled, add `(ruled: <decision>)` to its `Ruling` field. Do not delete items.
   `ϕ_ref^(-n)`, a factor of `1e6` for the defaults; or C, which changes calls without a porosity.
 - Ruling: A. The field is kept and the docstring states that it is not used.
 
+## TP_Conductivity: which shape does an array call return?
+
+- Julia: `src/Energy/Conductivity.jl`, `(s::TP_Conductivity)(P::AbstractArray, T::AbstractArray)`
+- Reading A: the shape of `T`, as the array methods of the two Whittington laws return.
+- Reading B: a vector with the values in linear order.
+- Modeled: neither. The specification is about one point.
+- Why: for vectors the readings agree. For matrices, code that expects a vector contradicts A, and code that
+  uses the result like `T` contradicts B.
+- Ruling: (ruled: A. Arrays `P` and `T` of different sizes throw, also for laws without pressure
+  dependence.)
+
 ## BubbleFlow_Density: at which pressure are the melt and gas densities evaluated?
 
 - Julia: `src/Density/Density.jl`, call method of `BubbleFlow_Density`
@@ -283,6 +294,22 @@ settled, add `(ruled: <decision>)` to its `Ruling` field. Do not delete items.
   would be `6.0` instead of `9.0`, and the derivative with respect to a shear stress by `ForwardDiff`
   `1.0` instead of `2.0`. Vectors and static vectors hold all components, as the docstring states.
 - Ruling: (ruled: A. 3 or 6 entries are Voigt notation for any element types.)
+
+## TP_Conductivity: in which unit is a pressure without unit?
+
+- Julia: `src/Energy/Conductivity.jl`, `TP_Conductivity` and the laws of `Set_TP_Conductivity`, whose `d`
+  is stored in `1/MPa`
+- Reading A: in the unit of `1/d`, MPa for all shipped laws.
+- Reading B: in Pa, as in the other conductivity laws and the density laws.
+- Modeled: A, in `tp` of `Energy.Conductivity`
+- Why: a call with plain numbers reads `d` without its unit. For
+  `law = Set_TP_Conductivity("Mantle")` at `T = 1000.0`, `compute_conductivity(law, (; P, T))` is `2.008`
+  for `P = 1000.0` and `77224.2` for `P = 1.0e9`. A phase that combines this law with a density law needs
+  two different values of `P` in a call with plain numbers. Calls with units and nondimensionalized laws
+  are correct. Remedies: keep A, which the docstring states; or store `d` in `1/Pa`, which changes the
+  result of every plain-number call of the mantle law. See also "Density laws: which units do parameters
+  have when the state has none?".
+- Ruling: open
 ## Peierls creep: what strain rate above the Peierls stress?
 
 - Julia: `src/CreepLaw/PeierlsCreep.jl`, `compute_εII(::PeierlsCreep, τ; T)`
@@ -338,4 +365,27 @@ settled, add `(ruled: <decision>)` to its `Ruling` field. Do not delete items.
   `isvolumetric` to choose between its deviatoric and its volumetric plastic solution. An existing
   test asserts `false`. B, returning `true`, sends every composite with a cap to the volumetric
   solution, which needs a compressible elastic element.
+## PowerlawViscous: should the stress carry the factor 2 of the other viscous laws?
+
+- Julia: `src/CreepLaw/CreepLaw.jl`, docstring and `compute_τII` of `PowerlawViscous`
+- Reading A: `τ = η0 ε0 (ε / ε0)^n`, as the docstring says. The effective viscosity `τ / (2 ε)` at `ε0`
+  is `η0 / 2`.
+- Reading B: `η0` is the effective viscosity at `ε0`, so that `τ = 2 η0 ε0 (ε / ε0)^n`.
+- Modeled: A, in `Powerlaw.τII` and `simpleviscous-powerlaw-reference-viscosity`
+- Why: the code, the formula of the docstring and `test/test_CreepLaw.jl` agree on A. But the docstring
+  calls `η0` the "reference viscosity", and `LinearViscous` and `ArrheniusType` use `τ = 2 η ε`:
+  `compute_τII(PowerlawViscous(; η0 = 1e20Pa*s, n = 1), 1e-14)` is `1.0e6`, and
+  `compute_τII(LinearViscous(; η = 1e20Pa*s), 1e-14)` is `2.0e6`. B doubles every stress. The docstring
+  states the factor.
+- Ruling: open
+
+## MeltWeakening: which melt fraction does the wrapped law see when `ϕ` is omitted?
+
+- Julia: `src/CreepLaw/MeltWeakening.jl`, `compute_εII` and the other three functions, default `ϕ = 0`
+- Reading A: `ϕ = 0` is passed on, so the wrapped law is evaluated without melt.
+- Reading B: `ϕ` is not passed on, and the wrapped law uses its own default.
+- Modeled: A, in `MeltWeakening.no_melt`
+- Why: they differ only for a wrapped law that reads `ϕ` and has another default. The one in GeoParams
+  is `ViscosityPartialMelt_Costa_etal_2009`, with `ϕ = 1`, which the docstring of `MeltWeakening` excludes as
+  crystal-bearing magma. The docstring states A.
 - Ruling: open

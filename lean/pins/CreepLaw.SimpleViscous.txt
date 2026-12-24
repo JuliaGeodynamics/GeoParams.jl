@@ -1,0 +1,170 @@
+### src/CreepLaw/CreepLaw.jl => Arrhenius.Params.Valid, Powerlaw.Params.Valid
+function check_positive_parameters(law, names::Vararg{Symbol})
+    for name in names
+        v = getfield(law, name)
+        (NumValue(v) > 0 && isfinite(NumValue(v))) ||
+            throw(ArgumentError("$(nameof(typeof(law))) requires a finite $name > 0; got $name = $(UnitValue(v))"))
+    end
+    return nothing
+end
+
+### src/CreepLaw/CreepLaw.jl => Arrhenius.Params.Valid
+function check_finite_parameters(law, names::Vararg{Symbol})
+    for name in names
+        v = getfield(law, name)
+        isfinite(NumValue(v)) ||
+            throw(ArgumentError("$(nameof(typeof(law))) requires a finite $name; got $name = $(UnitValue(v))"))
+    end
+    return nothing
+end
+
+### src/CreepLaw/CreepLaw.jl => Arrhenius.Params, Arrhenius.Params.Valid
+@with_kw_noshow struct ArrheniusType{_T, U1, U2, U3} <: AbstractCreepLaw{_T}
+    η0::GeoUnit{_T, U1} = 1.0NoUnits      # Viscosity at the reference temperature
+    E_η::GeoUnit{_T, U2} = 23.03NoUnits    # Activation energy divided by the gas constant
+    T_O::GeoUnit{_T, U3} = 1.0NoUnits      # Offset temperature
+    T_η::GeoUnit{_T, U3} = 1.0NoUnits      # Reference temperature at which the viscosity is η0
+
+    function ArrheniusType{_T, U1, U2, U3}(η0, E_η, T_O, T_η) where {_T, U1, U2, U3}
+        law = new{_T, U1, U2, U3}(η0, E_η, T_O, T_η)
+        check_positive_parameters(law, :η0)
+        check_finite_parameters(law, :E_η, :T_O, :T_η)
+        law.T_η.val + law.T_O.val > 0 ||
+            throw(ArgumentError("ArrheniusType requires T_η + T_O > 0; got T_η = $(UnitValue(law.T_η)), T_O = $(UnitValue(law.T_O))"))
+        return law
+    end
+end
+
+### src/CreepLaw/CreepLaw.jl => Arrhenius.viscosity
+@inline _law_temperature(a::ArrheniusType, T) = T
+
+### src/CreepLaw/CreepLaw.jl => Arrhenius.viscosity
+@inline function _arrhenius_viscosity(a::ArrheniusType, x, T)
+    Tc = precision_of(x)
+    T = _law_temperature(a, convert_precision(Tc, T))
+    @unpack_like x Tc η0, E_η, T_O, T_η = a
+    factor = exp(E_η / (T + T_O) - E_η / (T_η + T_O))
+    return η0 * factor, factor
+end
+
+### src/CreepLaw/CreepLaw.jl => Arrhenius.εII, Arrhenius.τII, Arrhenius.dεII_dτII, Arrhenius.dτII_dεII, Powerlaw.εII, Powerlaw.τII, Powerlaw.dεII_dτII, Powerlaw.dτII_dεII
+@inline _evaluate_kernel(kernel::F, a, x, args::Vararg{Any, N}) where {F, N} = evaluate_widening(kernel, a, x, args...)
+
+### src/CreepLaw/CreepLaw.jl => Arrhenius.εII, Arrhenius.τII, Arrhenius.dεII_dτII, Arrhenius.dτII_dεII, Powerlaw.εII, Powerlaw.τII, Powerlaw.dεII_dτII, Powerlaw.dτII_dεII
+@inline function evaluate_widening(kernel::F, a, x, args::Vararg{Any, N}) where {F, N}
+    y, intermediates = kernel(a, x, args...)
+    Tc = precision_of(x)
+    W = _wider(Tc)
+    (W === Tc || !(_needs_wider(y, x) || !_all_normal(intermediates))) && return y
+    y_wide, _ = kernel(a, Units.widen_precision(W, x), args...)
+    return _narrow_like(y, y_wide)
+end
+
+### src/CreepLaw/CreepLaw.jl => Arrhenius.εII
+@inline function compute_εII(a::ArrheniusType, TauII; T = _unit_temperature(a, TauII), kwargs...)
+    return _evaluate_kernel(_εII, a, TauII, T)
+end
+
+### src/CreepLaw/CreepLaw.jl => Arrhenius.εII
+@inline function _εII(a::ArrheniusType, TauII, T)
+    η, factor = _arrhenius_viscosity(a, TauII, T)
+    return TauII / (2 * η), (factor, 2 * η)
+end
+
+### src/CreepLaw/CreepLaw.jl => Arrhenius.τII
+@inline function compute_τII(a::ArrheniusType, EpsII; T = _unit_temperature(a, EpsII), kwargs...)
+    return _evaluate_kernel(_τII, a, EpsII, T)
+end
+
+### src/CreepLaw/CreepLaw.jl => Arrhenius.τII
+@inline function _τII(a::ArrheniusType, EpsII, T)
+    η, factor = _arrhenius_viscosity(a, EpsII, T)
+    return 2 * (η * EpsII), (factor, η)
+end
+
+### src/CreepLaw/CreepLaw.jl => Arrhenius.dεII_dτII
+@inline function dεII_dτII(a::ArrheniusType, TauII; T = _unit_temperature(a, TauII), kwargs...)
+    return _evaluate_kernel(_dεII_dτII, a, TauII, T)
+end
+
+### src/CreepLaw/CreepLaw.jl => Arrhenius.dεII_dτII
+@inline function _dεII_dτII(a::ArrheniusType, TauII, T)
+    η, factor = _arrhenius_viscosity(a, TauII, T)
+    return inv(2 * η), (factor, 2 * η)
+end
+
+### src/CreepLaw/CreepLaw.jl => Arrhenius.dτII_dεII
+@inline function dτII_dεII(a::ArrheniusType, EpsII; T = _unit_temperature(a, EpsII), kwargs...)
+    return _evaluate_kernel(_dτII_dεII, a, EpsII, T)
+end
+
+### src/CreepLaw/CreepLaw.jl => Arrhenius.dτII_dεII
+@inline function _dτII_dεII(a::ArrheniusType, EpsII, T)
+    η, factor = _arrhenius_viscosity(a, EpsII, T)
+    return 2 * η, (factor, η)
+end
+
+### src/CreepLaw/CreepLaw.jl => Powerlaw.Params, Powerlaw.Params.Valid
+@with_kw_noshow struct PowerlawViscous{T, U1, U2, U3} <: AbstractCreepLaw{T}
+    η0::GeoUnit{T, U1} = 1.0e18Pa * s       # reference viscosity
+    n::GeoUnit{T, U2} = 2.0 * NoUnits     # powerlaw exponent
+    ε0::GeoUnit{T, U3} = 1.0e-15 / s          # reference strainrate
+
+    function PowerlawViscous{T, U1, U2, U3}(η0, n, ε0) where {T, U1, U2, U3}
+        law = new{T, U1, U2, U3}(η0, n, ε0)
+        check_positive_parameters(law, :η0, :n, :ε0)
+        return law
+    end
+end
+
+### src/CreepLaw/CreepLaw.jl => Powerlaw.εII
+@inline compute_εII(a::PowerlawViscous, TauII; kwargs...) = _evaluate_kernel(_εII, a, TauII)
+
+### src/CreepLaw/CreepLaw.jl => Powerlaw.εII
+@inline function _εII(a::PowerlawViscous, TauII)
+    Tc = precision_of(TauII)
+    @unpack_like TauII Tc η0, n, ε0 = a
+
+    r = uconvert(NoUnits, TauII / (η0 * ε0))
+    p = @pow r^(1 / n)
+    return p * ε0, (r, p)
+end
+
+### src/CreepLaw/CreepLaw.jl => Powerlaw.τII
+@inline compute_τII(a::PowerlawViscous, EpsII; kwargs...) = _evaluate_kernel(_τII, a, EpsII)
+
+### src/CreepLaw/CreepLaw.jl => Powerlaw.τII
+@inline function _τII(a::PowerlawViscous, EpsII)
+    Tc = precision_of(EpsII)
+    @unpack_like EpsII Tc η0, n, ε0 = a
+
+    r = uconvert(NoUnits, EpsII / ε0)
+    p = @pow r^n
+    return ε0 * η0 * p, (r, p)
+end
+
+### src/CreepLaw/CreepLaw.jl => Powerlaw.dεII_dτII
+@inline dεII_dτII(a::PowerlawViscous, TauII; kwargs...) = _evaluate_kernel(_dεII_dτII, a, TauII)
+
+### src/CreepLaw/CreepLaw.jl => Powerlaw.dεII_dτII
+@inline function _dεII_dτII(a::PowerlawViscous, TauII)
+    Tc = precision_of(TauII)
+    @unpack_like TauII Tc η0, n, ε0 = a
+
+    r = uconvert(NoUnits, TauII / (η0 * ε0))
+    p = @pow r^((1 - n) / n)
+    return p / (n * η0), (r, p)
+end
+
+### src/CreepLaw/CreepLaw.jl => Powerlaw.dτII_dεII
+@inline dτII_dεII(a::PowerlawViscous, EpsII; kwargs...) = _evaluate_kernel(_dτII_dεII, a, EpsII)
+
+### src/CreepLaw/CreepLaw.jl => Powerlaw.dτII_dεII
+@inline function _dτII_dεII(a::PowerlawViscous, EpsII)
+    Tc = precision_of(EpsII)
+    @unpack_like EpsII Tc η0, n, ε0 = a
+
+    r = uconvert(NoUnits, EpsII / ε0)
+    p = @pow r^(n - 1)
+    return n * η0 * p, (r, p)
+end

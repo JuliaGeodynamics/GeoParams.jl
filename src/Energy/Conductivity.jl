@@ -7,9 +7,10 @@ module Conductivity
 
 using Parameters, LaTeXStrings, Unitful
 using ..Units
-using ..Density: AbstractDensity, ConstantDensity, HalbachChatterjee_Density, compute_density
-using ..HeatCapacity: AbstractHeatCapacity, T_HeatCapacity_Moitra, T_HeatCapacity_Moitra_smoothed, compute_heatcapacity
-using GeoParams: AbstractMaterialParam, AbstractMaterialParamsStruct, @extractors, add_extractor_functions
+using ..Units: _with_eltype
+using ..Density: AbstractDensity, ConstantDensity, HalbachChatterjee_Density, check_positive, compute_density
+using ..HeatCapacity: AbstractHeatCapacity, T_HeatCapacity_Moitra, T_HeatCapacity_Moitra_smoothed, compute_heatcapacity, smooth_step
+using GeoParams: AbstractMaterialParam, AbstractMaterialParamsStruct, @extractors, add_extractor_functions, _plain
 using ..MaterialParameters: MaterialParamsInfo
 import Base.show, GeoParams.param_info
 
@@ -30,6 +31,9 @@ export compute_conductivity, # calculation routines
     Set_TP_Conductivity                         # Routine to set pre-defined parameters
 
 include("../Computations.jl")
+
+# Comparisons of `_plain` values: a dual number equal to a bound compares by its partials, which would
+# select the branch, or the `NaN`, of the other side.
 
 # Constant Conductivity -------------------------------------------------------
 """
@@ -93,7 +97,7 @@ end
 Sets a temperature-dependent conductivity following the parameterization of *Whittington, A.G., Hofmeister, A.M., Nabelek, P.I., 2009. Temperature-dependent thermal diffusivity of the Earth’s crust and implications for magmatism. Nature 458, 319–321. https://doi.org/10.1038/nature07818.*
 Their parameterization is originally given for the thermal diffusivity, together with a parameterization for thermal conductivity, which allows us to compute
 ```math
-    Cp = a + b T - c/T^2
+    Cp = (a + b T - c/T^2)/m
 ```
 ```math
     \\kappa = d/T - e \\textrm{ if } T<=846K
@@ -108,17 +112,21 @@ Their parameterization is originally given for the thermal diffusivity, together
     k = \\kappa \\rho Cp
 ```
 
-where ``Cp`` is the heat capacity [``J/mol/K``], and ``a,b,c`` are parameters that dependent on the temperature `T`:
+where ``Cp`` is the heat capacity [``J/kg/K``], ``m = 0.22178`` kg/mol is the molar mass `molmass`, and ``a,b,c`` are parameters that depend on the temperature `T`:
 - a = 199.50 J/mol/K    if T<= 846 K
-- a = 199.50 J/mol/K    if T> 846 K
+- a = 229.32 J/mol/K    if T> 846 K
 - b = 0.0857J/mol/K^2   if T<= 846 K
 - b = 0.0323J/mol/K^2   if T> 846 K
 - c = 5e6J/mol*K        if T<= 846 K
 - c = 47.9e-6J/mol*K    if T> 846 K
-- d = 567.3m^2/s*K
-- e = 0.062m^2/s
-- f = 0.732m^2/s
-- g = 0.000135m^2/s/K
+- d = 567.3e-6 m^2/s*K
+- e = 0.062e-6 m^2/s
+- f = 0.732e-6 m^2/s
+- g = 0.000135e-6 m^2/s/K
+
+The two branches do not meet: `k` falls from 1.963 to 1.930 W/m/K at 846 K. It is positive between 200 and 5000 K;
+extrapolated to lower temperatures, the heat capacity and `k` turn negative near 153 K. The constructor throws an
+`ArgumentError` unless `molmass` is positive.
 
 This looks like:
 
@@ -149,6 +157,12 @@ julia> T,k,plt = PlotConductivity(p)
     e::GeoUnit{T, U8} = 0.062 * 1.0e-6m^2 / s             # diffusivity parameterization
     f::GeoUnit{T, U8} = 0.732 * 1.0e-6m^2 / s             # diffusivity parameterization
     g::GeoUnit{T, U9} = 0.000135 * 1.0e-6m^2 / s / K        # diffusivity parameterization
+
+    function T_Conductivity_Whittington{T, U1, U2, U3, U4, U5, U6, U7, U8, U9}(a0, a1, b0, b1, c0, c1, molmass, Tcutoff, rho, d, e, f, g) where {T, U1, U2, U3, U4, U5, U6, U7, U8, U9}
+        p = new{T, U1, U2, U3, U4, U5, U6, U7, U8, U9}(a0, a1, b0, b1, c0, c1, molmass, Tcutoff, rho, d, e, f, g)
+        check_positive(p, :molmass)
+        return p
+    end
 end
 T_Conductivity_Whittington(args...) = promote_construct(T_Conductivity_Whittington, args...)
 
@@ -161,30 +175,22 @@ function (s::T_Conductivity_Whittington)(; T, kwargs...)
     Tc = precision_of(T)
     @unpack_like T Tc a0, a1, b0, b1, c0, c1, molmass, Tcutoff, rho, d, e, f, g = s
 
-    if T ≤ Tcutoff
+    if _plain(T) ≤ _plain(Tcutoff)
         return (a0 + b0 * T - c0 / T^2) / molmass * (d / T - e) * rho
     else
         return (a1 + b1 * T - c1 / T^2) / molmass * (f - g * T) * rho
     end
 end
 
-function compute_conductivity(s::T_Conductivity_Whittington; T, kwargs...)
-    return s(; T = T)
-end
-
 function (s::T_Conductivity_Whittington)(T::AbstractArray; kwargs...)
     Tc = precision_of(T)
-    if eltype(T) <: Quantity   # array of Quantities is not itself a Quantity
-        @unpack_units Tc a0, a1, b0, b1, c0, c1, molmass, Tcutoff, rho, d, e, f, g = s
-    else
-        @unpack_val Tc a0, a1, b0, b1, c0, c1, molmass, Tcutoff, rho, d, e, f, g = s
-    end
+    @unpack_like zero(eltype(T)) Tc a0, a1, b0, b1, c0, c1, molmass, Tcutoff, rho, d, e, f, g = s   # an array of Quantities is not itself a Quantity
 
     inv_molmass = 1 / molmass # multiplication is considerably faster than division
     # `map` lets the output element type follow the computation, so both the unitless
     # and the dimensional (Quantity array) paths return a correctly-typed array.
     return map(T) do Ti
-        if Ti <= Tcutoff
+        if _plain(Ti) <= _plain(Tcutoff)
             a, b, c = a0, b0, c0
             κ = d / Ti - e
         else
@@ -196,10 +202,8 @@ function (s::T_Conductivity_Whittington)(T::AbstractArray; kwargs...)
     end
 end
 
-(s::T_Conductivity_Whittington)(T::AbstractArray, args...) = s(T; args...)
-function compute_conductivity(s::T_Conductivity_Whittington, T::AbstractArray, args...)
-    return s(T; args...)
-end
+(s::T_Conductivity_Whittington)(T::AbstractArray, args) = s(T; args...)
+compute_conductivity(s::T_Conductivity_Whittington, T::AbstractArray, args) = s(T; args...)
 
 """
     compute_conductivity!(k_array::AbstractArray{<:AbstractFloat,N},P::AbstractArray{<:AbstractFloat,N},T::AbstractArray{<:AbstractFloat,N}, s::T_Conductivity_Whittington) where N
@@ -246,9 +250,7 @@ The comparison of this parameterisation vs. the original one is:
     d::GeoUnit{T, U4} = 4Watt / m / K                #
     Ts::GeoUnit{T, U5} = 273.15 * K                    # Temperature shift [C->K]
 end
-function T_Conductivity_Whittington_parameterised(args...)
-    return T_Conductivity_Whittington_parameterised(convert.(GeoUnit, args)...)
-end
+T_Conductivity_Whittington_parameterised(args...) = promote_construct(T_Conductivity_Whittington_parameterised, args...)
 
 function param_info(s::T_Conductivity_Whittington_parameterised) # info about the struct
     return MaterialParamsInfo(;
@@ -268,11 +270,8 @@ function (s::T_Conductivity_Whittington_parameterised)(;
 end
 
 function (s::T_Conductivity_Whittington_parameterised)(T::AbstractArray; kwargs...)
-    if eltype(T) <: Quantity   # array of Quantities is not itself a Quantity
-        @unpack_units a, b, c, d, Ts = s
-    else
-        @unpack_val a, b, c, d, Ts = s
-    end
+    Tc = precision_of(T)
+    @unpack_like zero(eltype(T)) Tc a, b, c, d, Ts = s   # an array of Quantities is not itself a Quantity
 
     # `map` lets the output element type follow the computation (unitless or Quantity).
     return map(T) do Ti
@@ -283,11 +282,7 @@ function (s::T_Conductivity_Whittington_parameterised)(T::AbstractArray; kwargs.
 end
 
 (s::T_Conductivity_Whittington_parameterised)(T::AbstractArray, args) = s(T; args...)
-function compute_conductivity(
-        s::T_Conductivity_Whittington_parameterised, T::AbstractArray, args
-    )
-    return s(T, args...)
-end
+compute_conductivity(s::T_Conductivity_Whittington_parameterised, T::AbstractArray, args) = s(T; args...)
 
 """
     compute_conductivity!(k::AbstractArray{_T,N}, s::T_Conductivity_Whittington_parameterised{_T}, P::AbstractArray{_T,N}, T::AbstractArray{_T,N})
@@ -310,7 +305,7 @@ end
     TP_Conductivity()
 
 Sets a temperature (and pressure)-dependent conductivity parameterization as described in Gerya, Numerical Geodynamics (2nd edition, Table 21.2).
-The general for
+The general form is
 
 ```math
     k = \\left( a_k +  \\frac{b_k}{T + c_k} \\right) (1 + d_k P)
@@ -321,6 +316,13 @@ where ``k`` is the conductivity [``W/K/m``], and ``a_k,b_k,c_k,d_k`` are paramet
 - ``b_k`` = 474Watt/m
 - ``c_k`` = 77K
 - ``d_k`` = 0/MPa
+
+Without units, `P` is in the unit of ``1/d_k``, which is MPa for the laws of [`Set_TP_Conductivity`](@ref), whereas the
+other conductivity laws read `P` in Pa. At 1 GPa and 1000 K the "Mantle" law gives 2.008 W/m/K, for `P = 1000.0` or, with
+units, `P = 1.0e9Pa`. `P = 1.0e9` would stand for ``10^9`` MPa. A nondimensionalized law takes a nondimensional `P`.
+
+The array call `compute_conductivity(s, P, T)` takes arrays `P` and `T` of the same size and returns an array of that
+size.
 """
 @with_kw_noshow struct TP_Conductivity{T, N, U1, U2, U3, U4} <: AbstractConductivity{T}
     Name::NTuple{N, Char} = ""            # The name is encoded as a NTuple{Char} to make it isbits
@@ -350,9 +352,7 @@ end
 function param_info(s::TP_Conductivity)
     name = String(collect(s.Name))
     eq = L"k = \left(a_k + {b_k/{T + c_k}} \right)*(1 + d_k*P) "
-    if name == ""
-        return MaterialParamsInfo(; Equation = eq)
-    end
+    haskey(TP_Conductivity_info, name) || return MaterialParamsInfo(; Equation = eq)
     return MaterialParamsInfo(; Equation = eq, Comment = TP_Conductivity_info[name][2].Comment)
 end
 
@@ -429,9 +429,9 @@ TP_Conductivity_info = Dict(
 )
 
 # Calculation routine
-function (s::TP_Conductivity)(; P = 0.0e0, T = 0.0e0, kwargs...)
-    Tc = precision_of(P)
-    T = convert_precision(Tc, T)
+function (s::TP_Conductivity)(; T = 0, P = T isa Quantity ? 0Pa : 0, kwargs...)
+    Tc = precision_of((; P, T))
+    P, T = convert_precision(Tc, P), convert_precision(Tc, T)
     @unpack_like T Tc a, b, c, d = s
 
     if ustrip(d) == 0
@@ -445,22 +445,17 @@ end
 function (s::TP_Conductivity)(
         P::AbstractArray, T::AbstractArray; kwargs...
     )
-    Tc = precision_of(T)
-    if eltype(T) <: Quantity   # array of Quantities is not itself a Quantity
-        @unpack_units Tc a, b, c, d = s
-    else
-        @unpack_val Tc a, b, c, d = s
-    end
+    Tc = precision_of((; P = zero(eltype(P)), T = zero(eltype(T))))
+    @unpack_like zero(eltype(T)) Tc a, b, c, d = s   # an array of Quantities is not itself a Quantity
+
+    size(T) == size(P) || error("Size of P and T arrays should be the same; got size(P) = $(size(P)), size(T) = $(size(T))")
 
     d_is_zero = ustrip(d) == 0
-    if !d_is_zero && size(T) != size(P)
-        error("Size of P and T arrays should be the same")
-    end
-
-    # `map` lets the output element type follow the computation (unitless or Quantity).
-    return map(eachindex(T)) do i
-        base = a + b / (T[i] + c)
-        d_is_zero ? base : base * (1 + d * P[i])
+    # `map` keeps the shape of `T` and lets the output element type follow the computation
+    # (unitless or Quantity).
+    return map(P, T) do Pi, Ti
+        base = a + b / (Ti + c)
+        d_is_zero ? base : base * (1 + d * Pi)
     end
 end
 
@@ -484,7 +479,8 @@ with ``T`` in K and
 
 The density `ρ` and heat capacity `Cp` are laws evaluated with the same arguments, so ``k`` follows the material of
 the model while keeping the measured diffusivity. The defaults are the sample density and heat capacity of Moitra et
-al. (2018), with which ``k`` reproduces their Table 3 (298-1273 K). ``k`` jumps at ``T_g``;
+al. (2018), with which ``k`` reproduces their Table 3 (298-1273 K). ``k`` jumps at ``T_g``, with the defaults from 1.632
+to 1.965 W/m/K;
 [`T_Conductivity_Moitra_smoothed`](@ref GeoParams.MaterialParameters.Conductivity.T_Conductivity_Moitra_smoothed)
 replaces the jump by a smooth transition. Above 1273 K the melt branches are extrapolated. Moitra et al. (2018,
 p. 3627) attribute the rise of ``\\alpha`` above ``T_g`` to crystallization of the sample, so the melt branch is not
@@ -512,7 +508,7 @@ end
 function (s::T_Conductivity_Moitra)(; T, kwargs...)
     Tc = precision_of(T)
     @unpack_like T Tc a0, b0, a1, b1, Tg = s
-    α = T < Tg ? a0 * T^(-41 // 100) + b0 * T : a1 + b1 * T
+    α = _plain(T) < _plain(Tg) ? a0 * T^(-41 // 100) + b0 * T : a1 + b1 * T
     return compute_density(s.ρ, (; T, kwargs...)) * compute_heatcapacity(s.Cp, (; T, kwargs...)) * α
 end
 
@@ -531,7 +527,7 @@ diffusivity at ``T_g`` replaced by a smooth transition of width ``\\Delta T_g``:
 ```
 with the glass and melt diffusivities of `T_Conductivity_Moitra` and the same ``H`` as
 [`T_HeatCapacity_Moitra_smoothed`](@ref GeoParams.MaterialParameters.HeatCapacity.T_HeatCapacity_Moitra_smoothed),
-the default `Cp`. The default ``\\Delta T_g`` is 20 K.
+the default `Cp`. The default ``\\Delta T_g`` is 20 K; the constructor throws an `ArgumentError` unless it is positive.
 """
 @with_kw_noshow struct T_Conductivity_Moitra_smoothed{T, U1, U2, U3, U4, S1 <: AbstractDensity, S2 <: AbstractHeatCapacity} <: AbstractConductivity{T}
     ρ::S1 = ConstantDensity(ρ = 3000.0kg / m^3)
@@ -542,6 +538,12 @@ the default `Cp`. The default ``\\Delta T_g`` is 20 K.
     b1::GeoUnit{T, U2} = 4.57e-10m^2 / s / K
     Tg::GeoUnit{T, U4} = 1000.0K                           # glass transition temperature
     ΔTg::GeoUnit{T, U4} = 20.0K                            # width of the transition
+
+    function T_Conductivity_Moitra_smoothed{T, U1, U2, U3, U4, S1, S2}(ρ, Cp, a0, b0, a1, b1, Tg, ΔTg) where {T, U1, U2, U3, U4, S1, S2}
+        p = new{T, U1, U2, U3, U4, S1, S2}(ρ, Cp, a0, b0, a1, b1, Tg, ΔTg)
+        check_positive(p, :ΔTg)
+        return p
+    end
 end
 T_Conductivity_Moitra_smoothed(args...) = promote_construct(T_Conductivity_Moitra_smoothed, args...)
 
@@ -552,7 +554,7 @@ end
 function (s::T_Conductivity_Moitra_smoothed)(; T, kwargs...)
     Tc = precision_of(T)
     @unpack_like T Tc a0, b0, a1, b1, Tg, ΔTg = s
-    H = inv(1 + exp(-4 * (T - Tg) / ΔTg))
+    H = smooth_step(4 * (T - Tg) / ΔTg)
     α = (1 - H) * (a0 * T^(-41 // 100) + b0 * T) + H * (a1 + b1 * T)
     return compute_density(s.ρ, (; T, kwargs...)) * compute_heatcapacity(s.Cp, (; T, kwargs...)) * α
 end
@@ -576,7 +578,8 @@ the critical-enhancement term ``\\bar\\lambda_2``:
 with ``\\bar T = T/T^*``, ``\\bar\\rho = \\rho/\\rho^*``, ``T^* = 647.096`` K, ``\\rho^* = 322`` kg/m³ and
 ``\\lambda^* = 10^{-3}`` W/m/K (eqs. 1, 3, 4). The dimensionless coefficients `L0` (``L_k``, Table 1) and `L1`
 (``L_{ij}``, Table 2, row ``i``, column ``j``) default to the values of IAPWS R15-11.
-The density is the law `ρ` evaluated with the same arguments (`P`, `T`).
+The density is the law `ρ` evaluated with the same arguments (`P`, `T`). The default density needs `P`: without it, or
+for ``P \\le 0``, the conductivity is `NaN`.
 
 IAPWS R15-11 validates the formulation (its eq. 14) up to 1173.15 K for ``P \\le`` 100 MPa, up to 874 K for
 100-250 MPa, and up to 573 K above 250 MPa; most of the range 600-1200 °C, 0.1-400 MPa is therefore an extrapolation
@@ -584,7 +587,8 @@ of the standard. Within that range, omitting ``\\bar\\lambda_2`` changes ``\\lam
 80 MPa) and not at all above about 697 °C, and with the default density ``\\lambda`` is within 1.5 % of the full
 (extrapolated) IAPWS formulation. The law is not valid near the critical point (374 °C, 22 MPa), where
 ``\\bar\\lambda_2`` diverges. The reference quantities `Tref`, `ρref` and `kref`
-are ``T^*``, ``\\rho^*`` and ``\\lambda^*``; they are not material parameters.
+are ``T^*``, ``\\rho^*`` and ``\\lambda^*``; they are not material parameters, and the constructor throws an
+`ArgumentError` unless they are positive.
 
 # References
 - Huber, M. L., Perkins, R. A., Friend, D. G., et al. (2012), New International Formulation for the Thermal Conductivity of H2O, J. Phys. Chem. Ref. Data 41, 033102, https://doi.org/10.1063/1.4738955
@@ -603,14 +607,27 @@ are ``T^*``, ``\\rho^*`` and ``\\lambda^*``; they are not material parameters.
         (-1.21051378, 1.60812989, -0.621178141, 0.0716373224, 0.0, 0.0),
         (-2.720337, 4.57586331, -3.18369245, 1.1168348, -0.19268305, 0.012913842),
     )
+
+    function IAPWS_H2O_Conductivity{T, U1, U2, U3, S}(ρ, Tref, ρref, kref, L0, L1) where {T, U1, U2, U3, S}
+        p = new{T, U1, U2, U3, S}(ρ, Tref, ρref, kref, L0, L1)
+        check_positive(p, :Tref, :ρref, :kref)
+        return p
+    end
 end
 IAPWS_H2O_Conductivity(args...) = promote_construct(IAPWS_H2O_Conductivity, args...)
+# The coefficients take the float type of the reference quantities.
+function IAPWS_H2O_Conductivity(ρ::AbstractDensity, Tref, ρref, kref, L0, L1)
+    refs = map(x -> convert(GeoUnit, x), (Tref, ρref, kref))
+    T = promote_type(map(x -> typeof(NumValue(x)), refs)...)
+    refs = map(x -> _with_eltype(T, x), refs)
+    return IAPWS_H2O_Conductivity(ρ, refs..., convert(NTuple{5, T}, L0), convert(NTuple{5, NTuple{6, T}}, L1))
+end
 
 function param_info(s::IAPWS_H2O_Conductivity)
     return MaterialParamsInfo(; Equation = L"\lambda = \lambda^* \bar\lambda_0(\bar T) \bar\lambda_1(\bar T, \bar\rho)")
 end
 
-function (s::IAPWS_H2O_Conductivity)(; P = 0, T = 0, kwargs...)
+function (s::IAPWS_H2O_Conductivity)(; T = 0, P = T isa Quantity ? 0Pa : 0, kwargs...)
     Tc = precision_of((; P, T))
     P, T = convert_precision(Tc, P), convert_precision(Tc, T)
     @unpack_like P Tc Tref, ρref, kref = s
@@ -638,7 +655,8 @@ and series (eq. 9) arrangements of the two gases:
 ```
 The CO2 mole fraction of the gas `X_co2` is passed at runtime, as for the H2O-CO2 solubility laws; `kh2o` and
 `kco2` are conductivity laws evaluated with the remaining arguments (e.g. `T`). The result is `NaN` outside
-``0 \\le X_{CO_2} \\le 1``. The default `kh2o` depends on `P` and `T`; the default `kco2` = 0.071 W/m/K is the
+``0 \\le X_{CO_2} \\le 1``. The default `kh2o` depends on `P` and `T` and is `NaN` without `P`, and so is
+the conductivity of the mixture; the default `kco2` = 0.071 W/m/K is the
 conductivity of CO2 at 1000 K and low pressure. Over 600-1200 °C and 0.1-400 MPa the conductivity of CO2 ranges from
 0.06 to 0.15 W/m/K, so the default underestimates it by up to a factor of about 2 at high pressure.
 
@@ -659,7 +677,7 @@ end
 
 function (s::GasMixture_Conductivity)(; X_co2 = 0, kwargs...)
     kw, kc = compute_conductivity(s.kh2o, kwargs), compute_conductivity(s.kco2, kwargs)
-    0 <= X_co2 <= 1 || return kw * precision_of(kw)(NaN)
+    0 <= _plain(X_co2) <= 1 || return kw * precision_of(kw)(NaN)
     Xw = 1 - X_co2
     return (Xw * kw + X_co2 * kc + kw * kc / (Xw * kc + X_co2 * kw)) / 2
 end
@@ -704,7 +722,7 @@ end
 
 function (s::Maxwell_Conductivity)(; ϕ_gas = 0, kwargs...)
     k0 = compute_conductivity(s.kmatrix, kwargs)
-    0 <= ϕ_gas <= 1 || return k0 * precision_of(k0)(NaN)
+    0 <= _plain(ϕ_gas) <= 1 || return k0 * precision_of(k0)(NaN)
     iszero(ϕ_gas) && return k0
     kg = compute_conductivity(s.kgas, kwargs)
     a = (1 - ϕ_gas) * (2 * k0 + kg)
@@ -713,6 +731,12 @@ end
 
 function show(io::IO, g::Maxwell_Conductivity)
     return print(io, "Maxwell conductivity of a bubbly magma: kmatrix=$(g.kmatrix); kgas=$(g.kgas)")
+end
+
+# Only a constant conductivity, which has its own method, has a value without arguments.
+function compute_conductivity(s::AbstractConductivity; kwargs...)
+    isempty(kwargs) && throw(MethodError(compute_conductivity, (s,)))
+    return s(; kwargs...)
 end
 
 # add methods programmatically
@@ -760,6 +784,7 @@ and pressure `P` passed either as keyword arguments or as a `NamedTuple` `args`.
 Currently available:
 - ConstantConductivity
 - T\\_Conductivity_Whittington
+- T\\_Conductivity_Whittington\\_parameterised
 - TP\\_Conductivity
 - T\\_Conductivity_Moitra
 - T\\_Conductivity_Moitra\\_smoothed

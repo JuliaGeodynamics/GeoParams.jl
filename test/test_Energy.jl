@@ -1011,6 +1011,38 @@ end
     @test allocations(law, (SVector(four), SVector(four))) == 0
 end
 
+@testset "heat capacity: dual numbers at a branch point or bound" begin
+    # `Dual(x, 1) <= x` is false, so the laws compare plain values
+    whittington, moitra = T_HeatCapacity_Whittington(), T_HeatCapacity_Moitra()
+    Cp(law, T) = compute_heatcapacity(law, (; T))
+    for (law, T) in ((whittington, 846.0), (moitra, 1000.0)), slope in (1.0, -1.0)
+        T_dual = FD.Dual(T, slope)
+        @test FD.value(Cp(law, T_dual)) == Cp(law, T)
+        Cp_array = [zero(T_dual)]
+        compute_heatcapacity!(Cp_array, law, (; T = [T_dual]))
+        @test FD.value(only(Cp_array)) == Cp(law, T)
+        @test FD.value(compute_enthalpy(law, (; T = T_dual))) == compute_enthalpy(law, (; T))
+    end
+
+    # the enthalpy at a branch point belongs to the lower branch, whichever the sign of the partial
+    for (law, T, Cp_low) in ((whittington, 846.0, Cp(whittington, 846.0)), (moitra, 1000.0, Cp(moitra, prevfloat(1000.0))))
+        h(T) = compute_enthalpy(law, (; T))
+        @test FD.derivative(h, T) ≈ Cp_low
+        @test FD.derivative(x -> h(-x), -T) ≈ -Cp_low
+    end
+
+    # fractions at the ends of their range
+    law, args = ThreePhase_HeatCapacity(), (; P = 1.0e8, T = 1200.0)
+    f(ϕ_x, ϕ_gas) = compute_heatcapacity(law, (; args..., ϕ_x, ϕ_gas))
+    h = 1.0e-6
+    @test FD.derivative(x -> f(x, 0.2), 0.0) ≈ (f(h, 0.2) - f(0.0, 0.2)) / h rtol = 1.0e-4
+    @test FD.derivative(x -> f(-x, 0.2), 0.0) ≈ -FD.derivative(x -> f(x, 0.2), 0.0)
+    @test FD.derivative(x -> f(0.2, x), 0.0) ≈ (f(0.2, h) - f(0.2, 0.0)) / h rtol = 1.0e-4
+    @test FD.derivative(x -> f(0.2, -x), 0.0) ≈ -FD.derivative(x -> f(0.2, x), 0.0)
+    @test FD.derivative(x -> f(x, 0.5), 0.5) ≈ (f(0.5, 0.5) - f(0.5 - h, 0.5)) / h rtol = 1.0e-4
+    @test isnan(f(-h, 0.2)) && isnan(f(0.2, -h)) && isnan(f(0.5, 0.5 + h)) && isnan(f(NaN, 0.2))
+end
+
 @testset "smoothed glass transition far from Tg" begin
     for (FT, ΔTg) in ((Float32, 20.0), (Float64, 20.0), (Float64, 0.5), (Float64, 1.0e-3), (Float32, 1.0e-3))
         law = T_HeatCapacity_Moitra_smoothed(; ΔTg = ΔTg * K)
