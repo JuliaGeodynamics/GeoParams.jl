@@ -92,8 +92,8 @@ settled, add `(ruled: <decision>)` to its `Ruling` field. Do not delete items.
   `dislocation-stress-unbounded-without-fugacity` and their `diffusion-` counterparts
 - Why: for `DislocationCreep(; n = 3.5, r = 1.2)`, `T = 1500.0` and `f = 0.0`, `compute_εII` returns
   `0.0` and `compute_τII` returns `Inf`. With `f = -1.0` and a non-integer `r` both throw a
-  `DomainError`. The docstrings of both laws state the precondition and the limit; the manual does not.
-- Ruling: open
+  `DomainError`. The docstrings of both laws and the manual state the precondition and the limit.
+- Ruling: (ruled: A)
 
 ## Creep laws: should a constructor reject an `A` whose unit contradicts the exponents?
 
@@ -110,7 +110,8 @@ settled, add `(ruled: <decision>)` to its `Ruling` field. Do not delete items.
   as `SetDislocationCreep(law; n = 3.1)`, which keep the unit of the tabulated `A`, and laws given in
   plain numbers. Remedies: warn in `nondimensionalize`; accept both `Pa^(-n - r)` and `Pa^-n`, and
   require `A` along with an override of `n`, `r` or `p`; or leave it to the docstrings, which state it.
-- Ruling: open
+- Ruling: (ruled: B. No check, because shipped entries differ; the docstrings state the unit that
+  `nondimensionalize` needs.)
 
 ## Grain boundary sliding: should copies of a law keep a custom gas constant?
 
@@ -119,12 +120,10 @@ settled, add `(ruled: <decision>)` to its `Ruling` field. Do not delete items.
 - Reading A: `remove_tensor_correction` changes only `FT` and `FE`, so `R` is kept.
 - Reading B: `R` is reset to its default.
 - Modeled: neither
-- Why: A holds for the other two laws. Here `remove_tensor_correction(GrainBoundarySliding(; R =
-  8.0J / mol / K)).R.val` is `8.3145`. A nondimensionalized law, whose `R` is about 1, also gets the
-  dimensional `8.3145`, which divides its Arrhenius exponent by 8.3. Remedy: pass `R = s.R`. The
-  `Transform_*` functions drop `R` too, which has no effect on the database, whose entries all use the
-  default. A fix changes returned values.
-- Ruling: open
+- Why: `R` divides the Arrhenius exponent. In a nondimensionalized law it is about 1, so that the
+  dimensional default `8.3145` in its place divides the exponent by 8.3. The database entries all use
+  the default.
+- Ruling: (ruled: A. `remove_tensor_correction` and the `Transform_*` functions keep `R`.)
 
 ## Creep laws: which units may an override of `A` have?
 

@@ -16,13 +16,16 @@ The theorems assume the parameters that the constructor accepts (`Params.Valid`)
 `T > 0` in Kelvin and a grain size `d > 0`; the docstring of `GrainBoundarySliding` states both.
 `d` stands for the stored grain size, which the constructor requires to be positive, and for one
 passed at runtime. The unit of `A` is not modeled.
+
+Theorems that need an active mechanism assume a positive prefactor, `0 < A`, on top of
+`Params.Valid`, which admits `A = 0`.
 -/
 
 @[expose] public section
 
 namespace GeoParamsSpec.GBS
 
-open Scalar
+open Scalar Filter Topology
 
 structure Params (α : Type) where
   n : α
@@ -64,12 +67,12 @@ def Params.toDiffusion (q : Params ℝ) : Diffusion.Params ℝ :=
   { n := q.n, r := 0, p := q.p, A := q.A, E := q.E, V := q.V, R := q.R, FT := q.FT,
     FE := q.FE }
 
-/-- Parameters of a `GrainBoundarySliding`. The constructor throws an `ArgumentError` unless `n`,
-`A` and `R` are positive. `CorrectionFactor` returns `(FT, FE) = (√3, 2/√3)`, `(2, 2)` or
-`(1, 1)`. -/
+/-- Parameters of a `GrainBoundarySliding`. The constructor throws an `ArgumentError` unless `n`
+and `R` are positive and `A` is not negative. `CorrectionFactor` returns
+`(FT, FE) = (√3, 2/√3)`, `(2, 2)` or `(1, 1)`. -/
 structure Params.Valid (q : Params ℝ) : Prop where
   n_pos : 0 < q.n
-  A_pos : 0 < q.A
+  A_nonneg : 0 ≤ q.A
   R_pos : 0 < q.R
   FT_pos : 0 < q.FT
   FE_pos : 0 < q.FE
@@ -77,7 +80,7 @@ structure Params.Valid (q : Params ℝ) : Prop where
 variable {q : Params ℝ} {T P d : ℝ}
 
 theorem Params.Valid.toDiffusion (hq : q.Valid) : q.toDiffusion.Valid :=
-  ⟨hq.n_pos, hq.A_pos, hq.R_pos, hq.FT_pos, hq.FE_pos⟩
+  ⟨hq.n_pos, hq.A_nonneg, hq.R_pos, hq.FT_pos, hq.FE_pos⟩
 
 theorem εII_eq (τ : ℝ) : εII q τ T P d = Diffusion.εII q.toDiffusion τ T P 1 d := by
   change q.A * (τ * q.FT) ^ q.n * d ^ q.p * Real.exp _ / q.FE =
@@ -112,61 +115,70 @@ def gbsExample : Params ℝ := ⟨3.5, -2, 1, 4e5, 1.8e-5, 8.3, 1, 1⟩
 theorem gbsExample_valid : gbsExample.Valid := by
   constructor <;> norm_num [gbsExample]
 
-/-- Invariant: the strain rate is positive for a positive stress. -/
-theorem εII_pos (hq : q.Valid) (hT : 0 < T) (hd : 0 < d) {τ : ℝ} (hτ : 0 < τ) :
+/-- Invariant: the strain rate is positive for a positive stress.
+The prefactor is positive: the mechanism is active. -/
+theorem εII_pos (hq : q.Valid) (hA : 0 < q.A) (hT : 0 < T) (hd : 0 < d) {τ : ℝ} (hτ : 0 < τ) :
     0 < εII q τ T P d := by
-  rw [εII_eq]; exact Diffusion.εII_pos hq.toDiffusion hT one_pos hd hτ
+  rw [εII_eq]; exact Diffusion.εII_pos hq.toDiffusion hA hT one_pos hd hτ
 
 theorem εII_pos_witness : ∃ (q : Params ℝ) (T _P d : ℝ),
-    q.Valid ∧ 0 < T ∧ 0 < d ∧ ∃ τ : ℝ, 0 < τ :=
-  ⟨gbsExample, 1500, 1e9, 1e-3, gbsExample_valid, by norm_num, by norm_num, 1, one_pos⟩
+    q.Valid ∧ 0 < q.A ∧ 0 < T ∧ 0 < d ∧ ∃ τ : ℝ, 0 < τ :=
+  ⟨gbsExample, 1500, 1e9, 1e-3, gbsExample_valid, one_pos, by norm_num, by norm_num, 1, one_pos⟩
 
-/-- Invariant: the strain rate increases strictly with stress, starting at zero stress. -/
-theorem εII_strictMonoOn (hq : q.Valid) (hT : 0 < T) (hd : 0 < d) :
+/-- Invariant: the strain rate increases strictly with stress, starting at zero stress.
+The prefactor is positive: the mechanism is active. -/
+theorem εII_strictMonoOn (hq : q.Valid) (hA : 0 < q.A) (hT : 0 < T) (hd : 0 < d) :
     StrictMonoOn (fun τ => εII q τ T P d) (Set.Ici 0) := by
-  simp only [εII_eq]; exact Diffusion.εII_strictMonoOn hq.toDiffusion hT one_pos hd
+  simp only [εII_eq]; exact Diffusion.εII_strictMonoOn hq.toDiffusion hA hT one_pos hd
 
 theorem εII_strictMonoOn_witness :
-    ∃ (q : Params ℝ) (T _P d : ℝ), q.Valid ∧ 0 < T ∧ 0 < d :=
-  ⟨gbsExample, 1500, 1e9, 1e-3, gbsExample_valid, by norm_num, by norm_num⟩
+    ∃ (q : Params ℝ) (T _P d : ℝ), q.Valid ∧ 0 < q.A ∧ 0 < T ∧ 0 < d :=
+  ⟨gbsExample, 1500, 1e9, 1e-3, gbsExample_valid, one_pos, by norm_num, by norm_num⟩
 
-/-- Invariant: for an activation enthalpy `E + P V > 0`, the material weakens with temperature. -/
-theorem εII_strictMonoOn_T (hq : q.Valid) (hQ : 0 < q.E + P * q.V) (hd : 0 < d) {τ : ℝ}
-    (hτ : 0 < τ) : StrictMonoOn (fun T => εII q τ T P d) (Set.Ioi 0) := by
-  simp only [εII_eq]; exact Diffusion.εII_strictMonoOn_T hq.toDiffusion hQ one_pos hd hτ
+/-- Invariant: for an activation enthalpy `E + P V > 0`, the material weakens with temperature.
+The prefactor is positive: the mechanism is active. -/
+theorem εII_strictMonoOn_T (hq : q.Valid) (hA : 0 < q.A) (hQ : 0 < q.E + P * q.V) (hd : 0 < d)
+    {τ : ℝ} (hτ : 0 < τ) : StrictMonoOn (fun T => εII q τ T P d) (Set.Ioi 0) := by
+  simp only [εII_eq]; exact Diffusion.εII_strictMonoOn_T hq.toDiffusion hA hQ one_pos hd hτ
 
 theorem εII_strictMonoOn_T_witness : ∃ (q : Params ℝ) (P d : ℝ),
-    q.Valid ∧ 0 < q.E + P * q.V ∧ 0 < d ∧ ∃ τ : ℝ, 0 < τ :=
-  ⟨gbsExample, 1e9, 1e-3, gbsExample_valid, by norm_num [gbsExample], by norm_num, 1, one_pos⟩
+    q.Valid ∧ 0 < q.A ∧ 0 < q.E + P * q.V ∧ 0 < d ∧ ∃ τ : ℝ, 0 < τ :=
+  ⟨gbsExample, 1e9, 1e-3, gbsExample_valid, one_pos, by norm_num [gbsExample], by norm_num, 1,
+    one_pos⟩
 
-/-- "`p` is the exponent of grain size, negative if a smaller grain size weakens the material". -/
-theorem εII_strictAntiOn_d (hq : q.Valid) (hp : q.p < 0) (hT : 0 < T) {τ : ℝ} (hτ : 0 < τ) :
+/-- "`p` is the exponent of grain size, negative if a smaller grain size weakens the material".
+The prefactor is positive: the mechanism is active. -/
+theorem εII_strictAntiOn_d (hq : q.Valid) (hA : 0 < q.A) (hp : q.p < 0) (hT : 0 < T) {τ : ℝ}
+    (hτ : 0 < τ) :
     StrictAntiOn (fun d => εII q τ T P d) (Set.Ioi 0) := by
-  simp only [εII_eq]; exact Diffusion.εII_strictAntiOn_d hq.toDiffusion hp hT one_pos hτ
+  simp only [εII_eq]; exact Diffusion.εII_strictAntiOn_d hq.toDiffusion hA hp hT one_pos hτ
 
 theorem εII_strictAntiOn_d_witness : ∃ (q : Params ℝ) (T _P : ℝ),
-    q.Valid ∧ q.p < 0 ∧ 0 < T ∧ ∃ τ : ℝ, 0 < τ :=
-  ⟨gbsExample, 1500, 1e9, gbsExample_valid, by norm_num [gbsExample], by norm_num, 1, one_pos⟩
+    q.Valid ∧ 0 < q.A ∧ q.p < 0 ∧ 0 < T ∧ ∃ τ : ℝ, 0 < τ :=
+  ⟨gbsExample, 1500, 1e9, gbsExample_valid, one_pos, by norm_num [gbsExample], by norm_num, 1,
+    one_pos⟩
 
 /-- "`compute_εII` and `compute_τII` are inverses of each other": the strain rate at the stress
-that `compute_τII` returns is the given one. -/
-theorem εII_τII (hq : q.Valid) (hT : 0 < T) (hd : 0 < d) {ε : ℝ} (hε : 0 < ε) :
+that `compute_τII` returns is the given one.
+The prefactor is positive: the mechanism is active. -/
+theorem εII_τII (hq : q.Valid) (hA : 0 < q.A) (hT : 0 < T) (hd : 0 < d) {ε : ℝ} (hε : 0 < ε) :
     εII q (τII q ε T P d) T P d = ε := by
-  rw [εII_eq, τII_eq]; exact Diffusion.εII_τII hq.toDiffusion hT one_pos hd hε
+  rw [εII_eq, τII_eq]; exact Diffusion.εII_τII hq.toDiffusion hA hT one_pos hd hε
 
 theorem εII_τII_witness : ∃ (q : Params ℝ) (T _P d : ℝ),
-    q.Valid ∧ 0 < T ∧ 0 < d ∧ ∃ ε : ℝ, 0 < ε :=
-  ⟨gbsExample, 1500, 1e9, 1e-3, gbsExample_valid, by norm_num, by norm_num, 1, one_pos⟩
+    q.Valid ∧ 0 < q.A ∧ 0 < T ∧ 0 < d ∧ ∃ ε : ℝ, 0 < ε :=
+  ⟨gbsExample, 1500, 1e9, 1e-3, gbsExample_valid, one_pos, by norm_num, by norm_num, 1, one_pos⟩
 
 /-- "`compute_εII` and `compute_τII` are inverses of each other": the stress at the strain rate
-that `compute_εII` returns is the given one. -/
-theorem τII_εII (hq : q.Valid) (hT : 0 < T) (hd : 0 < d) {τ : ℝ} (hτ : 0 < τ) :
+that `compute_εII` returns is the given one.
+The prefactor is positive: the mechanism is active. -/
+theorem τII_εII (hq : q.Valid) (hA : 0 < q.A) (hT : 0 < T) (hd : 0 < d) {τ : ℝ} (hτ : 0 < τ) :
     τII q (εII q τ T P d) T P d = τ := by
-  rw [εII_eq, τII_eq]; exact Diffusion.τII_εII hq.toDiffusion hT one_pos hd hτ
+  rw [εII_eq, τII_eq]; exact Diffusion.τII_εII hq.toDiffusion hA hT one_pos hd hτ
 
 theorem τII_εII_witness : ∃ (q : Params ℝ) (T _P d : ℝ),
-    q.Valid ∧ 0 < T ∧ 0 < d ∧ ∃ τ : ℝ, 0 < τ :=
-  ⟨gbsExample, 1500, 1e9, 1e-3, gbsExample_valid, by norm_num, by norm_num, 1, one_pos⟩
+    q.Valid ∧ 0 < q.A ∧ 0 < T ∧ 0 < d ∧ ∃ τ : ℝ, 0 < τ :=
+  ⟨gbsExample, 1500, 1e9, 1e-3, gbsExample_valid, one_pos, by norm_num, by norm_num, 1, one_pos⟩
 
 /-- Invariant: `dεII_dτII` is the derivative of `compute_εII` with respect to stress. -/
 theorem hasDerivAt_εII (hq : q.Valid) (hT : 0 < T) (hd : 0 < d) {τ : ℝ} (hτ : 0 < τ) :
@@ -190,13 +202,39 @@ theorem hasDerivWithinAt_εII_zero_witness : ∃ (q : Params ℝ) (T _P d : ℝ)
   ⟨gbsExample, 1500, 1e9, 1e-3, gbsExample_valid, by norm_num [gbsExample], by norm_num,
     by norm_num⟩
 
-/-- Invariant: `dτII_dεII` is the derivative of `compute_τII` with respect to strain rate. -/
-theorem hasDerivAt_τII (hq : q.Valid) (hT : 0 < T) (hd : 0 < d) {ε : ℝ} (hε : 0 < ε) :
+/-- Invariant: `dτII_dεII` is the derivative of `compute_τII` with respect to strain rate.
+The prefactor is positive: the mechanism is active. -/
+theorem hasDerivAt_τII (hq : q.Valid) (hA : 0 < q.A) (hT : 0 < T) (hd : 0 < d) {ε : ℝ}
+    (hε : 0 < ε) :
     HasDerivAt (fun ε => τII q ε T P d) (dτII_dεII q ε T P d) ε := by
   simp only [τII_eq, dτII_dεII_eq]
-  exact Diffusion.hasDerivAt_τII hq.toDiffusion hT one_pos hd hε
+  exact Diffusion.hasDerivAt_τII hq.toDiffusion hA hT one_pos hd hε
 
 theorem hasDerivAt_τII_witness : ∃ (q : Params ℝ) (T _P d : ℝ),
+    q.Valid ∧ 0 < q.A ∧ 0 < T ∧ 0 < d ∧ ∃ ε : ℝ, 0 < ε :=
+  ⟨gbsExample, 1500, 1e9, 1e-3, gbsExample_valid, one_pos, by norm_num, by norm_num, 1, one_pos⟩
+
+/-- "`A = 0` switches the mechanism off: the strain rate and `dεII_dτII` are zero at any finite
+stress". At zero stress and for `n < 1`, `dεII_dτII` multiplies the zero by an infinite power. -/
+theorem εII_zero_prefactor (hq : q.Valid) (hA : q.A = 0) (hT : 0 < T) (hd : 0 < d) {τ : ℝ}
+    (hτ : 0 ≤ τ) (hn : 0 < τ ∨ 1 ≤ q.n) :
+    εII q τ T P d = 0 ∧ dεII_dτII q τ T P d = 0 := by
+  rw [εII_eq, dεII_dτII_eq]
+  exact Diffusion.εII_zero_prefactor hq.toDiffusion hA hT one_pos hd hτ hn
+
+theorem εII_zero_prefactor_witness : ∃ (q : Params ℝ) (T _P d : ℝ),
+    q.Valid ∧ q.A = 0 ∧ 0 < T ∧ 0 < d ∧ ∃ τ : ℝ, 0 ≤ τ ∧ (0 < τ ∨ 1 ≤ q.n) :=
+  ⟨{ gbsExample with A := 0 }, 1500, 1e9, 1e-3, by constructor <;> norm_num [gbsExample], rfl,
+    by norm_num, by norm_num, 1, zero_le_one, Or.inl one_pos⟩
+
+/-- "`A = 0` switches the mechanism off: [...] `compute_τII` returns `Inf` for a positive strain
+rate": the stress at a given strain rate grows without bound as `A` decreases to zero. -/
+theorem τII_tendsto_prefactor (hq : q.Valid) (hT : 0 < T) (hd : 0 < d) {ε : ℝ} (hε : 0 < ε) :
+    Tendsto (fun A => τII { q with A := A } ε T P d) (𝓝[>] 0) atTop := by
+  simp only [τII_eq]
+  exact Diffusion.τII_tendsto_prefactor hq.toDiffusion hT one_pos hd hε
+
+theorem τII_tendsto_prefactor_witness : ∃ (q : Params ℝ) (T _P d : ℝ),
     q.Valid ∧ 0 < T ∧ 0 < d ∧ ∃ ε : ℝ, 0 < ε :=
   ⟨gbsExample, 1500, 1e9, 1e-3, gbsExample_valid, by norm_num, by norm_num, 1, one_pos⟩
 
@@ -209,7 +247,9 @@ def entries : List Registry.Entry := [
   { thm := ``τII_εII, id := "gbs-stress-inverts-rate" },
   { thm := ``hasDerivAt_εII, id := "gbs-rate-derivative" },
   { thm := ``hasDerivWithinAt_εII_zero, id := "gbs-rate-derivative-at-zero" },
-  { thm := ``hasDerivAt_τII, id := "gbs-stress-derivative" }]
+  { thm := ``hasDerivAt_τII, id := "gbs-stress-derivative" },
+  { thm := ``εII_zero_prefactor, id := "gbs-rate-zero-without-prefactor" },
+  { thm := ``τII_tendsto_prefactor, id := "gbs-stress-unbounded-without-prefactor" }]
 
 end GeoParamsSpec.GBS
 

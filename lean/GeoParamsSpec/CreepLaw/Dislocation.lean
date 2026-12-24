@@ -18,6 +18,9 @@ The theorems assume the parameters that the constructor accepts (`Params.Valid`)
 states both. They hold for either sign of `E + P V`, except where noted. The unit of `A` is not
 modeled: the numbers are values in consistent units.
 
+Theorems that need an active mechanism assume a positive prefactor, `0 < A`, on top of
+`Params.Valid`, which admits `A = 0`.
+
 Julia recomputes a `Float32` result in `Float64` when an intermediate leaves the `Float32` range
 (`evaluate_widening`). That repeats the same formula, so it has no counterpart here.
 -/
@@ -63,11 +66,12 @@ def dτII_dεII (p : Params α) (ε T P f : α) : α :=
 
 end Generic
 
-/-- Parameters of a `DislocationCreep`. The constructor throws an `ArgumentError` unless `n`, `A`
-and `R` are positive. `CorrectionFactor` returns `(FT, FE) = (√3, 2/√3)`, `(2, 2)` or `(1, 1)`. -/
+/-- Parameters of a `DislocationCreep`. The constructor throws an `ArgumentError` unless `n` and
+`R` are positive and `A` is not negative. `CorrectionFactor` returns
+`(FT, FE) = (√3, 2/√3)`, `(2, 2)` or `(1, 1)`. -/
 structure Params.Valid (p : Params ℝ) : Prop where
   n_pos : 0 < p.n
-  A_pos : 0 < p.A
+  A_nonneg : 0 ≤ p.A
   R_pos : 0 < p.R
   FT_pos : 0 < p.FT
   FE_pos : 0 < p.FE
@@ -97,53 +101,58 @@ def wetExample : Params ℝ := ⟨3.5, 1.2, 1, 5e5, 1e-5, 8.3, 1, 1⟩
 theorem wetExample_valid : wetExample.Valid := by
   constructor <;> norm_num [wetExample]
 
-/-- Invariant: the strain rate is positive for a positive stress. -/
-theorem εII_pos (hp : p.Valid) (_hT : 0 < T) (hf : 0 < f) {τ : ℝ} (hτ : 0 < τ) :
+/-- Invariant: the strain rate is positive for a positive stress.
+The prefactor is positive: the mechanism is active. -/
+theorem εII_pos (hp : p.Valid) (hA : 0 < p.A) (_hT : 0 < T) (hf : 0 < f) {τ : ℝ} (hτ : 0 < τ) :
     0 < εII p τ T P f := by
-  have := hp.FT_pos; have := hp.A_pos; have := hp.FE_pos
+  have := hp.FT_pos; have := hp.FE_pos
   rw [εII_def]; positivity
 
 theorem εII_pos_witness :
-    ∃ (p : Params ℝ) (T _P f : ℝ), p.Valid ∧ 0 < T ∧ 0 < f ∧ ∃ τ : ℝ, 0 < τ :=
-  ⟨wetExample, 1500, 1e9, 1e8, wetExample_valid, by norm_num, by norm_num, 1, one_pos⟩
+    ∃ (p : Params ℝ) (T _P f : ℝ), p.Valid ∧ 0 < p.A ∧ 0 < T ∧ 0 < f ∧ ∃ τ : ℝ, 0 < τ :=
+  ⟨wetExample, 1500, 1e9, 1e8, wetExample_valid, one_pos, by norm_num, by norm_num, 1, one_pos⟩
 
-/-- Invariant: the strain rate increases strictly with stress, starting at zero stress. -/
-theorem εII_strictMonoOn (hp : p.Valid) (_hT : 0 < T) (hf : 0 < f) :
+/-- Invariant: the strain rate increases strictly with stress, starting at zero stress.
+The prefactor is positive: the mechanism is active. -/
+theorem εII_strictMonoOn (hp : p.Valid) (hA : 0 < p.A) (_hT : 0 < T) (hf : 0 < f) :
     StrictMonoOn (fun τ => εII p τ T P f) (Set.Ici 0) := by
   intro a ha b hb hab
   simp only [εII_def]
-  have := hp.FT_pos; have := hp.A_pos; have := hp.FE_pos
+  have := hp.FT_pos; have := hp.FE_pos
   have hpow : (a * p.FT) ^ p.n < (b * p.FT) ^ p.n :=
     Real.rpow_lt_rpow (mul_nonneg ha hp.FT_pos.le)
       (mul_lt_mul_of_pos_right hab hp.FT_pos) hp.n_pos
   gcongr
 
 theorem εII_strictMonoOn_witness :
-    ∃ (p : Params ℝ) (T _P f : ℝ), p.Valid ∧ 0 < T ∧ 0 < f :=
-  ⟨wetExample, 1500, 1e9, 1e8, wetExample_valid, by norm_num, by norm_num⟩
+    ∃ (p : Params ℝ) (T _P f : ℝ), p.Valid ∧ 0 < p.A ∧ 0 < T ∧ 0 < f :=
+  ⟨wetExample, 1500, 1e9, 1e8, wetExample_valid, one_pos, by norm_num, by norm_num⟩
 
-/-- Invariant: for an activation enthalpy `E + P V > 0`, the material weakens with temperature. -/
-theorem εII_strictMonoOn_T (hp : p.Valid) (hQ : 0 < p.E + P * p.V) (hf : 0 < f) {τ : ℝ}
-    (hτ : 0 < τ) : StrictMonoOn (fun T => εII p τ T P f) (Set.Ioi 0) := by
+/-- Invariant: for an activation enthalpy `E + P V > 0`, the material weakens with temperature.
+The prefactor is positive: the mechanism is active. -/
+theorem εII_strictMonoOn_T (hp : p.Valid) (hA : 0 < p.A) (hQ : 0 < p.E + P * p.V) (hf : 0 < f)
+    {τ : ℝ} (hτ : 0 < τ) : StrictMonoOn (fun T => εII p τ T P f) (Set.Ioi 0) := by
   intro a ha b hb hab
   have ha' : 0 < a := ha
   have hR := hp.R_pos
   simp only [εII_def]
-  have := hp.FT_pos; have := hp.A_pos; have := hp.FE_pos
+  have := hp.FT_pos; have := hp.FE_pos
   have hexp : -(p.E + P * p.V) / (p.R * a) < -(p.E + P * p.V) / (p.R * b) := by
     rw [neg_div, neg_div, neg_lt_neg_iff]
     exact div_lt_div_of_pos_left hQ (mul_pos hR ha') (mul_lt_mul_of_pos_left hab hR)
   gcongr
 
 theorem εII_strictMonoOn_T_witness :
-    ∃ (p : Params ℝ) (P f : ℝ), p.Valid ∧ 0 < p.E + P * p.V ∧ 0 < f ∧ ∃ τ : ℝ, 0 < τ :=
-  ⟨wetExample, 1e9, 1e8, wetExample_valid, by norm_num [wetExample], by norm_num, 1, one_pos⟩
+    ∃ (p : Params ℝ) (P f : ℝ), p.Valid ∧ 0 < p.A ∧ 0 < p.E + P * p.V ∧ 0 < f ∧ ∃ τ : ℝ, 0 < τ :=
+  ⟨wetExample, 1e9, 1e8, wetExample_valid, one_pos, by norm_num [wetExample], by norm_num, 1,
+    one_pos⟩
 
 /-- "`compute_εII` and `compute_τII` are inverses of each other": the strain rate at the stress
-that `compute_τII` returns is the given one. -/
-theorem εII_τII (hp : p.Valid) (_hT : 0 < T) (hf : 0 < f) {ε : ℝ} (hε : 0 < ε) :
+that `compute_τII` returns is the given one.
+The prefactor is positive: the mechanism is active. -/
+theorem εII_τII (hp : p.Valid) (hA : 0 < p.A) (_hT : 0 < T) (hf : 0 < f) {ε : ℝ} (hε : 0 < ε) :
     εII p (τII p ε T P f) T P f = ε := by
-  have hn := hp.n_pos.ne'; have hA := hp.A_pos; have hFT := hp.FT_pos; have hFE := hp.FE_pos
+  have hn := hp.n_pos.ne'; have hFT := hp.FT_pos; have hFE := hp.FE_pos
   have hX : τII p ε T P f * p.FT =
       p.A ^ (-p.n⁻¹) * (ε * p.FE) ^ p.n⁻¹ * f ^ (-(p.r * p.n⁻¹)) *
         Real.exp ((p.E + P * p.V) / (p.n * p.R * T)) := by
@@ -163,23 +172,24 @@ theorem εII_τII (hp : p.Valid) (_hT : 0 < T) (hf : 0 < f) {ε : ℝ} (hε : 0 
   field_simp
 
 theorem εII_τII_witness :
-    ∃ (p : Params ℝ) (T _P f : ℝ), p.Valid ∧ 0 < T ∧ 0 < f ∧ ∃ ε : ℝ, 0 < ε :=
-  ⟨wetExample, 1500, 1e9, 1e8, wetExample_valid, by norm_num, by norm_num, 1, one_pos⟩
+    ∃ (p : Params ℝ) (T _P f : ℝ), p.Valid ∧ 0 < p.A ∧ 0 < T ∧ 0 < f ∧ ∃ ε : ℝ, 0 < ε :=
+  ⟨wetExample, 1500, 1e9, 1e8, wetExample_valid, one_pos, by norm_num, by norm_num, 1, one_pos⟩
 
 /-- "`compute_εII` and `compute_τII` are inverses of each other": the stress at the strain rate
-that `compute_εII` returns is the given one. -/
-theorem τII_εII (hp : p.Valid) (hT : 0 < T) (hf : 0 < f) {τ : ℝ} (hτ : 0 < τ) :
+that `compute_εII` returns is the given one.
+The prefactor is positive: the mechanism is active. -/
+theorem τII_εII (hp : p.Valid) (hA : 0 < p.A) (hT : 0 < T) (hf : 0 < f) {τ : ℝ} (hτ : 0 < τ) :
     τII p (εII p τ T P f) T P f = τ := by
   have hpos : 0 < τII p (εII p τ T P f) T P f := by
-    have := hp.A_pos; have := hp.FT_pos; have := hp.FE_pos
-    have := εII_pos hp hT hf (P := P) hτ
+    have := hp.FT_pos; have := hp.FE_pos
+    have := εII_pos hp hA hT hf (P := P) hτ
     rw [τII_def]; positivity
-  exact (εII_strictMonoOn hp hT hf).injOn hpos.le hτ.le
-    (εII_τII hp hT hf (εII_pos hp hT hf hτ))
+  exact (εII_strictMonoOn hp hA hT hf).injOn hpos.le hτ.le
+    (εII_τII hp hA hT hf (εII_pos hp hA hT hf hτ))
 
 theorem τII_εII_witness :
-    ∃ (p : Params ℝ) (T _P f : ℝ), p.Valid ∧ 0 < T ∧ 0 < f ∧ ∃ τ : ℝ, 0 < τ :=
-  ⟨wetExample, 1500, 1e9, 1e8, wetExample_valid, by norm_num, by norm_num, 1, one_pos⟩
+    ∃ (p : Params ℝ) (T _P f : ℝ), p.Valid ∧ 0 < p.A ∧ 0 < T ∧ 0 < f ∧ ∃ τ : ℝ, 0 < τ :=
+  ⟨wetExample, 1500, 1e9, 1e8, wetExample_valid, one_pos, by norm_num, by norm_num, 1, one_pos⟩
 
 /-- `0 ^ (n - 1)` is the slope of `x ^ n` at zero only for `n ≥ 1`. -/
 private theorem hasDerivAt_εII_aux {τ : ℝ} (h : τ * p.FT ≠ 0 ∨ 1 ≤ p.n) :
@@ -211,8 +221,10 @@ theorem hasDerivWithinAt_εII_zero_witness :
   ⟨wetExample, 1500, 1e9, 1e8, wetExample_valid, by norm_num [wetExample], by norm_num,
     by norm_num⟩
 
-/-- Invariant: `dτII_dεII` is the derivative of `compute_τII` with respect to strain rate. -/
-theorem hasDerivAt_τII (hp : p.Valid) (_hT : 0 < T) (_hf : 0 < f) {ε : ℝ} (hε : 0 < ε) :
+/-- Invariant: `dτII_dεII` is the derivative of `compute_τII` with respect to strain rate.
+The prefactor is positive: the mechanism is active. -/
+theorem hasDerivAt_τII (hp : p.Valid) (_hA : 0 < p.A) (_hT : 0 < T) (_hf : 0 < f) {ε : ℝ}
+    (hε : 0 < ε) :
     HasDerivAt (fun ε => τII p ε T P f) (dτII_dεII p ε T P f) ε := by
   have hFE := hp.FE_pos; have hn := hp.n_pos.ne'
   have h := (((hasDerivAt_id' ε).mul_const p.FE).rpow_const (p := p.n⁻¹)
@@ -223,8 +235,8 @@ theorem hasDerivAt_τII (hp : p.Valid) (_hT : 0 < T) (_hf : 0 < f) {ε : ℝ} (h
   rw [show p.R * T * p.n = p.n * p.R * T by ring]; ring
 
 theorem hasDerivAt_τII_witness :
-    ∃ (p : Params ℝ) (T _P f : ℝ), p.Valid ∧ 0 < T ∧ 0 < f ∧ ∃ ε : ℝ, 0 < ε :=
-  ⟨wetExample, 1500, 1e9, 1e8, wetExample_valid, by norm_num, by norm_num, 1, one_pos⟩
+    ∃ (p : Params ℝ) (T _P f : ℝ), p.Valid ∧ 0 < p.A ∧ 0 < T ∧ 0 < f ∧ ∃ ε : ℝ, 0 < ε :=
+  ⟨wetExample, 1500, 1e9, 1e8, wetExample_valid, one_pos, by norm_num, by norm_num, 1, one_pos⟩
 
 /-- "With `f = 0` and `r > 0` the strain rate is zero at any stress". -/
 theorem εII_zero_fugacity (_hp : p.Valid) (hr : 0 < p.r) (_hT : 0 < T) {τ : ℝ} (_hτ : 0 ≤ τ) :
@@ -237,10 +249,12 @@ theorem εII_zero_fugacity_witness :
     zero_le_one⟩
 
 /-- "With `f = 0` and `r > 0` [...] `compute_τII` returns `Inf`": the stress at a given strain rate
-grows without bound as `f` decreases to zero. -/
-theorem τII_tendsto_fugacity (hp : p.Valid) (hr : 0 < p.r) (_hT : 0 < T) {ε : ℝ} (hε : 0 < ε) :
+grows without bound as `f` decreases to zero.
+The prefactor is positive: the mechanism is active. -/
+theorem τII_tendsto_fugacity (hp : p.Valid) (hA : 0 < p.A) (hr : 0 < p.r) (_hT : 0 < T) {ε : ℝ}
+    (hε : 0 < ε) :
     Tendsto (fun f => τII p ε T P f) (𝓝[>] 0) atTop := by
-  have := hp.A_pos; have := hp.FT_pos; have := hp.FE_pos
+  have := hp.FT_pos; have := hp.FE_pos
   have hexp : -(p.r * p.n⁻¹) < 0 := neg_lt_zero.2 (mul_pos hr (inv_pos.2 hp.n_pos))
   simp only [τII_def]
   exact ((((tendsto_rpow_neg_nhdsGT_zero hexp).const_mul_atTop
@@ -248,8 +262,36 @@ theorem τII_tendsto_fugacity (hp : p.Valid) (hr : 0 < p.r) (_hT : 0 < T) {ε : 
     (Real.exp_pos _)).atTop_div_const hp.FT_pos)
 
 theorem τII_tendsto_fugacity_witness :
-    ∃ (p : Params ℝ) (T _P : ℝ), p.Valid ∧ 0 < p.r ∧ 0 < T ∧ ∃ ε : ℝ, 0 < ε :=
-  ⟨wetExample, 1500, 1e9, wetExample_valid, by norm_num [wetExample], by norm_num, 1, one_pos⟩
+    ∃ (p : Params ℝ) (T _P : ℝ), p.Valid ∧ 0 < p.A ∧ 0 < p.r ∧ 0 < T ∧ ∃ ε : ℝ, 0 < ε :=
+  ⟨wetExample, 1500, 1e9, wetExample_valid, one_pos, by norm_num [wetExample], by norm_num, 1,
+    one_pos⟩
+
+/-- "`A = 0` switches the mechanism off: the strain rate and `dεII_dτII` are zero at any finite
+stress". At zero stress and for `n < 1`, `dεII_dτII` multiplies the zero by an infinite power. -/
+theorem εII_zero_prefactor (_hp : p.Valid) (hA : p.A = 0) (_hT : 0 < T) (_hf : 0 < f) {τ : ℝ}
+    (_hτ : 0 ≤ τ) (_hn : 0 < τ ∨ 1 ≤ p.n) :
+    εII p τ T P f = 0 ∧ dεII_dτII p τ T P f = 0 := by
+  rw [εII_def, dεII_dτII_def, hA]; constructor <;> ring
+
+theorem εII_zero_prefactor_witness :
+    ∃ (p : Params ℝ) (T _P f : ℝ), p.Valid ∧ p.A = 0 ∧ 0 < T ∧ 0 < f ∧
+      ∃ τ : ℝ, 0 ≤ τ ∧ (0 < τ ∨ 1 ≤ p.n) :=
+  ⟨{ wetExample with A := 0 }, 1500, 1e9, 1e8, by constructor <;> norm_num [wetExample], rfl,
+    by norm_num, by norm_num, 1, zero_le_one, Or.inl one_pos⟩
+
+/-- "`A = 0` switches the mechanism off: [...] `compute_τII` returns `Inf` for a positive strain
+rate": the stress at a given strain rate grows without bound as `A` decreases to zero. -/
+theorem τII_tendsto_prefactor (hp : p.Valid) (_hT : 0 < T) (hf : 0 < f) {ε : ℝ} (hε : 0 < ε) :
+    Tendsto (fun A => τII { p with A := A } ε T P f) (𝓝[>] 0) atTop := by
+  have := hp.FT_pos; have := hp.FE_pos
+  have hexp : -p.n⁻¹ < 0 := neg_lt_zero.2 (inv_pos.2 hp.n_pos)
+  simp only [τII_def]
+  exact ((((tendsto_rpow_neg_nhdsGT_zero hexp).atTop_mul_const (by positivity)).atTop_mul_const
+    (by positivity)).atTop_mul_const (Real.exp_pos _)).atTop_div_const hp.FT_pos
+
+theorem τII_tendsto_prefactor_witness :
+    ∃ (p : Params ℝ) (T _P f : ℝ), p.Valid ∧ 0 < T ∧ 0 < f ∧ ∃ ε : ℝ, 0 < ε :=
+  ⟨wetExample, 1500, 1e9, 1e8, wetExample_valid, by norm_num, by norm_num, 1, one_pos⟩
 
 def entries : List Registry.Entry := [
   { thm := ``εII_pos, id := "dislocation-rate-positive" },
@@ -261,7 +303,9 @@ def entries : List Registry.Entry := [
   { thm := ``hasDerivWithinAt_εII_zero, id := "dislocation-rate-derivative-at-zero" },
   { thm := ``hasDerivAt_τII, id := "dislocation-stress-derivative" },
   { thm := ``εII_zero_fugacity, id := "dislocation-rate-zero-without-fugacity" },
-  { thm := ``τII_tendsto_fugacity, id := "dislocation-stress-unbounded-without-fugacity" }]
+  { thm := ``τII_tendsto_fugacity, id := "dislocation-stress-unbounded-without-fugacity" },
+  { thm := ``εII_zero_prefactor, id := "dislocation-rate-zero-without-prefactor" },
+  { thm := ``τII_tendsto_prefactor, id := "dislocation-stress-unbounded-without-prefactor" }]
 
 end GeoParamsSpec.Dislocation
 

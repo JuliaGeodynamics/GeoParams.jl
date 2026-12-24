@@ -34,7 +34,8 @@
         law = new{T, U0, U1, U2, U3, U4, U5}(
             name, dU, nU, pU, AU, EU, VU, RU, Int8(Apparatus), FT, FE
         )
-        check_positive_parameters(law, :d, :n, :A, :R)
+        check_positive_parameters(law, :d, :n, :R)
+        check_prefactor(law, AU)
         check_finite_parameters(law, :p, :E, :V)
         return law
     end
@@ -46,6 +47,16 @@ function check_positive_parameters(law, names::Vararg{Symbol})
         (NumValue(v) > 0 && isfinite(NumValue(v))) ||
             throw(ArgumentError("$(nameof(typeof(law))) requires a finite $name > 0; got $name = $(UnitValue(v))"))
     end
+    return nothing
+end
+
+### src/CreepLaw/CreepLaw.jl => Params
+function check_prefactor(law, A)
+    v = NumValue(law.A)
+    L = nameof(typeof(law))
+    (v >= 0 && isfinite(v)) || throw(ArgumentError("$L requires a finite A ≥ 0; got A = $(UnitValue(law.A))"))
+    iszero(v) && !iszero(NumValue(A)) &&
+        throw(ArgumentError("$L cannot store A = $(UnitValue(A)), which is zero in $(typeof(v))"))
     return nothing
 end
 
