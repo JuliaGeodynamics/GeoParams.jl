@@ -911,6 +911,9 @@ struct Melt_DensityX{T, T1, T2, T3, T4, T5, T6, U, U1, U2, U3, U4, U5} <: Abstra
         αU = convert(GeoUnit, α)
         βU = convert(GeoUnit, β)
         sum_XMWU = convert(GeoUnit, sum_XMW)
+        # Molar weights as small as 1e-38 overflow the sum over oxd_wt ./ MW in Float32.
+        0 < NumValue(sum_XMWU) < Inf ||
+            throw(ArgumentError("Melt_DensityX cannot compute the mean molar weight in $(eltype(oxd_wt)) from MW = $(map(NumValue, MWU)); use a wider type, or other characteristic units"))
         sum_VliqU = convert(GeoUnit, sum_Vliq)
 
         T = eltype(oxd_wt)

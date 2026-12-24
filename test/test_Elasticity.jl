@@ -1,6 +1,7 @@
 using Test
 using GeoParams
 using LaTeXStrings
+using ForwardDiff
 import GeoParams: effective_ε
 import GeoParams.Diffusion
 import GeoParams.Dislocation
@@ -305,4 +306,21 @@ end
     args = (; τII = 2.0e7, τII_old = 1.5e7, P = 1.0e7, P_old = 5.0e6, dt = 1.0e6)
     @test compute_εII(phase, args) == compute_εII(el, 2.0e7; τII_old = 1.5e7, dt = 1.0e6)
     @test compute_εvol(phase, args) == compute_εvol(el, 1.0e7; P_old = 5.0e6, dt = 1.0e6)
+end
+
+@testset "Dual Poisson ratio at the incompressible limit" begin
+    # ν = 1/2 is accepted by its plain value, whatever the partials
+    for ∂ν in (-1.0, 1.0)
+        ν = ForwardDiff.Dual(0.5, ∂ν)
+        for el in (ConstantElasticity(; G = 1.0e10Pa, ν), ConstantElasticity(; E = 3.0e10Pa, ν), SetConstantElasticity(; G = 1.0e10Pa, ν))
+            @test ForwardDiff.value(el.Kb.val) == Inf
+            @test !isvolumetric(el)
+        end
+        el = ConstantElasticity(; G = 1.0e10Pa, ν)
+        # E = 2G(1 + ν)
+        @test ForwardDiff.value(el.E.val) ≈ 3.0e10
+        @test only(ForwardDiff.partials(el.E.val)) ≈ 2.0e10 * ∂ν
+        @test_throws "-1 < ν ≤ 1/2" ConstantElasticity(; G = 1.0e10Pa, ν = ForwardDiff.Dual(0.6, ∂ν))
+        @test_throws "-1 < ν ≤ 1/2" ConstantElasticity(; G = 1.0e10Pa, ν = ForwardDiff.Dual(-1.0, ∂ν))
+    end
 end
