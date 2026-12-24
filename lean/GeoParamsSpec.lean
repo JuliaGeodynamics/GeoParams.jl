@@ -27,5 +27,6 @@ public import GeoParamsSpec.Permeability
 public import GeoParamsSpec.Energy.Conductivity
 public import GeoParamsSpec.Energy.HeatCapacity
 public import GeoParamsSpec.Energy.Heating
+public import GeoParamsSpec.Domain.Suspension
 public import GeoParamsSpec.Registry
 public import GeoParamsSpec.GoldenFormat

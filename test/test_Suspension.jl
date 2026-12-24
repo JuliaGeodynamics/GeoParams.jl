@@ -412,4 +412,105 @@ using GeoParams, ForwardDiff
         @test_throws "bubble radius r must be positive" Mader2013_Bubbles(r = 0m)
         @test_throws "surface tension Γ must be positive" Mader2013_Bubbles(Γ = -1J / m^2)
     end
+
+    @testset "boundaries of the accepted parameters" begin
+        below, above = prevfloat, nextfloat
+        @test Roscoe1952_Crystals(ϕ_max = above(0.0)).ϕ_max == above(0.0)
+        @test Roscoe1952_Crystals(ϕ_max = 1.0).ϕ_max == 1
+        for ϕ_max in (0.0, above(1.0), NaN)
+            @test_throws ArgumentError Roscoe1952_Crystals(; ϕ_max)
+        end
+        @test Roscoe1952_Crystals(n = above(0.0)).n == above(0.0)
+        @test Roscoe1952_Crystals(n = floatmax()).n == floatmax()
+        for n in (0.0, Inf, NaN)
+            @test_throws ArgumentError Roscoe1952_Crystals(; n)
+        end
+
+        # an infinite aspect ratio has maximum packing 0, which Roscoe1952_Crystals rejects
+        for f in (Mueller2010_Crystals, Vona2011_Crystals)
+            @test 0 < f(aspect_ratio = 1.0).ϕ_max < 0.6
+            @test f(aspect_ratio = 1.0e6).ϕ_max > 0
+            for aspect_ratio in (below(1.0), Inf, NaN)
+                @test_throws ArgumentError f(; aspect_ratio)
+            end
+        end
+
+        for x in (above(0.0), floatmax())
+            @test Mader2013_Bubbles(r = x * m).r.val == x
+            @test Mader2013_Bubbles(Γ = x * J / m^2).Γ.val == x
+            @test Vona2011_Crystals(0.5, 0.06, x / s).γ̇0.val == x
+        end
+        for x in (0.0, Inf, NaN)
+            @test_throws ArgumentError Mader2013_Bubbles(r = x * m)
+            @test_throws ArgumentError Mader2013_Bubbles(Γ = x * J / m^2)
+            @test_throws ArgumentError Vona2011_Crystals(0.5, 0.06, x / s)
+        end
+
+        @test Vona2011_Crystals(above(0.0), 0.06, 1 / s).ϕ_max == above(0.0)
+        @test Vona2011_Crystals(1.0, 0.06, 1 / s).ϕ_max == 1
+        for ϕ_max in (0.0, above(1.0), NaN)
+            @test_throws ArgumentError Vona2011_Crystals(ϕ_max, 0.06, 1 / s)
+        end
+        @test Vona2011_Crystals(a = 0.0).a == 0
+        @test Vona2011_Crystals(a = floatmax()).a == floatmax()
+        for a in (below(0.0), Inf, NaN)
+            @test_throws ArgumentError Vona2011_Crystals(; a)
+        end
+
+        # every relative viscosity but bubble laws for crystals, and shear-rate laws for bubbles
+        lin = LinearViscous(η = 1.0e5Pa * s)
+        laws = (nothing, ER, IZ, Mader2013_Bubbles(), Vona2011_Crystals())
+        for crystals in laws, bubbles in laws
+            if crystals isa Mader2013_Bubbles || bubbles isa Vona2011_Crystals
+                @test_throws ArgumentError Suspension(lin; crystals, bubbles)
+            else
+                @test Suspension(lin; crystals, bubbles) isa Suspension
+            end
+        end
+        @test_throws ArgumentError Suspension(lin; bubbles = 0.6)
+    end
+
+    @testset "NaN outside the range of the volume fraction" begin
+        CR = GeoParams.MaterialParameters.ConstitutiveRelationships
+        RC, V = Roscoe1952_Crystals(ϕ_max = 0.6), Vona2011_Crystals()
+        for (f, ϕ_max) in ((nothing, 1.0), (RC, 0.6), (IZ, 1.0), (Mader2013_Bubbles(), 1.0), (V, V.ϕ_max)), Tc in (Float32, Float64)
+            top = Tc(ϕ_max)
+            for ϕ in (zero(Tc), nextfloat(zero(Tc)), prevfloat(top), top)
+                ηr, _ = CR.relative_viscosity_and_slope(f, ϕ, one(Tc))
+                @test ηr isa Tc
+                @test ηr >= 1
+                @test isinf(ηr) == (ϕ == top && !isnothing(f))
+                @test 0 <= CR.relative_fluidity(f, ϕ) <= 1
+            end
+            for ϕ in (prevfloat(zero(Tc)), nextfloat(top), Tc(NaN))
+                @test isnan(first(CR.relative_viscosity_and_slope(f, ϕ, one(Tc))))
+                @test isnan(CR.relative_fluidity(f, ϕ))
+            end
+        end
+
+        # bubbles fill the fraction ϕ_gas / (1 - ϕ_x), so ϕ_gas may reach ϕ_max (1 - ϕ_x)
+        lin = LinearViscous(η = 1.0e5Pa * s)
+        LM = Mader2013_Bubbles()
+        for crystals in (nothing, RC, V), (bubbles, gas_max) in ((nothing, 0.75), (IZ, 0.75), (LM, 0.75), (Roscoe1952_Crystals(ϕ_max = 0.5), 0.375))
+            law = Suspension(lin; crystals, bubbles)
+            constant = !(crystals === V || bubbles === LM)
+            packing = isnothing(crystals) ? 1.0 : crystals.ϕ_max
+            for (ϕ_x, ϕ_gas) in ((0.25, 0.0), (0.25, prevfloat(gas_max)), (0.25, gas_max), (0.0, 0.0), (prevfloat(packing), 0.0))
+                constant || ϕ_gas == 0 || ϕ_gas == gas_max || continue
+                @test 0 <= compute_εII(law, 1.0e5; ϕ_x, ϕ_gas) <= compute_εII(lin, 1.0e5)
+                @test !isnan(dεII_dτII(law, 1.0e5; ϕ_x, ϕ_gas))
+            end
+            for (ϕ_x, ϕ_gas) in (
+                    (0.25, prevfloat(0.0)), (0.25, nextfloat(gas_max)), (prevfloat(0.0), 0.0), (nextfloat(packing), 0.0),
+                    (1.0, 0.0), (1.0, 0.1), (1.0, -0.1),
+                )
+                constant && @test isnan(compute_relative_viscosity(law; ϕ_x, ϕ_gas))
+                @test isnan(compute_τII(law, 1.0; ϕ_x, ϕ_gas))
+                for t in (0.0, 1.0e5)
+                    @test isnan(compute_εII(law, t; ϕ_x, ϕ_gas))
+                    @test isnan(dεII_dτII(law, t; ϕ_x, ϕ_gas))
+                end
+            end
+        end
+    end
 end

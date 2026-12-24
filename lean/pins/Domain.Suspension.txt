@@ -1,0 +1,30 @@
+Quoted in CreepLaw.Suspension.txt, all from src/CreepLaw/Suspension.jl:
+- RoscoeAccepts: function Roscoe1952_Crystals{T}(ϕ_max, n)
+- MuellerAccepts: Mueller2010_Crystals(; aspect_ratio)
+- MaderAccepts: function Mader2013_Bubbles(r, Γ)
+- VonaAccepts: function Vona2011_Crystals(ϕ_max, a, γ̇0)
+- VonaKeywordAccepts: Vona2011_Crystals(; aspect_ratio, a)
+- SuspensionAccepts: function Suspension(law, crystals, bubbles)
+- rangeEnd, inRange, lawη?: compute_relative_viscosity and relative_viscosity_and_slope of each law
+- rangeEnd, inRange, lawFluidity?: relative_fluidity of each law
+- bubbleη?: bubble_viscosity_and_slope
+- ηr?: relative_viscosity_and_slope and compute_relative_viscosity of Suspension
+- fluidity?: relative_fluidity of Suspension
+- εII?, dεII?: compute_εII and dεII_dτII of Suspension and RateDependentSuspension, is_rate_free
+
+### src/CreepLaw/Suspension.jl => RoscoeAccepts
+Roscoe1952_Crystals(ϕ_max, n) = Roscoe1952_Crystals{float(promote_type(typeof(ϕ_max), typeof(n)))}(ϕ_max, n)
+### src/CreepLaw/Suspension.jl => SuspensionAccepts
+Suspension(law::AbstractCreepLaw; crystals = nothing, bubbles = nothing) = Suspension(law, crystals, bubbles)
+### src/CreepLaw/Suspension.jl => Constructed
+struct IshiiZuber1979_Bubbles <: AbstractRelativeViscosity end
+### src/CreepLaw/Suspension.jl => IsRateDependent
+abstract type AbstractRateDependentViscosity <: AbstractRelativeViscosity end
+### src/CreepLaw/Suspension.jl => IsCapillary, IsRateDependent
+abstract type AbstractCapillaryViscosity <: AbstractRateDependentViscosity end
+### src/CreepLaw/Suspension.jl => IsCapillary, IsRateDependent
+struct Mader2013_Bubbles{T, U1, U2} <: AbstractCapillaryViscosity
+### src/CreepLaw/Suspension.jl => IsCapillary, IsRateDependent
+struct Vona2011_Crystals{T, U} <: AbstractRateDependentViscosity
+### src/CreepLaw/Suspension.jl => IsCapillary, IsRateDependent
+struct Roscoe1952_Crystals{T} <: AbstractRelativeViscosity
