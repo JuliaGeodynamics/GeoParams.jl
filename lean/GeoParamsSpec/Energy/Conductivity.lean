@@ -2,6 +2,7 @@ module
 
 public import GeoParamsSpec.Scalar
 public import GeoParamsSpec.Registry
+public import GeoParamsSpec.Energy.HeatCapacity
 public import Mathlib.Algebra.BigOperators.Fin
 public import Mathlib.Analysis.SpecialFunctions.ExpDeriv
 public import Mathlib.Analysis.SpecialFunctions.Pow.Continuity
@@ -20,6 +21,14 @@ sub-laws.
 Where Julia returns `NaN` for a mole or volume fraction outside [0, 1], the definitions return
 `0 / 0`: that is `NaN` in `Float` and a meaningless `0` in `ℝ`, so every theorem about these laws
 assumes a fraction in [0, 1].
+
+Documented but not formalized:
+* the result is `NaN` for a fraction outside [0, 1], or without `P` where the default H2O density
+  needs it: `ℝ` has no `NaN`, so golden vectors and Julia tests check this;
+* the default `T_Conductivity_Moitra` reproduces Table 3 of Moitra et al. (2018): measured data,
+  compared in `test/test_MagmaThermal.jl`;
+* the accuracy and the validated range of the IAPWS formulation, the conductivity of CO2 at magmatic
+  conditions, and the range over which the Maxwell law was tested: comparisons with other data.
 -/
 
 @[expose] public section
@@ -99,6 +108,10 @@ def moitraDefault (ρ cp T : α) : α :=
   moitra (598 / 100000000) (923 / 10000000000000) (-(6 / 100000000)) (457 / 1000000000000) 1000
     ρ cp T
 
+/-- `T_Conductivity_Moitra()(; T)`, with the default density of 3000 kg/m³ and the default heat
+capacity `T_HeatCapacity_Moitra()` -/
+def moitraLaw (T : α) : α := moitraDefault 3000 (HeatCapacity.moitraDefault.cp T) T
+
 /-- `smooth_step(θ)` -/
 def smoothStep (θ : α) : α :=
   let e := exp (if lt 0 θ then -θ else θ)
@@ -109,6 +122,12 @@ the values of the density and heat-capacity laws. -/
 def moitraSmoothed (a0 b0 a1 b1 Tg ΔTg ρ cp T : α) : α :=
   let H := smoothStep (4 * (T - Tg) / ΔTg)
   ρ * cp * ((1 - H) * glass a0 b0 T + H * melt a1 b1 T)
+
+/-- `T_Conductivity_Moitra_smoothed()(; T)`, with the default density of 3000 kg/m³ and the default
+heat capacity `T_HeatCapacity_Moitra_smoothed()` -/
+def moitraSmoothedLaw (T : α) : α :=
+  moitraSmoothed (598 / 100000000) (923 / 10000000000000) (-(6 / 100000000)) (457 / 1000000000000)
+    1000 20 3000 (HeatCapacity.moitraDefault.cpSmoothed 20 T) T
 
 /-- `evalpoly(x, c)` for five coefficients -/
 def evalpoly5 (x : α) (c : Fin 5 → α) : α := c 0 + x * (c 1 + x * (c 2 + x * (c 3 + x * c 4)))
@@ -367,7 +386,7 @@ theorem moitra_default_pos_witness : ∃ ρ cp T : ℝ, 0 < ρ ∧ 0 < cp ∧ 0 
 
 private theorem rpow_1000_bounds :
     (0.05886 : ℝ) < (1000 : ℝ) ^ (-(41 / 100) : ℝ) ∧
-      (1000 : ℝ) ^ (-(41 / 100) : ℝ) < 0.058919 := by
+      (1000 : ℝ) ^ (-(41 / 100) : ℝ) < 0.05889 := by
   have h : ((1000 : ℝ) ^ (-(41 / 100) : ℝ)) ^ 100 = (1000 ^ 41)⁻¹ := by
     rw [← Real.rpow_natCast, ← Real.rpow_mul (by norm_num),
       show (-(41 / 100) : ℝ) * (100 : ℕ) = -((41 : ℕ) : ℝ) by norm_num,
@@ -378,10 +397,11 @@ private theorem rpow_1000_bounds :
   · refine lt_of_pow_lt_pow_left₀ 100 (by norm_num) ?_
     rw [h]; norm_num
 
-/-- The docstring of `T_Conductivity_Moitra`: "`k` jumps at `T_g`". For the default diffusivities,
-`L` is the limit of `k` from the glass side. The diffusivity `k / (ρ cp)` drops there by a factor
-between 1.119 and 1.12, for every density law that is continuous at `T_g`. The heat capacity has the
-limit `cL` from the glass side and may jump itself, as that of the default law does. -/
+/-- The docstring of `T_Conductivity_Moitra`: "`k` jumps at `T_g`", for any density and
+heat-capacity laws; `moitraLaw_jump` is about the default ones. For the default diffusivities, `L`
+is the limit of `k` from the glass side. The diffusivity `k / (ρ cp)` drops there by a factor
+between 1.119 and 1.12, for every density law that is continuous at `T_g`. The heat capacity has
+the limit `cL` from the glass side and may jump itself, as that of the default law does. -/
 theorem moitra_default_jump {ρ cp : ℝ → ℝ} {cL : ℝ} (hρ : ContinuousAt ρ 1000) (hρ0 : 0 < ρ 1000)
     (hcp : Tendsto cp (𝓝[<] 1000) (𝓝 cL)) (hcL : 0 < cL) (hcp0 : 0 < cp 1000) :
     ∃ L, Tendsto (fun T => moitraDefault (ρ T) (cp T) T) (𝓝[<] 1000) (𝓝 L) ∧
@@ -410,11 +430,46 @@ theorem moitra_default_jump_witness : ∃ (ρ cp : ℝ → ℝ) (cL : ℝ), Cont
   ⟨fun _ => 3000, fun _ => 1200, 1200, continuousAt_const, by norm_num, tendsto_const_nhds,
     by norm_num, by norm_num⟩
 
-/-- The docstring of `T_Conductivity_Moitra`: "at 1473 K it gives `k ≈ 2.6` W/m/K", with the density
-of 3000 kg/m³ and the heat capacity `2150 - 0.5 T` that the default laws have there. -/
-theorem moitra_default_extrapolated :
-    moitraDefault 3000 (2150 - 0.5 * 1473) (1473 : ℝ) ∈ Ioo 2.595 2.605 := by
-  simp only [moitraDefault, moitra, melt, Scalar.lt_real]
+/-- The docstring of `T_Conductivity_Moitra`: "`k` jumps at `T_g`, with the defaults from 1.632 to
+1.965 W/m/K". The first is the limit from the glass side, the second the value at `T_g`. The rise of
+the default heat capacity outweighs the drop of the diffusivity. -/
+theorem moitraLaw_jump :
+    (∃ L ∈ Ioo (1.6315 : ℝ) 1.6325, Tendsto moitraLaw (𝓝[<] (1000 : ℝ)) (𝓝 L)) ∧
+      moitraLaw (1000 : ℝ) ∈ Ioo 1.9645 1.9655 := by
+  constructor
+  · refine ⟨3000 * (2020 - 133 / 1000 * 1000 + 4540000 / (1000 * 1000) - 21100 / √1000) *
+      glass (598 / 100000000) (923 / 10000000000000) 1000, ?_, ?_⟩
+    · obtain ⟨h1, h2⟩ := rpow_1000_bounds
+      have s1 : (31.622 : ℝ) < √1000 := Real.lt_sqrt_of_sq_lt (by norm_num)
+      have s2 : √1000 < (31.623 : ℝ) := (Real.sqrt_lt' (by norm_num)).2 (by norm_num)
+      have q1 : (667.23 : ℝ) < 21100 / √1000 := by rw [lt_div_iff₀ (by linarith)]; linarith
+      have q2 : 21100 / √1000 < (667.26 : ℝ) := by rw [div_lt_iff₀ (by linarith)]; linarith
+      simp only [glass, Scalar.rpow_real]
+      set x := (1000 : ℝ) ^ (-(41 / 100) : ℝ)
+      set y := 21100 / √1000
+      constructor <;> nlinarith
+    · have hc : ContinuousAt (fun T : ℝ =>
+          2020 - 133 / 1000 * T + 4540000 / (T * T) - 21100 / √T) 1000 := by
+        fun_prop (disch := positivity)
+      have h := ((continuousAt_const (y := (3000 : ℝ))).mul hc).mul
+        (glass_continuousAt (598 / 100000000) (923 / 10000000000000)
+          (by norm_num : (0 : ℝ) < 1000))
+      refine (h.tendsto.mono_left (nhdsWithin_le_nhds (s := Iio 1000))).congr' ?_
+      filter_upwards [self_mem_nhdsWithin] with T hT
+      have hT : T < 1000 := hT
+      simp only [moitraLaw, moitraDefault, moitra, HeatCapacity.Moitra.cp,
+        HeatCapacity.Moitra.glass, HeatCapacity.moitraDefault, Scalar.lt_real, hT, decide_true,
+        ite_true, Scalar.sqrt_real, Pi.mul_apply]
+      ring
+  · simp only [moitraLaw, moitraDefault, moitra, melt, HeatCapacity.Moitra.cp,
+      HeatCapacity.Moitra.melt, HeatCapacity.moitraDefault, Scalar.lt_real]
+    norm_num
+
+/-- The docstring of `T_Conductivity_Moitra`: "at 1473 K it gives `k ≈ 2.6` W/m/K", for the law with
+its default density and heat capacity. -/
+theorem moitra_default_extrapolated : moitraLaw (1473 : ℝ) ∈ Ioo 2.595 2.605 := by
+  simp only [moitraLaw, moitraDefault, moitra, melt, HeatCapacity.Moitra.cp,
+    HeatCapacity.Moitra.melt, HeatCapacity.moitraDefault, Scalar.lt_real]
   norm_num
 
 /-- `smooth_step` is the documented `H`, although it is computed from decaying exponentials. -/
@@ -782,6 +837,7 @@ def entries : List Registry.Entry := [
   { thm := ``tp_strictMono_pressure, id := "conductivity-tp-increasing-pressure" },
   { thm := ``moitra_default_pos, id := "conductivity-moitra-positive" },
   { thm := ``moitra_default_jump, id := "conductivity-moitra-jump" },
+  { thm := ``moitraLaw_jump, id := "conductivity-moitra-default-jump" },
   { thm := ``moitra_default_extrapolated, id := "conductivity-moitra-extrapolated" },
   { thm := ``moitraSmoothed_formula, id := "conductivity-smoothed-formula" },
   { thm := ``moitraSmoothed_continuousOn, id := "conductivity-smoothed-continuous" },

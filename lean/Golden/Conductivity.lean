@@ -43,6 +43,10 @@ def conductivityCSV : String :=
       for (ρ, cp) in [(3000.0, 1050.0), (2500.0, 1400.0)] do
         for T in temperatures do
           rows := rows ++ [[law, set, 0.0, T, ρ, cp, k ρ cp T]]
+    -- set 3 of the laws 4 and 5: the density and heat-capacity laws are the defaults too
+    for T in temperatures do
+      rows := rows ++ [[4.0, 3.0, 0.0, T, 0.0, 0.0, moitraLaw T],
+        [5.0, 3.0, 0.0, T, 0.0, 0.0, moitraSmoothedLaw T]]
     -- law 6, `IAPWS_H2O_Conductivity` at `T` with the density `u`
     let l0 : Fin 5 → Float := ![3e-3, 1e-2, 5e-3, -2e-3, 5e-4]
     let l1 : Fin 5 → Fin 6 → Float := fun i j => 0.1 * i.val.toFloat - 0.01 * j.val.toFloat

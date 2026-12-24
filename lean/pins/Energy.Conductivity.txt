@@ -1,3 +1,13 @@
+### src/Density/Density.jl => Whittington, moitraSmoothed, ValidScales
+function check_positive(p, names::Vararg{Symbol})
+    for name in names
+        v = getfield(p, name)
+        0 < NumValue(v) < Inf ||
+            throw(ArgumentError("$(nameof(typeof(p))) requires $name > 0; got $name = $(UnitValue(v))"))
+    end
+    return nothing
+end
+
 ### src/Energy/Conductivity.jl => whittington, whittingtonDefault
 @with_kw_noshow struct T_Conductivity_Whittington{T, U1, U2, U3, U4, U5, U6, U7, U8, U9} <:
     AbstractConductivity{T}
@@ -28,7 +38,7 @@ function (s::T_Conductivity_Whittington)(; T, kwargs...)
     Tc = precision_of(T)
     @unpack_like T Tc a0, a1, b0, b1, c0, c1, molmass, Tcutoff, rho, d, e, f, g = s
 
-    if T ≤ Tcutoff
+    if _plain(T) ≤ Tcutoff
         return (a0 + b0 * T - c0 / T^2) / molmass * (d / T - e) * rho
     else
         return (a1 + b1 * T - c1 / T^2) / molmass * (f - g * T) * rho
@@ -44,7 +54,7 @@ function (s::T_Conductivity_Whittington)(T::AbstractArray; kwargs...)
     # `map` lets the output element type follow the computation, so both the unitless
     # and the dimensional (Quantity array) paths return a correctly-typed array.
     return map(T) do Ti
-        if Ti <= Tcutoff
+        if _plain(Ti) <= Tcutoff
             a, b, c = a0, b0, c0
             κ = d / Ti - e
         else
@@ -171,7 +181,7 @@ end
 function (s::TP_Conductivity)(
         P::AbstractArray, T::AbstractArray; kwargs...
     )
-    Tc = precision_of(T)
+    Tc = precision_of((; P = zero(eltype(P)), T = zero(eltype(T))))
     @unpack_like zero(eltype(T)) Tc a, b, c, d = s   # an array of Quantities is not itself a Quantity
 
     size(T) == size(P) || error("Size of P and T arrays should be the same; got size(P) = $(size(P)), size(T) = $(size(T))")
@@ -185,7 +195,7 @@ function (s::TP_Conductivity)(
     end
 end
 
-### src/Energy/Conductivity.jl => moitra, moitraDefault, glass, melt
+### src/Energy/Conductivity.jl => moitra, moitraDefault, glass, melt, moitraLaw
 @with_kw_noshow struct T_Conductivity_Moitra{T, U1, U2, U3, U4, S1 <: AbstractDensity, S2 <: AbstractHeatCapacity} <: AbstractConductivity{T}
     ρ::S1 = ConstantDensity(ρ = 3000.0kg / m^3)
     Cp::S2 = T_HeatCapacity_Moitra()
@@ -196,15 +206,16 @@ end
     Tg::GeoUnit{T, U4} = 1000.0K                           # glass transition temperature
 end
 
-### src/Energy/Conductivity.jl => moitra, moitraDefault, glass, melt
+### src/Energy/Conductivity.jl => moitra, moitraDefault, glass, melt, moitraLaw
 function (s::T_Conductivity_Moitra)(; T, kwargs...)
     Tc = precision_of(T)
     @unpack_like T Tc a0, b0, a1, b1, Tg = s
+    # Compared like in `T_HeatCapacity_Moitra`, so that a dual number at Tg takes the same branch in both
     α = T < Tg ? a0 * T^(-41 // 100) + b0 * T : a1 + b1 * T
     return compute_density(s.ρ, (; T, kwargs...)) * compute_heatcapacity(s.Cp, (; T, kwargs...)) * α
 end
 
-### src/Energy/Conductivity.jl => moitraSmoothed
+### src/Energy/Conductivity.jl => moitraSmoothed, moitraSmoothedLaw
 @with_kw_noshow struct T_Conductivity_Moitra_smoothed{T, U1, U2, U3, U4, S1 <: AbstractDensity, S2 <: AbstractHeatCapacity} <: AbstractConductivity{T}
     ρ::S1 = ConstantDensity(ρ = 3000.0kg / m^3)
     Cp::S2 = T_HeatCapacity_Moitra_smoothed()
@@ -228,7 +239,7 @@ end
     return (θ > 0 ? one(e) : e) / (1 + e)
 end
 
-### src/Energy/Conductivity.jl => moitraSmoothed, glass, melt
+### src/Energy/Conductivity.jl => moitraSmoothed, glass, melt, moitraSmoothedLaw
 function (s::T_Conductivity_Moitra_smoothed)(; T, kwargs...)
     Tc = precision_of(T)
     @unpack_like T Tc a0, b0, a1, b1, Tg, ΔTg = s
@@ -282,7 +293,7 @@ end
 ### src/Energy/Conductivity.jl => gasMixture
 function (s::GasMixture_Conductivity)(; X_co2 = 0, kwargs...)
     kw, kc = compute_conductivity(s.kh2o, kwargs), compute_conductivity(s.kco2, kwargs)
-    0 <= X_co2 <= 1 || return kw * precision_of(kw)(NaN)
+    0 <= _plain(X_co2) <= 1 || return kw * precision_of(kw)(NaN)
     Xw = 1 - X_co2
     return (Xw * kw + X_co2 * kc + kw * kc / (Xw * kc + X_co2 * kw)) / 2
 end
@@ -290,7 +301,7 @@ end
 ### src/Energy/Conductivity.jl => maxwell
 function (s::Maxwell_Conductivity)(; ϕ_gas = 0, kwargs...)
     k0 = compute_conductivity(s.kmatrix, kwargs)
-    0 <= ϕ_gas <= 1 || return k0 * precision_of(k0)(NaN)
+    0 <= _plain(ϕ_gas) <= 1 || return k0 * precision_of(k0)(NaN)
     iszero(ϕ_gas) && return k0
     kg = compute_conductivity(s.kgas, kwargs)
     a = (1 - ϕ_gas) * (2 * k0 + kg)

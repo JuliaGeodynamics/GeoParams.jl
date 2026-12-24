@@ -35,6 +35,8 @@ include("lean_golden/common.jl")
     function setup((; law, set, P, T, u, v))
         if law <= 3
             return crust[Int(law)][Int(set)], (; P, T), MPa
+        elseif law in (4, 5) && set == 3   # the default density and heat capacity
+            return (law == 4 ? T_Conductivity_Moitra() : T_Conductivity_Moitra_smoothed()), (; T), Pa
         elseif law == 4
             params = set == 1 ? (;) : other
             return T_Conductivity_Moitra(; sublaws(u, v)..., params...), (; T), Pa
