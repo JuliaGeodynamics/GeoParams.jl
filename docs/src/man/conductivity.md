@@ -13,6 +13,7 @@ GeoParams.MaterialParameters.Conductivity.T_Conductivity_Moitra_smoothed
 GeoParams.MaterialParameters.Conductivity.IAPWS_H2O_Conductivity
 GeoParams.MaterialParameters.Conductivity.GasMixture_Conductivity
 GeoParams.MaterialParameters.Conductivity.Maxwell_Conductivity
+GeoParams.MaterialParameters.Conductivity.Hydrothermal_Conductivity
 ```
 ## Conductivity of magma
 [`T_Conductivity_Moitra`](@ref GeoParams.MaterialParameters.Conductivity.T_Conductivity_Moitra) computes ``k = \rho c_p \alpha`` from the measured diffusivity of glass and melt, so it jumps at
@@ -69,6 +70,30 @@ for T in (900.0, 1200.0)
     lines!(ax, ϕ_gas, [compute_conductivity(k, (; P = 5.0e7, T, ϕ_gas = g)) for g in ϕ_gas]; label = "T = $(round(Int, T)) K")
 end
 axislegend(ax; position = :rt)
+fig
+```
+
+## Hydrothermal circulation
+Hydrothermal circulation cools the permeable crust above a shallow magma body much faster than conduction does.
+[`Hydrothermal_Conductivity`](@ref GeoParams.MaterialParameters.Conductivity.Hydrothermal_Conductivity) mimics this by multiplying the conductivity of the rock by a
+Nusselt number that depends on temperature and depth. The left panel shows it along a geotherm of 30 °C/km, where the default and Cao et al. (2019) coincide, the right panel at 2 km depth.
+```@example k_hydrothermal
+using GeoParams, CairoMakie
+laws = (
+    "default" => Hydrothermal_Conductivity(),
+    "Cao et al. (2019), Nu0 = 8" => Hydrothermal_Conductivity(T_low = 623.15K, T_high = 623.15K),
+    "constant Nu = 8 to 6 km, 600 °C" => Hydrothermal_Conductivity(T_low = 873.15K, T_high = 873.15K, Z_h = 6km, decay = false),
+)
+z = range(0, 1.2e4, 601)
+T = range(273.15, 1073.15, 801)
+fig = Figure(size = (1000, 450))
+ax1 = Axis(fig[1, 1]; xlabel = "conductivity k (W/m/K)", ylabel = "depth z (km)", yreversed = true, title = "geotherm of 30 °C/km")
+ax2 = Axis(fig[1, 2]; xlabel = "temperature T (°C)", ylabel = "conductivity k (W/m/K)", title = "z = 2 km")
+for (name, law) in laws
+    lines!(ax1, [compute_conductivity(law, (; T = 273.15 + 0.03 * zi, z = zi)) for zi in z], z ./ 1.0e3; label = name)
+    lines!(ax2, T .- 273.15, [compute_conductivity(law, (; T = Ti, z = 2.0e3)) for Ti in T]; label = name)
+end
+axislegend(ax1; position = :rb)
 fig
 ```
 

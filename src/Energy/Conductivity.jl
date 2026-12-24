@@ -27,6 +27,7 @@ export compute_conductivity, # calculation routines
     IAPWS_H2O_Conductivity, # H2O, IAPWS 2011
     GasMixture_Conductivity, # H2O-CO2 gas mixture
     Maxwell_Conductivity, # matrix with gas bubbles
+    Hydrothermal_Conductivity, # enhanced by hydrothermal circulation
     Set_TP_Conductivity                         # Routine to set pre-defined parameters
 
 include("../Computations.jl")
@@ -715,6 +716,89 @@ function show(io::IO, g::Maxwell_Conductivity)
     return print(io, "Maxwell conductivity of a bubbly magma: kmatrix=$(g.kmatrix); kgas=$(g.kgas)")
 end
 
+# Conductivity enhanced by hydrothermal circulation ----
+"""
+    Hydrothermal_Conductivity(; krock=ConstantConductivity(), Nu0=8, T_low=673.15K, T_high=873.15K, Z_h=8.66km, decay=true)
+
+Effective thermal conductivity of permeable crust that is cooled by hydrothermal circulation: the conductivity of
+the rock `krock` (any conductivity law) multiplied by a Nusselt number that depends on temperature and depth,
+```math
+    k = Nu\\, k_{rock}, \\qquad Nu = 1 + (Nu_z(z) - 1)\\, f(T)
+```
+The Nusselt number ``Nu_z`` of permeable rock is ``Nu_0`` at the surface and 1 below the penetration depth ``Z_h``:
+```math
+    Nu_z = Nu_0^{\\,1 - z/Z_h} \\;\\; (\\texttt{decay = true}), \\qquad Nu_z = Nu_0 \\;\\; (\\texttt{decay = false}) \\qquad \\textrm{for } 0 \\le z < Z_h
+```
+Permeability closes across the brittle-ductile transition, which is described by a smooth ramp from 1 at `T_low` to
+0 at `T_high`:
+```math
+    f = 1 - x^2 (3 - 2x), \\qquad x = \\min\\left(\\max\\left(\\frac{T - T_{low}}{T_{high} - T_{low}}, 0\\right), 1\\right)
+```
+With `T_low = T_high` it is a sharp cutoff, which can hamper the convergence of nonlinear solvers.
+
+The temperature `T` and the depth `z` have to be passed at runtime. `z` is the depth below the surface, positive
+downwards, as in [`ExpDepthDependentRadioactiveHeat`](@ref GeoParams.MaterialParameters.RadioactiveHeat.ExpDepthDependentRadioactiveHeat); points above
+the surface (``z < 0``) are treated as ``z = 0``. `krock` receives all arguments. The parameters can be given in any unit
+(e.g. `Z_h = 6km`, `T_low = 400C`); plain numbers are in K and m.
+
+Published parameterisations are obtained with
+- Cao et al. (2019), continental arcs, `Nu0` of 1 to 9: `decay = true, Z_h = 8.66km, T_low = T_high = 623.15K`
+- the mid-ocean ridge models that follow Phipps Morgan & Chen (1993): `decay = false, Nu0 = 8, Z_h = 6km, T_low = T_high = 873.15K`
+
+The defaults combine the depth decay of Cao et al. (2019) with a transition from 400 to 600 °C. They are not
+calibrated: `Nu0` and the temperature of the transition are poorly known and strongly affect how fast a shallow
+intrusion cools. The law mimics the heat transport only. Models that resolve the flow of the fluids can give a rather
+different thermal structure (Theissen-Krah et al., 2011).
+
+# References
+- Cao, W., Lee, C.-T. A., Yang, J., Zuza, A. V. (2019), Hydrothermal circulation cools continental crust under exhumation, Earth Planet. Sci. Lett. 515, 248-259
+- Phipps Morgan, J., Chen, Y. J. (1993), The genesis of oceanic crust: Magma injection, hydrothermal circulation, and crustal flow, J. Geophys. Res. 98, 6283-6297, https://doi.org/10.1029/92JB02650
+- Theissen-Krah, S., Iyer, K., Rüpke, L. H., Phipps Morgan, J. (2011), Coupled mechanical and hydrothermal modeling of crustal accretion at intermediate to fast spreading ridges, Earth Planet. Sci. Lett. 311, 275-286, https://doi.org/10.1016/j.epsl.2011.09.018
+"""
+struct Hydrothermal_Conductivity{T, U1, U2, U3, S <: AbstractConductivity} <: AbstractConductivity{T}
+    krock::S                   # conductivity of the rock without circulation
+    Nu0::GeoUnit{T, U1}        # Nusselt number at the surface
+    T_low::GeoUnit{T, U2}      # fully permeable below this temperature
+    T_high::GeoUnit{T, U2}     # impermeable above this temperature
+    Z_h::GeoUnit{T, U3}        # penetration depth of the circulation
+    decay::Bool                # Nusselt number decays with depth, or constant above Z_h?
+end
+function Hydrothermal_Conductivity(; krock = ConstantConductivity(), Nu0 = 8.0, T_low = 673.15K, T_high = 873.15K, Z_h = 8.66km, decay = true)
+    # the law is evaluated with plain numbers in SI units, so e.g. `Z_h = 6km` has to be stored in m
+    si(x::Quantity, unit) = GeoUnit(float(uconvert(unit, x)))
+    si(x::Number, unit) = GeoUnit(float(x) * unit)
+    return Hydrothermal_Conductivity(krock, GeoUnit(float(Nu0)), si(T_low, K), si(T_high, K), si(Z_h, m), decay)
+end
+
+function param_info(s::Hydrothermal_Conductivity)
+    return MaterialParamsInfo(; Equation = L"k = Nu\ k_{rock};\ Nu = 1 + (Nu_z(z) - 1) f(T)")
+end
+
+function (s::Hydrothermal_Conductivity)(; T, z, kwargs...)
+    Tc = precision_of((; T, z))
+    @unpack_like T Tc Nu0, T_low, T_high = s
+    @unpack_like z Tc Z_h = s
+    k = compute_conductivity(s.krock, (; T, z, kwargs...))
+
+    # share of the permeability that is left at T
+    f = if T <= T_low
+        one(Tc)
+    elseif T >= T_high
+        zero(Tc)
+    else
+        x = (T - T_low) / (T_high - T_low)
+        1 - x^2 * (3 - 2 * x)
+    end
+    ζ = max(z / Z_h, zero(Tc))
+    Nu_z = ζ >= 1 ? one(Tc) : (s.decay ? Nu0^(1 - ζ) : Nu0 * one(ζ))
+
+    return k * (1 + (Nu_z - 1) * f)
+end
+
+function show(io::IO, g::Hydrothermal_Conductivity)
+    return print(io, "Conductivity enhanced by hydrothermal circulation: Nu0=$(Value(g.Nu0)), T_low=$(UnitValue(g.T_low)), T_high=$(UnitValue(g.T_high)), Z_h=$(UnitValue(g.Z_h)), decay=$(g.decay); krock=$(g.krock)")
+end
+
 # add methods programmatically
 for myType in (
         :T_Conductivity_Whittington_parameterised,
@@ -726,6 +810,7 @@ for myType in (
         :IAPWS_H2O_Conductivity,
         :GasMixture_Conductivity,
         :Maxwell_Conductivity,
+        :Hydrothermal_Conductivity,
     )
     @eval begin
         (s::$(myType))(args) = s(; args...)
@@ -766,6 +851,7 @@ Currently available:
 - IAPWS\\_H2O_Conductivity
 - GasMixture\\_Conductivity
 - Maxwell\\_Conductivity
+- Hydrothermal\\_Conductivity
 
 # Example
 ```jldoctest
@@ -816,7 +902,7 @@ This assumes that the `PhaseRatio` of every point is specified as an Integer in 
 compute_conductivity!(args::Vararg{Any, N}) where {N} = compute_param!(compute_conductivity, args...)
 
 # extractor methods
-for type in (ConstantConductivity, T_Conductivity_Whittington, T_Conductivity_Whittington_parameterised, TP_Conductivity, T_Conductivity_Moitra, T_Conductivity_Moitra_smoothed, IAPWS_H2O_Conductivity, GasMixture_Conductivity, Maxwell_Conductivity)
+for type in (ConstantConductivity, T_Conductivity_Whittington, T_Conductivity_Whittington_parameterised, TP_Conductivity, T_Conductivity_Moitra, T_Conductivity_Moitra_smoothed, IAPWS_H2O_Conductivity, GasMixture_Conductivity, Maxwell_Conductivity, Hydrothermal_Conductivity)
     @extractors(type, :Conductivity)
 end
 

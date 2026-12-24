@@ -357,6 +357,7 @@ export compute_conductivity,
     IAPWS_H2O_Conductivity,
     GasMixture_Conductivity,
     Maxwell_Conductivity,
+    Hydrothermal_Conductivity,
     Set_TP_Conductivity
 
 using .MaterialParameters.LatentHeat
