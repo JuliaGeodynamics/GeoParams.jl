@@ -80,3 +80,31 @@ settled, add `(ruled: <decision>)` to its `Ruling` field. Do not delete items.
   or a divisor that the constructor checked can become zero and give `NaN`.
 - Ruling: (ruled: A. A result that is not finite is evaluated again in the stored
   precision, and only the result is narrowed.)
+
+## Drucker-Prager: does `compute_εII(p, λdot, τII, args)` test yielding at its argument `τII`?
+
+- Julia: `src/Plasticity/DruckerPrager.jl`, `compute_εII(p::DruckerPrager, λdot, τII, args)`, and the
+  method of the same form in `src/Plasticity/DruckerPrager_regularised.jl`
+- Reading A: `args` holds the whole state. The yield function is evaluated at `args.τII`, zero if
+  absent, and the positional `τII` is not used for it.
+- Reading B: the positional `τII` is the stress at which yielding is tested, as in
+  `compute_yieldfunction(p, merge(args, (; τII)))`.
+- Modeled: neither
+- Why: for `p = DruckerPrager(; C = 1e6Pa)`, `compute_εII(p, 2.0, 1e8, (; P = 0.0))` returns `0.0`
+  although `τII = 1e8` is far above yield; with `(; P = 0.0, τII = 1e8)` it returns `1.0`. The form
+  `compute_εII(p, args)` passes both and is not affected. B changes the first result to `1.0`; a
+  third remedy is to throw when `args` has no `τII`.
+- Ruling: open
+
+## Drucker-Prager: does the in-place yield function apply `perturbation_C`?
+
+- Julia: `compute_yieldfunction!(F, s; P, τII, Pf, EII, kwargs...)` of `DruckerPrager` and
+  `DruckerPrager_regularised`
+- Reading A: the perturbation of the cohesion is honored, as in the scalar `compute_yieldfunction`
+  and in the in-place method of `DruckerPragerCap`.
+- Reading B: the in-place method does not support it.
+- Modeled: neither; `yieldFunction` models the scalar method, which applies it.
+- Why: the keyword is accepted through `kwargs...` and ignored. For `DruckerPrager(; C = 1e6Pa)`,
+  `P = 1e6` and `τII = 1e7`, `perturbation_C = 0.0` gives `8.633974596215561e6` in place and `9.5e6`
+  from the scalar method. A changes the first value; B should reject the keyword.
+- Ruling: open

@@ -1,7 +1,8 @@
 module
 
 public import GeoParamsSpec.Scalar
-public import Mathlib.Analysis.SpecialFunctions.Trigonometric.Basic
+public import GeoParamsSpec.Registry
+public import Mathlib.Analysis.SpecialFunctions.Trigonometric.Deriv
 public import Mathlib.LinearAlgebra.Matrix.Notation
 public import Mathlib.LinearAlgebra.Matrix.Trace
 
@@ -11,6 +12,11 @@ public import Mathlib.LinearAlgebra.Matrix.Trace
 Specification of `src/TensorAlgebra/TensorAlgebra.jl`. 2D tensors are in Voigt
 order `(xx, yy, xy)` with plane-strain `zz = -xx - yy`; 3D tensors are in
 Voigt order `(xx, yy, zz, yz, xz, xy)`.
+
+`second_invariant` is documented as "the second invariant √(½ Aᵢⱼ Aᵢⱼ) of a deviatoric tensor `A`",
+given "as an `NTuple` [...] or by its independent components (Voigt order)".
+`rotate_elastic_stress` "applies the Jaumann co-rotation to the elastic stress tensor `τ` (in Voigt
+notation) over a time step `dt`, given the vorticity `ω`".
 -/
 
 @[expose] public section
@@ -122,19 +128,25 @@ open Matrix
 
 variable (xx yy zz yz xz xy : ℝ)
 
-/-- The Voigt-tuple and component forms of the 2D second invariant agree. -/
+/-- "The tensor may be given as an `NTuple` [...] or by its independent components": both 2D forms,
+which the code evaluates with different formulas, agree. -/
 theorem secondInvariantVoigt2_eq : secondInvariantVoigt2 xx yy xy = secondInvariant2 xx yy xy := by
   change Real.sqrt _ = Real.sqrt _
   congr 1; simp only [doubledot2]; ring
 
-/-- The Voigt-tuple and component forms of the 3D second invariant agree. -/
+/-- Both 3D forms of `second_invariant`, as a tuple and as components, agree. -/
 theorem secondInvariantVoigt3_eq :
     secondInvariantVoigt3 xx yy zz yz xz xy = secondInvariant3 xx yy zz yz xz xy := by
   change Real.sqrt _ = Real.sqrt _
   congr 1; simp only [doubledot3]; ring
 
-theorem secondInvariant2_nonneg : 0 ≤ secondInvariant2 xx yy xy := Real.sqrt_nonneg _
+/-- The 2D second invariant is the 3D one in plane strain, `zz = -xx - yy` and `yz = xz = 0`. -/
+theorem secondInvariant2_eq_planar :
+    secondInvariant2 xx yy xy = secondInvariant3 xx yy (-xx - yy) 0 0 xy := by
+  change Real.sqrt _ = Real.sqrt _
+  congr 1; ring
 
+/-- Invariant: the 2D second invariant vanishes only for zero stress. -/
 theorem secondInvariant2_eq_zero :
     secondInvariant2 xx yy xy = 0 ↔ xx = 0 ∧ yy = 0 ∧ xy = 0 := by
   change Real.sqrt _ = 0 ↔ _
@@ -147,6 +159,7 @@ theorem secondInvariant2_eq_zero :
     exact ⟨rfl, rfl, by nlinarith [sq_nonneg xy]⟩
   · rintro ⟨rfl, rfl, rfl⟩; norm_num
 
+/-- Invariant: the 3D second invariant vanishes only for zero stress. -/
 theorem secondInvariant3_eq_zero :
     secondInvariant3 xx yy zz yz xz xy = 0 ↔
       xx = 0 ∧ yy = 0 ∧ zz = 0 ∧ yz = 0 ∧ xz = 0 ∧ xy = 0 := by
@@ -159,43 +172,75 @@ theorem secondInvariant3_eq_zero :
         sq_nonneg xy]
   · rintro ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩; norm_num
 
-/-! Staggered forms reduce to the collocated invariant when the averaged
-components are uniform over the four neighbors. -/
+/-! `second_invariant_staggered` takes some components at the four points around the vertex where
+the others are given. It averages their squares: its square is the mean of the squared collocated
+invariants of the four neighbors. For four equal values it is the collocated invariant. -/
 
-theorem secondInvariantStaggered2_const :
-    secondInvariantStaggered2 xx yy xy xy xy xy = secondInvariant2 xx yy xy := by
-  change Real.sqrt _ = Real.sqrt _
-  congr 1; simp only [averagePow2]; ring
+private theorem secondInvariant2_sq (xx yy xy : ℝ) :
+    secondInvariant2 xx yy xy ^ 2 =
+      (xx * xx + yy * yy + (-xx - yy) * (-xx - yy)) / 2 + xy * xy :=
+  Real.sq_sqrt (by nlinarith [sq_nonneg xx, sq_nonneg yy, sq_nonneg (xx + yy), sq_nonneg xy])
 
-theorem secondInvariantStaggered3_const :
-    secondInvariantStaggered3 xx yy zz (yz, yz, yz, yz) (xz, xz, xz, xz) (xy, xy, xy, xy) =
-      secondInvariant3 xx yy zz yz xz xy := by
-  change Real.sqrt _ = Real.sqrt _
-  congr 1; simp only [averagePow2]; ring
+private theorem secondInvariant3_sq (xx yy zz yz xz xy : ℝ) :
+    secondInvariant3 xx yy zz yz xz xy ^ 2 =
+      (xx * xx + yy * yy + zz * zz) / 2 + xy * xy + yz * yz + xz * xz :=
+  Real.sq_sqrt (by
+    nlinarith [sq_nonneg xx, sq_nonneg yy, sq_nonneg zz, sq_nonneg yz, sq_nonneg xz,
+      sq_nonneg xy])
 
-theorem secondInvariantStaggeredDiag2_const :
-    secondInvariantStaggeredDiag2 (xx, xx, xx, xx) (yy, yy, yy, yy) xy =
-      secondInvariant2 xx yy xy := by
-  change Real.sqrt _ = Real.sqrt _
-  congr 1; simp only [averagePow2]; ring
+/-- A nonnegative root whose radicand is the mean of four squares. -/
+private theorem sqrt_eq_rms {q a b c d : ℝ} (h : q = (a ^ 2 + b ^ 2 + c ^ 2 + d ^ 2) / 4) :
+    Real.sqrt q ^ 2 = (a ^ 2 + b ^ 2 + c ^ 2 + d ^ 2) / 4 := by
+  rw [← h]; exact Real.sq_sqrt (h ▸ by positivity)
 
-theorem secondInvariantStaggeredDiag3_const :
-    secondInvariantStaggeredDiag3 (xx, xx, xx, xx) (yy, yy, yy, yy) (zz, zz, zz, zz) yz xz xy =
-      secondInvariant3 xx yy zz yz xz xy := by
-  change Real.sqrt _ = Real.sqrt _
-  congr 1; simp only [averagePow2]; ring
+/-- 2D, "when its off-diagonal components need to be mapped". -/
+theorem secondInvariantStaggered2_rms (xx yy a b c d : ℝ) :
+    secondInvariantStaggered2 xx yy a b c d ^ 2 =
+      (secondInvariant2 xx yy a ^ 2 + secondInvariant2 xx yy b ^ 2 +
+        secondInvariant2 xx yy c ^ 2 + secondInvariant2 xx yy d ^ 2) / 4 := by
+  refine sqrt_eq_rms ?_
+  simp only [secondInvariant2_sq, averagePow2]; ring
+
+/-- 3D, "when its off-diagonal components need to be mapped". -/
+theorem secondInvariantStaggered3_rms (xx yy zz : ℝ) (yz xz xy : ℝ × ℝ × ℝ × ℝ) :
+    secondInvariantStaggered3 xx yy zz yz xz xy ^ 2 =
+      (secondInvariant3 xx yy zz yz.1 xz.1 xy.1 ^ 2 +
+        secondInvariant3 xx yy zz yz.2.1 xz.2.1 xy.2.1 ^ 2 +
+        secondInvariant3 xx yy zz yz.2.2.1 xz.2.2.1 xy.2.2.1 ^ 2 +
+        secondInvariant3 xx yy zz yz.2.2.2 xz.2.2.2 xy.2.2.2 ^ 2) / 4 := by
+  refine sqrt_eq_rms ?_
+  simp only [secondInvariant3_sq, averagePow2]; ring
+
+/-- 2D, "when its diagonal components need to be mapped". -/
+theorem secondInvariantStaggeredDiag2_rms (xx yy : ℝ × ℝ × ℝ × ℝ) (xy : ℝ) :
+    secondInvariantStaggeredDiag2 xx yy xy ^ 2 =
+      (secondInvariant2 xx.1 yy.1 xy ^ 2 + secondInvariant2 xx.2.1 yy.2.1 xy ^ 2 +
+        secondInvariant2 xx.2.2.1 yy.2.2.1 xy ^ 2 +
+        secondInvariant2 xx.2.2.2 yy.2.2.2 xy ^ 2) / 4 := by
+  refine sqrt_eq_rms ?_
+  simp only [secondInvariant2_sq, averagePow2]; ring
+
+/-- 3D, "when its diagonal components need to be mapped". -/
+theorem secondInvariantStaggeredDiag3_rms (xx yy zz : ℝ × ℝ × ℝ × ℝ) (yz xz xy : ℝ) :
+    secondInvariantStaggeredDiag3 xx yy zz yz xz xy ^ 2 =
+      (secondInvariant3 xx.1 yy.1 zz.1 yz xz xy ^ 2 +
+        secondInvariant3 xx.2.1 yy.2.1 zz.2.1 yz xz xy ^ 2 +
+        secondInvariant3 xx.2.2.1 yy.2.2.1 zz.2.2.1 yz xz xy ^ 2 +
+        secondInvariant3 xx.2.2.2 yy.2.2.2 zz.2.2.2 yz xz xy ^ 2) / 4 := by
+  refine sqrt_eq_rms ?_
+  simp only [secondInvariant3_sq, averagePow2]; ring
 
 /-! ### 2D rotation -/
 
 variable {xx yy xy} {s c : ℝ}
 
-theorem tensorRotation_trace (h : s * s + c * c = 1) :
+private theorem tensorRotation_trace (h : s * s + c * c = 1) :
     (tensorRotation xx yy xy s c).1 + (tensorRotation xx yy xy s c).2.1 = xx + yy := by
   simp only [tensorRotation]
   linear_combination (xx + yy) * h
 
 /-- `tensor_rotation` preserves the second invariant. -/
-theorem tensorRotation_secondInvariant (h : s * s + c * c = 1) :
+private theorem tensorRotation_secondInvariant (h : s * s + c * c = 1) :
     secondInvariant2 (tensorRotation xx yy xy s c).1 (tensorRotation xx yy xy s c).2.1
       (tensorRotation xx yy xy s c).2.2 = secondInvariant2 xx yy xy := by
   change Real.sqrt _ = Real.sqrt _
@@ -204,7 +249,26 @@ theorem tensorRotation_secondInvariant (h : s * s + c * c = 1) :
   linear_combination
     ((xx * xx + yy * yy + (-xx - yy) * (-xx - yy)) / 2 + xy * xy) * (s * s + c * c + 1) * h
 
-/-- `rotate_elastic_stress2D` preserves the second invariant. -/
+/-- "Bi-dimensional rotation of the elastic stress [...] and ω = 1/2(duy/dx - dux/dy)": the result
+is `R τ Rᵀ` with `R` the counterclockwise rotation by the angle `ω dt`. -/
+theorem rotateElasticStress2D_eq_congr (ω xx yy xy dt : ℝ) :
+    let r := rotateElasticStress2D ω xx yy xy dt
+    let R := !![Real.cos (ω * dt), -Real.sin (ω * dt); Real.sin (ω * dt), Real.cos (ω * dt)]
+    !![r.1, r.2.2; r.2.2, r.2.1] = R * !![xx, xy; xy, yy] * Rᵀ := by
+  ext i j
+  fin_cases i <;> fin_cases j <;>
+    simp [rotateElasticStress2D, tensorRotation, Matrix.mul_apply, Fin.sum_univ_two] <;> ring
+
+/-- Invariant: a rotation preserves the sum of the diagonal components, so that in plane strain
+`zz = -xx - yy` does not change either. -/
+theorem rotateElasticStress2D_trace (ω xx yy xy dt : ℝ) :
+    let r := rotateElasticStress2D ω xx yy xy dt
+    r.1 + r.2.1 = xx + yy := by
+  have h : Real.sin (ω * dt) * Real.sin (ω * dt) + Real.cos (ω * dt) * Real.cos (ω * dt) = 1 := by
+    nlinarith [Real.sin_sq_add_cos_sq (ω * dt)]
+  exact tensorRotation_trace h
+
+/-- Invariant: a rotation preserves the second invariant. -/
 theorem rotateElasticStress2D_secondInvariant (ω dt : ℝ) :
     let r := rotateElasticStress2D ω xx yy xy dt
     secondInvariant2 r.1 r.2.1 r.2.2 = secondInvariant2 xx yy xy := by
@@ -216,14 +280,16 @@ theorem rotateElasticStress2D_secondInvariant (ω dt : ℝ) :
 
 /-- Entries of `Rᵀ R` for the Rodrigues matrix, before using `s² + c² = 1`
 or `|n| = 1`. -/
-theorem rodriguesSC_gram (s c n₁ n₂ n₃ : ℝ) (i j : Fin 3) :
+private theorem rodriguesSC_gram (s c n₁ n₂ n₃ : ℝ) (i j : Fin 3) :
     ∑ k, rodriguesSC s c n₁ n₂ n₃ k i * rodriguesSC s c n₁ n₂ n₃ k j =
       (if i = j then c * c + s * s * (n₁ * n₁ + n₂ * n₂ + n₃ * n₃) else 0) +
         ![n₁, n₂, n₃] i * ![n₁, n₂, n₃] j *
           (-(s * s) + 2 * c - 2 * c * c + (1 - c) * (1 - c) * (n₁ * n₁ + n₂ * n₂ + n₃ * n₃)) := by
   fin_cases i <;> fin_cases j <;> simp [rodriguesSC, Fin.sum_univ_three] <;> ring
 
-/-- `rodrigues_euler` is orthogonal for a unit axis. -/
+/-- Invariant: the matrix of `rodrigues_euler(θ, n)`, "Euler Rodrigues rotation matrix", is
+orthogonal. `rotate_elastic_stress3D` calls it with `s, c = sincos(θ)` and with the vorticity
+divided by its norm as `n`, for which both hypotheses hold. -/
 theorem rodriguesSC_orthogonal {s c n₁ n₂ n₃ : ℝ} (h : s * s + c * c = 1)
     (hn : n₁ * n₁ + n₂ * n₂ + n₃ * n₃ = 1) :
     (Matrix.of (rodriguesSC s c n₁ n₂ n₃))ᵀ * Matrix.of (rodriguesSC s c n₁ n₂ n₃) = 1 := by
@@ -235,19 +301,24 @@ theorem rodriguesSC_orthogonal {s c n₁ n₂ n₃ : ℝ} (h : s * s + c * c = 1
   have hD : c * c + s * s * 1 = 1 := by linear_combination h
   rw [hK, hD]; simp
 
-theorem mul3_eq (A B : Fin 3 → Fin 3 → ℝ) :
+theorem rodriguesSC_orthogonal_witness :
+    ∃ s c n₁ n₂ n₃ : ℝ, s * s + c * c = 1 ∧ n₁ * n₁ + n₂ * n₂ + n₃ * n₃ = 1 :=
+  ⟨3 / 5, 4 / 5, 0, 3 / 5, 4 / 5, by norm_num, by norm_num⟩
+
+private theorem mul3_eq (A B : Fin 3 → Fin 3 → ℝ) :
     mul3 A B = Matrix.of A * Matrix.of B := by
   funext i j; simp [mul3, Matrix.mul_apply, Fin.sum_univ_three]
 
 /-- An orthogonal congruence preserves `tr(M Mᵀ) = ∑ Mᵢⱼ²`. -/
-theorem trace_congr_orthogonal {R M : Matrix (Fin 3) (Fin 3) ℝ} (hR : Rᵀ * R = 1) :
+private theorem trace_congr_orthogonal {R M : Matrix (Fin 3) (Fin 3) ℝ} (hR : Rᵀ * R = 1) :
     Matrix.trace (R * M * Rᵀ * (R * M * Rᵀ)ᵀ) = Matrix.trace (M * Mᵀ) := by
   have : R * M * Rᵀ * (R * M * Rᵀ)ᵀ = R * (M * Mᵀ) * Rᵀ := by
     simp only [Matrix.transpose_mul, Matrix.transpose_transpose, Matrix.mul_assoc]
     rw [← Matrix.mul_assoc Rᵀ R, hR, Matrix.one_mul]
   rw [this, Matrix.mul_assoc, Matrix.trace_mul_comm, Matrix.mul_assoc, hR, Matrix.mul_one]
 
-/-- `second_invariant` of a symmetric tensor's Voigt form is `√(½ ∑ Mᵢⱼ²)`. -/
+/-- "Computes the second invariant √(½ Aᵢⱼ Aᵢⱼ)": the Voigt form of a symmetric tensor counts each
+shear component twice. -/
 theorem secondInvariantVoigt3_of_symm (M : Matrix (Fin 3) (Fin 3) ℝ) (hM : Mᵀ = M) :
     secondInvariantVoigt3 (M 0 0) (M 1 1) (M 2 2) (M 1 2) (M 0 2) (M 0 1) =
       Real.sqrt (Matrix.trace (M * Mᵀ) / 2) := by
@@ -260,17 +331,22 @@ theorem secondInvariantVoigt3_of_symm (M : Matrix (Fin 3) (Fin 3) ℝ) (hM : M�
     Fin.sum_univ_three, h10, h20, h21]
   ring
 
-/-- `rotate_elastic_stress3D` preserves the second invariant. -/
-theorem rotateElasticStress3D_secondInvariant (ω₁ ω₂ ω₃ xx yy zz yz xz xy dt : ℝ) :
+theorem secondInvariantVoigt3_of_symm_witness : ∃ M : Matrix (Fin 3) (Fin 3) ℝ, Mᵀ = M :=
+  ⟨1, Matrix.transpose_one⟩
+
+/-- "Tri-dimensional rotation of the elastic stress": the result is `R τ Rᵀ` with `R` orthogonal,
+for every vorticity, also zero. -/
+theorem rotateElasticStress3D_eq_congr (ω₁ ω₂ ω₃ xx yy zz yz xz xy dt : ℝ) :
     let r := rotateElasticStress3D ω₁ ω₂ ω₃ xx yy zz yz xz xy dt
-    secondInvariantVoigt3 r.1 r.2.1 r.2.2.1 r.2.2.2.1 r.2.2.2.2.1 r.2.2.2.2.2 =
-      secondInvariantVoigt3 xx yy zz yz xz xy := by
+    ∃ R : Matrix (Fin 3) (Fin 3) ℝ, Rᵀ * R = 1 ∧
+      Matrix.of (voigt2tensor3 r.1 r.2.1 r.2.2.1 r.2.2.2.1 r.2.2.2.2.1 r.2.2.2.2.2) =
+        R * Matrix.of (voigt2tensor3 xx yy zz yz xz xy) * Rᵀ := by
   intro r
   simp only [r, rotateElasticStress3D, Scalar.sqrt_real, Scalar.sin_real, Scalar.cos_real,
     Scalar.isZero_real]
   set w := ω₁ * ω₁ + ω₂ * ω₂ + ω₃ * ω₃ with hw
   split_ifs with h0
-  · rfl
+  · exact ⟨1, by simp, by simp⟩
   have hω : Real.sqrt w ≠ 0 := by simpa using h0
   have hn : (Real.sqrt w)⁻¹ * ω₁ * ((Real.sqrt w)⁻¹ * ω₁) + (Real.sqrt w)⁻¹ * ω₂ *
       ((Real.sqrt w)⁻¹ * ω₂) + (Real.sqrt w)⁻¹ * ω₃ * ((Real.sqrt w)⁻¹ * ω₃) = 1 := by
@@ -284,25 +360,154 @@ theorem rotateElasticStress3D_secondInvariant (ω₁ ω₂ ω₃ xx yy zz yz xz 
     nlinarith [Real.sin_sq_add_cos_sq θ]
   set Rf := rodriguesSC (Real.sin θ) (Real.cos θ) ((Real.sqrt w)⁻¹ * ω₁)
     ((Real.sqrt w)⁻¹ * ω₂) ((Real.sqrt w)⁻¹ * ω₃)
-  set Mf := voigt2tensor3 xx yy zz yz xz xy
-  have hR : (Matrix.of Rf)ᵀ * Matrix.of Rf = 1 := rodriguesSC_orthogonal hsc hn
-  have hM : (Matrix.of Mf)ᵀ = Matrix.of Mf := by
-    ext i j; fin_cases i <;> fin_cases j <;> rfl
+  set Mf := voigt2tensor3 xx yy zz yz xz xy with hMf
+  refine ⟨Matrix.of Rf, rodriguesSC_orthogonal hsc hn, ?_⟩
   have key : mul3 Rf (mul3 Mf (fun i j => Rf j i)) =
       Matrix.of Rf * Matrix.of Mf * (Matrix.of Rf)ᵀ := by
     rw [mul3_eq, mul3_eq, Matrix.mul_assoc]; rfl
+  have hM : (Matrix.of Mf)ᵀ = Matrix.of Mf := by
+    ext i j; fin_cases i <;> fin_cases j <;> rfl
   have hsym : (Matrix.of Rf * Matrix.of Mf * (Matrix.of Rf)ᵀ)ᵀ =
       Matrix.of Rf * Matrix.of Mf * (Matrix.of Rf)ᵀ := by
     simp only [Matrix.transpose_mul, Matrix.transpose_transpose, hM, Matrix.mul_assoc]
-  have lhs := secondInvariantVoigt3_of_symm _ hsym
-  have rhs := secondInvariantVoigt3_of_symm _ hM
-  rw [trace_congr_orthogonal hR] at lhs
   rw [key]
-  exact lhs.trans rhs.symm
+  generalize Matrix.of Rf * Matrix.of Mf * (Matrix.of Rf)ᵀ = N at hsym
+  ext i j
+  have h (i j) : N j i = N i j := congrFun (congrFun hsym i) j
+  fin_cases i <;> fin_cases j <;> simp [voigt2tensor3, h 0 1, h 0 2, h 1 2]
+
+/-- Invariant: `rotate_elastic_stress3D` preserves the sum of the diagonal components. -/
+theorem rotateElasticStress3D_trace (ω₁ ω₂ ω₃ xx yy zz yz xz xy dt : ℝ) :
+    let r := rotateElasticStress3D ω₁ ω₂ ω₃ xx yy zz yz xz xy dt
+    r.1 + r.2.1 + r.2.2.1 = xx + yy + zz := by
+  intro r
+  obtain ⟨R, hR, h⟩ := rotateElasticStress3D_eq_congr ω₁ ω₂ ω₃ xx yy zz yz xz xy dt
+  have ht := congrArg Matrix.trace h
+  rw [Matrix.mul_assoc, Matrix.trace_mul_comm, Matrix.mul_assoc, hR, Matrix.mul_one] at ht
+  simpa [Matrix.trace, Fin.sum_univ_three, voigt2tensor3] using ht
+
+/-- Invariant: `rotate_elastic_stress3D` preserves the second invariant. -/
+theorem rotateElasticStress3D_secondInvariant (ω₁ ω₂ ω₃ xx yy zz yz xz xy dt : ℝ) :
+    let r := rotateElasticStress3D ω₁ ω₂ ω₃ xx yy zz yz xz xy dt
+    secondInvariantVoigt3 r.1 r.2.1 r.2.2.1 r.2.2.2.1 r.2.2.2.2.1 r.2.2.2.2.2 =
+      secondInvariantVoigt3 xx yy zz yz xz xy := by
+  intro r
+  obtain ⟨R, hR, h⟩ := rotateElasticStress3D_eq_congr ω₁ ω₂ ω₃ xx yy zz yz xz xy dt
+  have hM (a b c d e f : ℝ) :
+      (Matrix.of (voigt2tensor3 a b c d e f))ᵀ = Matrix.of (voigt2tensor3 a b c d e f) := by
+    ext i j; fin_cases i <;> fin_cases j <;> rfl
+  have e (a b c d e f : ℝ) := secondInvariantVoigt3_of_symm _ (hM a b c d e f)
+  refine (e ..).trans (Eq.trans ?_ (e ..).symm)
+  rw [h, trace_congr_orthogonal hR]
+
+/-- Rate of an entry of `R M Rᵀ` where `R` is the identity and has the rate `W`. -/
+private theorem hasDerivAt_congr {R : ℝ → Fin 3 → Fin 3 → ℝ} {W : Fin 3 → Fin 3 → ℝ}
+    (hR : ∀ i j, HasDerivAt (fun t => R t i j) (W i j) 0)
+    (h0 : ∀ i j, R 0 i j = if i = j then 1 else 0) (M : Fin 3 → Fin 3 → ℝ) (i j : Fin 3) :
+    HasDerivAt (fun t => mul3 (R t) (mul3 M fun i j => R t j i) i j)
+      (∑ k, (W i k * M k j + M i k * W j k)) 0 := by
+  have h (k l : Fin 3) : HasDerivAt (fun t => R t i k * (M k l * R t j l))
+      (W i k * (M k l * R 0 j l) + R 0 i k * (M k l * W j l)) 0 :=
+    (hR i k).mul ((hR j l).const_mul (M k l))
+  have hs := HasDerivAt.fun_sum (u := Finset.univ) fun k _ =>
+    HasDerivAt.fun_sum (u := Finset.univ) fun l _ => h k l
+  convert hs using 1
+  · funext t; simp only [mul3, Fin.sum_univ_three]; ring
+  · simp only [h0, Finset.sum_add_distrib, mul_ite, mul_one, mul_zero, ite_mul, one_mul, zero_mul,
+      Finset.sum_ite_eq, Finset.sum_ite_irrel, Finset.sum_const_zero, Finset.mem_univ, ite_true]
+
+/-- "Applies the Jaumann co-rotation [...] given the vorticity `ω`", with "ω = [duz/dy - duy/dz,
+dux/dz - duz/dx, duy/dx - dux/dy]": at `dt = 0` the stress changes at the Jaumann rate
+`W τ - τ W`, where `W = ½ (∇u - ∇uᵀ)` has the components `W₃₂ = ω₁ / 2`, `W₁₃ = ω₂ / 2` and
+`W₂₁ = ω₃ / 2`. This fixes the sense, the axis and the speed of the rotation for every
+vorticity. -/
+theorem rotateElasticStress3D_hasDerivAt (ω₁ ω₂ ω₃ xx yy zz yz xz xy : ℝ) :
+    let r := rotateElasticStress3D ω₁ ω₂ ω₃ xx yy zz yz xz xy
+    let W : Matrix (Fin 3) (Fin 3) ℝ :=
+      !![0, -ω₃ / 2, ω₂ / 2; ω₃ / 2, 0, -ω₁ / 2; -ω₂ / 2, ω₁ / 2, 0]
+    let τ := Matrix.of (voigt2tensor3 xx yy zz yz xz xy)
+    let J := W * τ - τ * W
+    HasDerivAt (fun dt => (r dt).1) (J 0 0) 0 ∧ HasDerivAt (fun dt => (r dt).2.1) (J 1 1) 0 ∧
+      HasDerivAt (fun dt => (r dt).2.2.1) (J 2 2) 0 ∧
+      HasDerivAt (fun dt => (r dt).2.2.2.1) (J 1 2) 0 ∧
+      HasDerivAt (fun dt => (r dt).2.2.2.2.1) (J 0 2) 0 ∧
+      HasDerivAt (fun dt => (r dt).2.2.2.2.2) (J 0 1) 0 := by
+  intro r W τ J
+  by_cases h0 : Real.sqrt (ω₁ * ω₁ + ω₂ * ω₂ + ω₃ * ω₃) = 0
+  · have hw := Real.sqrt_eq_zero'.1 h0
+    have h1 : ω₁ = 0 := by nlinarith [mul_self_nonneg ω₁, mul_self_nonneg ω₂, mul_self_nonneg ω₃]
+    have h2 : ω₂ = 0 := by nlinarith [mul_self_nonneg ω₁, mul_self_nonneg ω₂, mul_self_nonneg ω₃]
+    have h3 : ω₃ = 0 := by nlinarith [mul_self_nonneg ω₁, mul_self_nonneg ω₂, mul_self_nonneg ω₃]
+    have hJ : J = 0 := by
+      have hW : W = 0 := by
+        ext i j; fin_cases i <;> fin_cases j <;> simp [W, h1, h2, h3]
+      simp [J, hW]
+    simp only [r, rotateElasticStress3D, Scalar.sqrt_real, Scalar.isZero_real, h0, decide_true,
+      ↓reduceIte, hJ, Matrix.zero_apply]
+    exact ⟨hasDerivAt_const _ _, hasDerivAt_const _ _, hasDerivAt_const _ _, hasDerivAt_const _ _,
+      hasDerivAt_const _ _, hasDerivAt_const _ _⟩
+  · simp only [r, rotateElasticStress3D, Scalar.sqrt_real, Scalar.isZero_real, h0, decide_false,
+      Bool.false_eq_true, ↓reduceIte, Scalar.sin_real, Scalar.cos_real]
+    set w := Real.sqrt (ω₁ * ω₁ + ω₂ * ω₂ + ω₃ * ω₃)
+    have hθ : HasDerivAt (fun t : ℝ => t * w / 2) (w / 2) 0 := by
+      simpa using ((hasDerivAt_id (0 : ℝ)).mul_const w).div_const 2
+    have hsin : HasDerivAt (fun t : ℝ => Real.sin (t * w / 2)) (w / 2) 0 := by
+      simpa using hθ.sin
+    have hcos : HasDerivAt (fun t : ℝ => Real.cos (t * w / 2)) 0 0 := by
+      simpa using hθ.cos
+    have key (i j : Fin 3) := hasDerivAt_congr
+      (R := fun t => rodriguesSC (Real.sin (t * w / 2)) (Real.cos (t * w / 2)) (w⁻¹ * ω₁)
+        (w⁻¹ * ω₂) (w⁻¹ * ω₃)) (W := W)
+      (fun i j => by
+        have h1 (a b c : ℝ) : HasDerivAt (fun t : ℝ => a * Real.sin (t * w / 2) +
+            b * Real.cos (t * w / 2) + c * (1 - Real.cos (t * w / 2))) (a * (w / 2)) 0 := by
+          convert ((hsin.const_mul a).add (hcos.const_mul b)).add
+            ((hcos.const_sub 1).const_mul c) using 1
+          ring
+        have hn (x : ℝ) : w⁻¹ * x * (w / 2) = x / 2 := by field_simp
+        fin_cases i <;> fin_cases j
+        · convert h1 0 1 (w⁻¹ * ω₁ * (w⁻¹ * ω₁)) using 1
+          · funext t; simp [rodriguesSC]; ring
+          · simp [W]
+        · convert h1 (-(w⁻¹ * ω₃)) 0 (w⁻¹ * ω₁ * (w⁻¹ * ω₂)) using 1
+          · funext t; simp [rodriguesSC]; ring
+          · simp [W, neg_mul, hn, neg_div]
+        · convert h1 (w⁻¹ * ω₂) 0 (w⁻¹ * ω₁ * (w⁻¹ * ω₃)) using 1
+          · funext t; simp [rodriguesSC]; ring
+          · simp [W, hn]
+        · convert h1 (w⁻¹ * ω₃) 0 (w⁻¹ * ω₂ * (w⁻¹ * ω₁)) using 1
+          · funext t; simp [rodriguesSC]; ring
+          · simp [W, hn]
+        · convert h1 0 1 (w⁻¹ * ω₂ * (w⁻¹ * ω₂)) using 1
+          · funext t; simp [rodriguesSC]; ring
+          · simp [W]
+        · convert h1 (-(w⁻¹ * ω₁)) 0 (w⁻¹ * ω₂ * (w⁻¹ * ω₃)) using 1
+          · funext t; simp [rodriguesSC]; ring
+          · simp [W, neg_mul, hn, neg_div]
+        · convert h1 (-(w⁻¹ * ω₂)) 0 (w⁻¹ * ω₃ * (w⁻¹ * ω₁)) using 1
+          · funext t; simp [rodriguesSC]; ring
+          · simp [W, neg_mul, hn, neg_div]
+        · convert h1 (w⁻¹ * ω₁) 0 (w⁻¹ * ω₃ * (w⁻¹ * ω₂)) using 1
+          · funext t; simp [rodriguesSC]; ring
+          · simp [W, hn]
+        · convert h1 0 1 (w⁻¹ * ω₃ * (w⁻¹ * ω₃)) using 1
+          · funext t; simp [rodriguesSC]; ring
+          · simp [W])
+      (fun i j => by fin_cases i <;> fin_cases j <;> simp [rodriguesSC])
+      (voigt2tensor3 xx yy zz yz xz xy) i j
+    have hJ (i j : Fin 3) : J i j = ∑ k, (W i k * voigt2tensor3 xx yy zz yz xz xy k j +
+        voigt2tensor3 xx yy zz yz xz xy i k * W j k) := by
+      have hW (k : Fin 3) : W j k = -W k j := by
+        fin_cases j <;> fin_cases k <;> simp [W] <;> ring
+      rw [show J i j = (W * τ) i j - (τ * W) i j from rfl, Matrix.mul_apply, Matrix.mul_apply]
+      simp only [hW, mul_neg, ← sub_eq_add_neg, Finset.sum_sub_distrib]
+      rfl
+    simp only [hJ]
+    exact ⟨key 0 0, key 1 1, key 2 2, key 1 2, key 0 2, key 0 1⟩
 
 set_option linter.flexible false in
 /-- A Rodrigues rotation about `±z` acts on the xy block as `tensor_rotation`. -/
-theorem rodriguesSC_planar {s c n : ℝ} (hn : n * n = 1) (xx yy zz xy : ℝ) :
+private theorem rodriguesSC_planar {s c n : ℝ} (hn : n * n = 1) (xx yy zz xy : ℝ) :
     let Rf := rodriguesSC s c 0 0 n
     let τ := mul3 Rf (mul3 (voigt2tensor3 xx yy zz 0 0 xy) fun i j => Rf j i)
     (τ 0 0, τ 1 1, τ 2 2, τ 1 2, τ 0 2, τ 0 1) =
@@ -312,7 +517,8 @@ theorem rodriguesSC_planar {s c n : ℝ} (hn : n * n = 1) (xx yy zz xy : ℝ) :
     simp [mul3, rodriguesSC, voigt2tensor3, tensorRotation] <;>
     (repeat' constructor) <;> ring
 
-/-- `rotate_elastic_stress3D` with vorticity `(0, 0, 2ω)` agrees with
+/-- The two docstrings define `ω` as half of `duy/dx - dux/dy` in 2D and as all of it in 3D.
+`rotate_elastic_stress3D` with vorticity `(0, 0, 2ω)` agrees with
 `rotate_elastic_stress2D` with vorticity `ω` and leaves `zz` unchanged. -/
 theorem rotateElasticStress3D_planar (ω xx yy zz xy dt : ℝ) :
     rotateElasticStress3D 0 0 (2 * ω) xx yy zz 0 0 xy dt =
@@ -345,6 +551,27 @@ theorem rotateElasticStress3D_planar (ω xx yy zz xy dt : ℝ) :
   rw [hs, hc]
 
 end Real
+
+def entries : List Registry.Entry := [
+  { thm := ``secondInvariantVoigt2_eq, id := "tensoralgebra-invariant-forms-2d" },
+  { thm := ``secondInvariantVoigt3_eq, id := "tensoralgebra-invariant-forms-3d" },
+  { thm := ``secondInvariantVoigt3_of_symm, id := "tensoralgebra-invariant-definition" },
+  { thm := ``secondInvariant2_eq_planar, id := "tensoralgebra-invariant-plane-strain" },
+  { thm := ``secondInvariant2_eq_zero, id := "tensoralgebra-invariant-zero-2d" },
+  { thm := ``secondInvariant3_eq_zero, id := "tensoralgebra-invariant-zero-3d" },
+  { thm := ``secondInvariantStaggered2_rms, id := "tensoralgebra-staggered-shear-2d" },
+  { thm := ``secondInvariantStaggered3_rms, id := "tensoralgebra-staggered-shear-3d" },
+  { thm := ``secondInvariantStaggeredDiag2_rms, id := "tensoralgebra-staggered-diagonal-2d" },
+  { thm := ``secondInvariantStaggeredDiag3_rms, id := "tensoralgebra-staggered-diagonal-3d" },
+  { thm := ``rotateElasticStress2D_eq_congr, id := "tensoralgebra-rotation-2d" },
+  { thm := ``rotateElasticStress2D_trace, id := "tensoralgebra-rotation-2d-trace" },
+  { thm := ``rotateElasticStress2D_secondInvariant, id := "tensoralgebra-rotation-2d-invariant" },
+  { thm := ``rodriguesSC_orthogonal, id := "tensoralgebra-rodrigues-orthogonal" },
+  { thm := ``rotateElasticStress3D_eq_congr, id := "tensoralgebra-rotation-3d" },
+  { thm := ``rotateElasticStress3D_trace, id := "tensoralgebra-rotation-3d-trace" },
+  { thm := ``rotateElasticStress3D_secondInvariant, id := "tensoralgebra-rotation-3d-invariant" },
+  { thm := ``rotateElasticStress3D_hasDerivAt, id := "tensoralgebra-rotation-3d-jaumann" },
+  { thm := ``rotateElasticStress3D_planar, id := "tensoralgebra-rotation-planar" }]
 
 end GeoParamsSpec.TensorAlgebra
 

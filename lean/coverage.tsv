@@ -37,7 +37,7 @@ src/MeltFraction/MeltingParameterization.jl	modeled	MeltFraction; not modeled: M
 src/Permeability/Permeability.jl	excluded: not yet modeled (WP3.8)	
 src/PhaseDiagrams/PhaseDiagrams.jl	excluded: phase diagrams	
 src/Plasticity/DruckerPrager.jl	modeled	Plasticity.DruckerPrager; not modeled: yield function with softening, pressure derivatives, plastic strain-rate invariant
-src/Plasticity/DruckerPragerCap.jl	modeled	Plasticity.DruckerPragerCap; not modeled: yield function, potential (WP3.10)
+src/Plasticity/DruckerPragerCap.jl	modeled	Plasticity.DruckerPragerCap; not modeled: yield function, potential and their derivatives (WP3.10), softening of the angles
 src/Plasticity/DruckerPrager_regularised.jl	excluded: not yet modeled (WP3.10)	
 src/Plasticity/Plasticity.jl	modeled	Plasticity.DruckerPrager
 src/Plotting/Plotting.jl	excluded: plotting	
@@ -51,7 +51,7 @@ src/Solubility/Solubility.jl	excluded: not yet modeled
 src/StrengthEnvelope/StrengthEnvelope.jl	excluded: no constitutive law	one-dimensional profiles built from other laws
 src/StressComputations/StressComputations.jl	excluded: not yet modeled	
 src/Tables.jl	excluded: no constitutive law	
-src/TensorAlgebra/TensorAlgebra.jl	modeled	TensorAlgebra
+src/TensorAlgebra/TensorAlgebra.jl	modeled	TensorAlgebra; not modeled: matrix forms, averaging of staggered stresses
 src/Traits/density.jl	excluded: no constitutive law	
 src/Traits/rheology.jl	excluded: no constitutive law	
 src/Units.jl	modeled	Scaling; not modeled: dimensionalize
