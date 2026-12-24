@@ -5,8 +5,8 @@ export CustomRheology, dεII_dτII, dτII_dεII, compute_εII, compute_τII
 
 A user-defined constitutive law. `strain` and `stress` are functions computing, respectively, the
 deviatoric strain rate from stress and the deviatoric stress from strain rate; each is called as
-`f(a::CustomRheology, x; kwargs...)`. `args` is a `NamedTuple` of parameters accessible to those
-functions as `a.args`.
+`f(a::CustomRheology, x; kwargs...)`, or as `f(a, x)` if it accepts no keyword arguments.
+`args` is a `NamedTuple` of parameters accessible to those functions as `a.args`.
 """
 struct CustomRheology{F1, F2, T} <: AbstractConstitutiveLaw{Float64}
     strain::F1 # function to compute strain rate
@@ -14,13 +14,18 @@ struct CustomRheology{F1, F2, T} <: AbstractConstitutiveLaw{Float64}
     args::T    # NamedTuple of parameters
 
     function CustomRheology(strain::F1, stress::F2, args::T) where {F1, F2, T}
-        f_strain = has_kwargs(strain) ? strain : (a, τII; kwargs...) -> a.strain(a, τII)
-        f_stress = has_kwargs(stress) ? stress : (a, εII; kwargs...) -> a.stress(a, εII)
+        f_strain = has_kwargs(strain) ? strain : (a, τII; kwargs...) -> strain(a, τII)
+        f_stress = has_kwargs(stress) ? stress : (a, εII; kwargs...) -> stress(a, εII)
         return new{typeof(f_strain), typeof(f_stress), T}(f_strain, f_stress, args)
     end
 end
 
-has_kwargs(f) = first(methods(f)).nkw == 0
+# Whether `f(a::CustomRheology, x)` accepts keyword arguments. An `f` without a matching method counts
+# as accepting them, so that it is called unwrapped and no keyword is dropped silently.
+function has_kwargs(f)
+    ms = methods(f, Tuple{CustomRheology, Any})
+    return isempty(ms) || any(m -> !isempty(Base.kwarg_decl(m)), ms)
+end
 
 @inline compute_εII(a::CustomRheology, τII, args) = a.strain(a, τII; args...)
 @inline compute_τII(a::CustomRheology, εII, args) = a.stress(a, εII; args...)
