@@ -84,8 +84,9 @@ import ForwardDiff
         compute_conductivity!(K, MatParam, Phases, (; T, z))
         @test K ≈ [24.0, 3.0, k(law, 700.0, 3.0e3)]
         args = (; T = 700.0, z = 3.0e3)
-        compute_conductivity(MatParam, 1, args)
-        @test (@allocated compute_conductivity(MatParam, 1, args)) == 0
+        allocated(MatParam, args) = @allocated compute_conductivity(MatParam, 1, args)      # in a function: Julia 1.10 boxes the result at top level
+        allocated(MatParam, args)
+        @test allocated(MatParam, args) == 0
     end
 
     @test param_info(law) isa MaterialParamsInfo
