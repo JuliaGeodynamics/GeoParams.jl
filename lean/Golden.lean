@@ -9,13 +9,6 @@ Each CSV row is self-contained: parameters, inputs, outputs.
 
 open GeoParamsSpec
 
-/-- Exact IEEE-754 bits as hex; decimal printing of `Float` rounds. -/
-def fmt (x : Float) : String := "0x" ++ String.ofList (Nat.toDigits 16 x.toBits.toNat)
-
-def csv (header : List String) (rows : List (List Float)) : String :=
-  String.intercalate "\n" (String.intercalate "," header :: rows.map fun r =>
-    String.intercalate "," (r.map fmt)) ++ "\n"
-
 /-- `CorrectionFactor(apparatus)` in `src/CreepLaw/CreepLaw.jl`; codes match
 `AxialCompression = 1`, `SimpleShear = 2`, `Invariant = 3`. -/
 def correction : Float → Float × Float
