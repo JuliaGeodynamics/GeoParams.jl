@@ -158,7 +158,7 @@ end
 
     ε = @pow A * (TauII * FT)^n * f^r * exp(-(E + P * V) / (R * T)) / FE
 
-    return ε
+    return result_in_unit(a, ε, s^-1)
 end
 
 function compute_εII!(
@@ -213,13 +213,15 @@ end
     @unpack_units Tc n, r, A, E, V, R = a
     FT, FE = convert_precision(Tc, a.FT), convert_precision(Tc, a.FE)
 
-    return @pow (FT * TauII)^(n - 1) *
+    dε = @pow (FT * TauII)^(n - 1) *
         f^r *
         A *
         FT *
         n *
         exp(-(E + P * V) / (R * T)) *
         inv(FE)
+
+    return result_in_unit(a, dε, Pa^-1 * s^-1)
 end
 
 """
@@ -261,7 +263,9 @@ end
     FT, FE = convert_precision(Tc, a.FT), convert_precision(Tc, a.FE)
     _n = inv(n)
 
-    return @pow A^-_n * f^(-r * _n) * (EpsII * FE)^_n * exp((E + P * V) / (n * R * T)) / FT
+    τ = @pow A^-_n * f^(-r * _n) * (EpsII * FE)^_n * exp((E + P * V) / (n * R * T)) / FT
+
+    return result_in_unit(a, τ, Pa)
 end
 
 """
@@ -329,9 +333,11 @@ end
     FT, FE = convert_precision(Tc, a.FT), convert_precision(Tc, a.FE)
     _n = inv(n)
 
-    return @pow (
+    dτ = @pow (
         FE * A^-_n * f^(-r * _n) * (EpsII * FE)^(_n - 1) * exp((E + P * V) / (R * T * n))
     ) / (FT * n)
+
+    return result_in_unit(a, dτ, Pa * s)
 end
 
 # Print info
