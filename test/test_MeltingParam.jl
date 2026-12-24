@@ -585,6 +585,17 @@ using LaTeXStrings
         @test compute_dϕdT(vm; index = 3) == 0.0
     end
 
+    @testset "volatile-dependent laws stay in [0, 1]" begin
+        for p in (MeltingParam_Volatile(), MeltingParam_MaficVolatile()), F in (Float32, Float64)
+            grid = Iterators.product(500:50:1700, 0:100:1000, 0:0.5:8, 0:0.25:1) # K, MPa, wt%, wt%
+            outside = filter(collect(grid)) do (T, P, H2O, CO2)
+                ϕ = p(; T = F(T), P = F(1.0e6 * P), mH2O = F(H2O / 100), mCO2 = F(CO2 / 100))
+                !(0 <= ϕ <= 1)
+            end
+            @test isempty(outside)
+        end
+    end
+
     @testset "MeltingParam_Volatile" begin
         p = MeltingParam_Volatile()
         @test isbits(p)
@@ -606,6 +617,21 @@ using LaTeXStrings
         args = (; T = 1100.0, P = 2.0e8, mH2O = 0.04, mCO2 = 0.0)
         @test compute_meltfraction(p, args) == ϕ_wet
         @test p(args) == ϕ_wet
+
+        # the fitted crystal fraction leaves [0, 1] here: 1.038 on the cold tail, and an amplitude
+        # a < 0 that would give -0.0084 for CO2-rich, water-rich compositions at low pressure
+        for F in (Float32, Float64)
+            solid = (; T = F(700), P = F(4.0e8), mH2O = F(0.015))
+            @test compute_meltfraction(p, solid) === F(0)
+            @test compute_dϕdT(p, solid) == 0
+            liquid = (; T = F(600), P = F(0), mH2O = F(0.08), mCO2 = F(0.01))
+            @test compute_meltfraction(p, liquid) === F(1)
+            @test compute_dϕdT(p, liquid) == 0
+        end
+        @test p(; T = 1323.0, P = 0.0, mH2O = 0.08, mCO2 = 0.01) == 1
+
+        # a cold-end crystal fraction 2a < 1 leaves the melt fraction at 1 - 2a
+        @test p(; T = 600.0, P = 2.0e8, mH2O = 0.04) ≈ 0.17168 rtol = 1.0e-12
 
         # dϕ/dT by ForwardDiff vs central finite difference
         d = compute_dϕdT(p; T = 1100.0, P = 2.0e8, mH2O = 0.04, mCO2 = 0.0)

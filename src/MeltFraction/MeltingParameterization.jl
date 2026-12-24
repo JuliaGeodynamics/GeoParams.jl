@@ -845,16 +845,24 @@ water and CO2 contents and pressure:
 ```
 with ``T_C = (T - T_0)/T_{ref}`` (numerically °C) and each of ``a, b, c`` a
 quadratic polynomial in ``x = 100\\,m_{H_2O}``, ``y = 100\\,m_{CO_2}`` (dissolved
-mass fractions, in wt%) and ``z = P/P_{ref}`` (numerically MPa). Dissolved water
-depresses the liquidus, so more water shifts the curve to lower temperature. The
-returned quantity is the **melt fraction** ``\\phi``; the exsolved-gas fraction
-``\\varepsilon_g`` is a solver state and is not subtracted here.
+mass fractions, in wt%) and ``z = P/P_{ref}`` (numerically MPa). ``\\varepsilon_x``
+is confined to ``[0, 1]``. The returned quantity is the **melt fraction**
+``\\phi``; the exsolved-gas fraction ``\\varepsilon_g`` is a solver state and is not
+subtracted here.
+
+Dissolved water lowers the center `c` of the curve only up to about 4 wt% at 0 MPa,
+4.9 wt% at 200 MPa and 5.8 wt% at 400 MPa (without CO2); more water raises `c` again.
 
 The fit is calibrated only over crystal fractions from 0 up to ~0.5-0.6 (the
-"eruptible" range these box models track); `2a` is the crystal fraction at the
-cold end of the fit and is bounded to `[0.5, 1]` by construction, so `ϕ` has a
-positive floor `1 - 2a` rather than reaching 0 — this is intentional, not a
-missing clamp.
+"eruptible" range these box models track). `2a` is the crystal fraction at the
+cold end of the fit and is not bounded: without CO2 it ranges from 0.07 to 1.04
+over 0-1000 MPa and 0-8 wt% H2O. Where `2a < 1`, ``\\phi`` levels off at `1 - 2a`
+on cooling instead of reaching 0; where `2a > 1`, the bound sets ``\\phi = 0`` on
+the cold tail. Near 1 wt% CO2 and 8 wt% H2O at 0 MPa `a` is slightly negative, and
+the bound sets ``\\phi = 1``. `compute_dϕdT` is 0 where a bound applies.
+
+The coefficients are those of the cited reference, and the fit holds only over the
+pressures and H2O and CO2 contents of its calibration; no warning is raised outside them.
 
 The dimensionless polynomial coefficients are stored as plain `NTuple`s; only the
 reference scales `T0`, `Tref`, `Pref` are `GeoUnit`s, so the parameterisation
@@ -920,7 +928,8 @@ end
     b = _volatile_poly(convert_precision(Tc, p.b_coeffs), x, y, z)
     c = _volatile_poly(convert_precision(Tc, p.c_coeffs), x, y, z)
     εx = a * erfc(b * (TC - c))
-    return 1 - εx
+    # The amplitude 2a of the fit ranges beyond [0, 1], so the crystal fraction needs both bounds.
+    return 1 - clamp(εx, zero(εx), oneunit(εx))
 end
 
 @inline function compute_dϕdT(p::MeltingParam_Volatile; T, P = 0.0e0, mH2O = 0.0e0, mCO2 = 0.0e0, kwargs...)
@@ -953,9 +962,11 @@ instead of through `erfc`. `ϕ = 1 - ε_x` (`ε_g` is added by the solver, not
 here).
 
 A linear model has no saturation, so `ε_x` leaves `[0,1]` outside a narrow
-temperature window (~100-200 K wide; at 200 MPa: 1337-1443 K dry, 1221-1436 K
-at 1 wt% H2O, 1010-1417 K at 2 wt%). `compute_meltfraction` clamps `ε_x` to
-`[0,1]` there instead of returning it as computed:
+temperature window, whose width `1/|a|` depends mostly on the water content (at
+200 MPa: 1337-1443 K dry, 1221-1436 K at 1 wt% H2O, 1010-1417 K at 2 wt%).
+Water lowers the window only up to about 2.5 wt% at this pressure; more water
+raises and narrows it again (1246-1421 K at 4 wt%). `compute_meltfraction` clamps
+`ε_x` to `[0,1]` there instead of returning it as computed:
 
 - colder than the window, the fit predicts ``\\varepsilon_x > 1``, clamped to
   ``1`` (``\\phi=0``, fully solid);
@@ -964,7 +975,8 @@ at 1 wt% H2O, 1010-1417 K at 2 wt%). `compute_meltfraction` clamps `ε_x` to
 
 Both clamps are the physically sensible reading, but the value is still an
 extrapolation past the fit's calibration, not a measurement — no warning is
-raised when this triggers.
+raised when this triggers. The coefficients are those of the cited reference, and
+the fit holds only over the pressures and H2O and CO2 contents of its calibration.
 
 The constructor throws an `ArgumentError` if `Tref` or `Pref` is zero.
 
