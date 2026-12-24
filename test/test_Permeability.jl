@@ -161,3 +161,24 @@ using Test, GeoParams, StaticArrays, LaTeXStrings, ForwardDiff
         end
     end
 end
+
+@testset "no permeability law" begin
+    none = No_MaterialParam()
+    args = (; ϕ = 0.1)
+    @test compute_permeability(none) === compute_permeability(none, args) === 0.0
+    for a in ((), (args,))
+        k = fill(NaN, 3)
+        @test compute_permeability!(k, none, a...) === nothing
+        @test k == zeros(3)
+    end
+
+    phase = SetMaterialParams(; Phase = 1, Density = PT_Density())
+    with_law = SetMaterialParams(; Phase = 2, Permeability = ConstantPermeability())
+    message = "a phase has no permeability law"
+    k, ϕ = zeros(2), fill(0.1, 2)
+    @test_throws message compute_permeability(phase, args)
+    @test_throws message compute_permeability((phase, with_law), 1, args)
+    @test_throws message compute_permeability!(k, (phase, with_law), [2, 1], (; ϕ))
+    @test_throws message compute_permeability_ratio((0.5, 0.5), (phase, with_law), args)
+    @test compute_permeability((phase, with_law), 2, args) == 1.0e-12
+end

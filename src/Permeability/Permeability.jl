@@ -47,14 +47,13 @@ function check_positive(law, name::Symbol)
 end
 
 # Define "empty" computational routines in case nothing is defined
-function compute_permeability!(
-        k, s::No_MaterialParam{_T}; ϕ::_T1 = 0.0e0
-    ) where {_T, _T1}
-    return zero(_T)
+compute_permeability(::No_MaterialParam{_T}; kwargs...) where {_T} = zero(_T)
+compute_permeability(s::No_MaterialParam, args) = compute_permeability(s; args...)
+function compute_permeability!(k::AbstractArray, ::No_MaterialParam; kwargs...)
+    fill!(k, zero(eltype(k)))
+    return nothing
 end
-function compute_permeability(s::No_MaterialParam{_T}; ϕ::_T1 = 0.0e0) where {_T, _T1}
-    return zero(_T)
-end
+compute_permeability!(k::AbstractArray, s::No_MaterialParam, args) = compute_permeability!(k, s; args...)
 
 # Constant Permeability
 """
@@ -309,11 +308,16 @@ end
     compute_permeability(s::AbstractMaterialParamsStruct, args)
 
 Permeability of the law `s`, or of the permeability law of the phase `s`. `args` is a `NamedTuple` that
-holds the porosity `ϕ`; other entries are ignored.
+holds the porosity `ϕ`; other entries are ignored. A phase without a permeability law throws an
+`ArgumentError`.
 """
 function compute_permeability(s::AbstractMaterialParamsStruct, args)
+    isempty(s.Permeability) && throw_no_permeability()
     return compute_permeability(s.Permeability[1], args)
 end
+# The message is constant, so that the method compiles for GPUs.
+@noinline throw_no_permeability() =
+    throw(ArgumentError("a phase has no permeability law; set `Permeability` in `SetMaterialParams`"))
 #-------------------------------------------------------------------------------------------------------------
 
 """
