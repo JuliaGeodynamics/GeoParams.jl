@@ -27,9 +27,12 @@ where
 either `AxialCompression`, `SimpleShear` or `Invariant`. If the flow law parameters are already given as a function of second invariants, choose `Apparatus=Invariant`.
 
 Above the Peierls stress the term ``1 - (\\sigma_d/\\sigma_p)^o`` is replaced by zero, so that the strain rate is
-``A \\sigma_d^n``.
+``A \\sigma_d^n``. With ``A = 0`` the mechanism is switched off and the strain rate is zero.
 
-The constructor throws an `ArgumentError` unless `q`, `o`, `TauP`, `A` and `R` are finite and positive, and `n`
+The stress is a second invariant: `compute_εII` throws a `DomainError` for a negative stress if `n` or `o` is not an
+integer.
+
+The constructor throws an `ArgumentError` unless `q`, `o`, `TauP` and `R` are finite and positive, and `n`, `A`
 and `E` are finite and not negative.
 
 # Example
@@ -84,8 +87,8 @@ struct NonLinearPeierlsCreep{T, U1, U2, U3, U4, U5} <: AbstractCreepLaw{T}
         p = new{T, U1, U2, U3, U4, U5}(
             name, nU, qU, oU, TauPU, AU, EU, RU, Int8(Apparatus), FT, FE
         )
-        require_positive(p, :q, :o, :TauP, :A, :R)
-        require_nonnegative(p, :n, :E)
+        require_positive(p, :q, :o, :TauP, :R)
+        require_nonnegative(p, :n, :A, :E)
         return p
     end
 
@@ -135,10 +138,13 @@ end
     FT, FE = convert_precision(Tc, a.FT), convert_precision(Tc, a.FE)
 
     # The barrier vanishes above the Peierls stress; clamping also keeps ^q real for non-integer q.
-    # At zero stress it is constant: for o < 1 its infinite derivative times σ^n = 0 would be `NaN`.
-    barrier = iszero(_plain(TauII)) ? one(TauII) : max(1 - ((TauII * FT) / TauP)^o, 0)
+    # At zero stress it is constant where its derivative does not enter that of the strain rate, being multiplied by
+    # σ^n = 0 or E = 0: for o < 1 that derivative is infinite and the product would be `NaN`.
+    barrier = iszero(_plain(TauII)) && !(iszero(n) && !iszero(E)) ? one(TauII) : max(1 - ((TauII * FT) / TauP)^o, 0)
     arrhenius = @pow exp(-(E / (R * T)) * barrier^q)
     ε = @pow A * (TauII * FT)^n * arrhenius / FE
+    # A = 0 switches the mechanism off, also where the derivative of σ^n is infinite.
+    ε = iszero(A) ? zero(ε) : ε
     return retry_wider(ε, TauII, arrhenius) do τ
         compute_εII(a, τ; T, args...)
     end
@@ -150,10 +156,10 @@ end
     @unpack_units Tc n, q, o, TauP, A, E, R = a
     FT, FE = convert_precision(Tc, a.FT), convert_precision(Tc, a.FE)
 
-    barrier = iszero(_plain(ustrip(TauII))) ? one(TauII) : max(1 - ((TauII * FT) / TauP)^o, 0)
+    barrier = iszero(_plain(ustrip(TauII))) && !(iszero(n) && !iszero(E)) ? one(TauII) : max(1 - ((TauII * FT) / TauP)^o, 0)
     ε = @pow A * (TauII * FT)^n * exp(-(E / (R * T)) * barrier^q) / FE
 
-    return ε
+    return iszero(A) ? zero(ε) : ε
 end
 
 function compute_εII!(

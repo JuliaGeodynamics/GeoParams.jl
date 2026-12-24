@@ -168,7 +168,6 @@ import GeoParams.Dislocation
     @test SetConstantElasticity(; Kb = 1.0e11, G = 3.0e10) isa ConstantElasticity
     @test_throws "exactly 2 of G, ν, E, Kb; got 3" SetConstantElasticity(; G = 3.0e10, ν = 0.25, E = 1.0)
     @test_throws "exactly 2 of G, ν, E, Kb; got 1" SetConstantElasticity(; G = 3.0e10)
-    @test_throws "does not support the pair (G, E)" SetConstantElasticity(; G = 3.0e10, E = 7.0e10)
 
     # compute_εII / compute_εvol on a phase without elasticity (isempty branch)
     no_el = SetMaterialParams(; Phase = 2, Density = ConstantDensity())
@@ -237,9 +236,11 @@ end
 
 @testset "Elastic parameter checks" begin
     for (kw, msg) in (
-            ((; Kb = 1.0e10, ν = 0.5), "requires G > 0; got G = 0.0 Pa"),
+            ((; Kb = 1.0e10, ν = 0.5), "requires a finite G > 0; got G = 0.0 Pa"),
             ((; G = 0.0, ν = 0.2), "requires G > 0"),
             ((; G = NaN, ν = 0.2), "requires G > 0"),
+            ((; G = Inf, ν = 0.3), "requires a finite G > 0; got G = Inf"),
+            ((; G = 1.0e10, E = 4.0e10), "requires -1 < ν ≤ 1/2; got ν = 1.0"),
             ((; Kb = 0.0, G = 1.0e10), "requires"),
             ((; G = 1.0e10, ν = -1.0), "requires -1 < ν ≤ 1/2; got ν = -1.0"),
             ((; Kb = 1.0e10, ν = -1.0), "requires -1 < ν ≤ 1/2"),
@@ -260,6 +261,36 @@ end
         @test NumValue(el.ν) == 0.5
         @test NumValue(el.Kb) == Inf
         @test !isvolumetric(el)
+    end
+
+    # any two moduli give the other two, from both constructors
+    G, ν, Kb, E = 3.0e10, 0.25, 5.0e10, 7.5e10
+    for kw in ((; G, ν), (; Kb, ν), (; E, ν), (; G, Kb), (; G, E), (; Kb, E))
+        in_pascal = map((k, x) -> k === :ν ? x : x * Pa, keys(kw), values(kw))
+        for el in (SetConstantElasticity(; kw...), ConstantElasticity(; NamedTuple{keys(kw)}(in_pascal)...))
+            @test collect(NumValue.((el.G, el.ν, el.Kb, el.E))) ≈ [G, ν, Kb, E]
+            @test isvolumetric(el)
+        end
+    end
+    # a single modulus is completed by the defaults
+    @test NumValue(ConstantElasticity(; E = 3.0e10Pa).G) ≈ 1.0e10
+    @test NumValue(ConstantElasticity(; Kb = 1.0e11Pa).G) == 5.0e10
+    @test isvolumetric(ConstantElasticity(; Kb = 1.0e11Pa))
+
+    # more than two moduli must agree
+    @test ConstantElasticity(; G = G * Pa, ν, Kb = Kb * Pa) isa ConstantElasticity
+    @test ConstantElasticity(G * Pa, ν, Kb * Pa, E * Pa) isa ConstantElasticity
+    @test_throws ArgumentError ConstantElasticity(; G = 1.0e10Pa, Kb = 2.0e10Pa, ν = 0.5)
+    @test_throws "requires ν = 0.2857142857142857, which G = 1.0e10 Pa and Kb = 2.0e10 Pa determine; got ν = 0.5" ConstantElasticity(; G = 1.0e10Pa, Kb = 2.0e10Pa, ν = 0.5)
+    @test_throws "requires E = 2.5e10, which" ConstantElasticity(; G = 1.0e10Pa, ν = 0.25, E = 1.0e10Pa)
+    @test_throws "requires ν = 0.5, which" ConstantElasticity(; G = 1.0e10Pa, ν = 0.3, Kb = Inf * Pa)
+    @test_throws "requires ν = 0.125, which" ConstantElasticity(5.0e10Pa, 0.25, 5.0e10Pa, 1.25e11Pa)
+
+    # rounding in Float32 and rescaling keep the moduli consistent
+    for ν in (-0.99, 0.0, 0.4999, 0.5)
+        el = SetConstantElasticity(; G = 5.0e10, ν)
+        @test NumValue(convert_precision(Float32, el).ν) == Float32(ν)
+        @test NumValue(nondimensionalize(el, GEO_units()).ν) == ν
     end
 
     # moduli in different units

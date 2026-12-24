@@ -26,11 +26,13 @@ where
 - ``\\sigma_\\mathrm{d}`` is the differential stress ``\\mathrm{[MPa]}`` which are converted into second invariants using the `Apparatus` variable that can be
 either `AxialCompression`, `SimpleShear` or `Invariant`. If the flow law parameters are already given as a function of second invariants, choose `Apparatus=Invariant`.
 
-The formula describes stresses ``0 ≤ \\sigma_d ≤ \\sigma_p``, where the strain rate increases with stress from
-``A e^{-E/RT}`` to ``A`` and `compute_τII` inverts `compute_εII`. It is evaluated as it stands outside that range:
-above ``\\sigma_p`` the strain rate decreases with stress for ``q = 2`` and a non-integer ``q`` throws a
-`DomainError`; for strain rates below ``A e^{-E/RT}`` no stress gives that rate, and `compute_τII` returns a
-negative stress for ``o = 1`` and a positive stress of a higher strain rate for ``o = 1/2``, ``q = 2``.
+For stresses ``0 ≤ \\sigma_d ≤ \\sigma_p`` the strain rate increases with stress from ``A e^{-E/RT}`` to ``A``, and
+`compute_τII` inverts `compute_εII`. Above the Peierls stress the term ``1 - (\\sigma_d/\\sigma_p)^o`` is replaced by
+zero, so that the strain rate is ``A``. `compute_τII` returns zero stress for strain rates ``\\dot{\\gamma} ≤ A e^{-E/RT}``,
+the rate at zero stress, and the Peierls stress ``\\sigma_d = \\sigma_p`` for ``\\dot{\\gamma} ≥ A``. The derivatives are
+zero where the law or its inverse is constant.
+
+The stress is a second invariant: `compute_εII` throws a `DomainError` for a negative stress if `o` is not an integer.
 
 The constructor throws an `ArgumentError` unless `q`, `o`, `TauP`, `A`, `E` and `R` are finite and positive.
 
@@ -135,7 +137,9 @@ end
     @unpack_val Tc n, q, o, TauP, A, E, R = a
     FT, FE = convert_precision(Tc, a.FT), convert_precision(Tc, a.FE)
 
-    arrhenius = @pow exp(-(E / (R * Tk)) * ((1 - ((FT * TauII) / TauP)^o)^q))
+    # The barrier vanishes above the Peierls stress; clamping also keeps ^q real for non-integer q.
+    barrier = @pow max(1 - ((FT * TauII) / TauP)^o, 0)
+    arrhenius = @pow exp(-(E / (R * Tk)) * barrier^q)
     ε = A * arrhenius / FE
     # The strain rate is positive at any stress, zero included, so a zero result is an underflow.
     # `one(TauII)` says so to `retry_wider`, which takes a zero result at a zero argument as exact.
@@ -151,7 +155,8 @@ end
     @unpack_units Tc n, q, o, TauP, A, E, R = a
     FT, FE = convert_precision(Tc, a.FT), convert_precision(Tc, a.FE)
 
-    ε = @pow (A * exp(-(E / (R * T)) * ((1 - (((FT * TauII) / TauP)^o))^q))) / FE
+    barrier = @pow max(1 - ((FT * TauII) / TauP)^o, 0)
+    ε = @pow (A * exp(-(E / (R * T)) * barrier^q)) / FE
 
     return ε
 end
@@ -178,27 +183,38 @@ end
     return derivative_with_units(x -> compute_εII(a, x; args...), TauII)
 end
 
-"""
-    compute_τII(a::PeierlsCreep, EpsII; P, T, f, args...)
+# τ F_T / τ_P for the inverse Arrhenius term y = -RT log(ε F_E / A) / E, which is 1 at the strain rate of zero
+# stress and 0 at the Peierls stress. Outside 0 < y < 1 the stress is constant, with zero derivative. Comparing
+# plain values keeps the infinite slopes of log and ^ at the ends out of the partials of dual numbers.
+@inline function peierls_stress_fraction(y, q_inv, o_inv)
+    x = _plain(y) >= 1 ? zero(y) : _plain(y) <= 0 ? one(y) : @pow 1 - y^q_inv
+    return @pow x^o_inv
+end
 
-Computes the stress for a peierls creep law given a certain strain rate.
+"""
+    compute_τII(a::PeierlsCreep, EpsII; T, args...)
+
+Computes the stress for a peierls creep law given a certain strain rate. It is zero for strain rates up to the one at
+zero stress, and the Peierls stress for strain rates from the one at the Peierls stress, which is the highest.
 
 """
 @inline function compute_τII(
         a::PeierlsCreep, EpsII; T = one(precision(a)), args...
     )
     Tc = precision_of(EpsII)
-    T = convert_precision(Tc, T)
+    Tk = convert_precision(Tc, T)
     @unpack_val Tc n, q, o, TauP, A, E, R = a
 
     FT, FE = convert_precision(Tc, a.FT), convert_precision(Tc, a.FE)
 
-    q_inv = inv(q)
-    o_inv = inv(o)
-
-    τ = @pow (TauP * (1 - (-((R * T * log((FE * EpsII) / A)) / E))^q_inv)^o_inv) / FT
-
-    return τ
+    r = (FE * EpsII) / A
+    y = -((R * Tk * log(max(r, 0))) / E)
+    τ = TauP * peierls_stress_fraction(y, inv(q), inv(o)) / FT
+    # A zero stress is exact unless `r` or `y` left the normal range; `one(τ)` keeps it from being retried.
+    _needs_wider(one(τ), EpsII, r, y) || return τ
+    return retry_wider(τ, EpsII, r, y) do ε
+        compute_τII(a, ε; T, args...)
+    end
 end
 
 @inline function compute_τII(a::PeierlsCreep, EpsII::Quantity; T = 1K, args...)
@@ -207,10 +223,9 @@ end
     @unpack_units Tc n, q, o, TauP, A, E, R = a
     FT, FE = convert_precision(Tc, a.FT), convert_precision(Tc, a.FE)
 
-    q_inv = inv(q)
-    o_inv = inv(o)
-
-    τ = @pow (TauP * (1 - (-((R * T * log((FE * EpsII) / A)) / E))^q_inv)^o_inv) / FT
+    r = uconvert(NoUnits, (FE * EpsII) / A)
+    y = uconvert(NoUnits, -((R * T * log(max(r, 0))) / E))
+    τ = TauP * peierls_stress_fraction(y, inv(q), inv(o)) / FT
 
     return τ
 end
@@ -241,12 +256,17 @@ end
 """
     dτII_dεII(v::PeierlsCreep, EpsII; args...)
 
-Computes the derivative `dτII/dεII` for a peierls creep law using automatic differentiation.
+Computes the derivative `dτII/dεII` for a peierls creep law using automatic differentiation. It is zero for the
+strain rates at which `compute_τII` is constant.
 
 """
-
 @inline function dτII_dεII(v::PeierlsCreep, EpsII; args...)
-    return ForwardDiff.derivative(x -> compute_τII(v, x; args...), EpsII)
+    dτ = ForwardDiff.derivative(x -> compute_τII(v, x; args...), EpsII)
+    # A zero derivative is the exact one where the stress is constant.
+    _needs_wider(iszero(dτ) ? one(dτ) : dτ, EpsII) || return dτ
+    return retry_wider(dτ, EpsII) do ε
+        dτII_dεII(v, ε; args...)
+    end
 end
 
 @inline function dτII_dεII(v::PeierlsCreep, EpsII::Quantity; args...)

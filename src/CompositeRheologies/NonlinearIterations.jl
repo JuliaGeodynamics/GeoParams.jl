@@ -19,6 +19,11 @@ function local_iterations_εII(
 
     # Initial guess
     τII = compute_τII_harmonic(v, εII, args)
+    if iszero(τII)
+        # an element, such as a Peierls law, strains at zero stress: no stress gives less than that rate
+        compute_εII(v, τII, args) >= εII && return τII
+        τII = compute_τII_guess(v, εII, args)
+    end
     # @print(verbose, "initial stress_II = $τII")
 
     # Local Iterations
@@ -69,6 +74,11 @@ Performs local iterations versus stress for a given strain rate using AD. Throws
 
     # Initial guess
     τII = compute_τII_harmonic(v, εII, args)
+    if iszero(τII)
+        # an element, such as a Peierls law, strains at zero stress: no stress gives less than that rate
+        compute_εII_nonplastic(v, τII, args) >= εII && return τII
+        τII = compute_τII_guess(v, εII, args)
+    end
 
     # @print(verbose, "initial stress_II = $τII")
 
@@ -327,7 +337,7 @@ This performs nonlinear Newton iterations for `τII` with given `εII_total` for
 
     # Initial guess of stress & strainrate
     if isnothing(τ_initial)
-        τ_initial = compute_τII_harmonic(c, εII_total, args)
+        τ_initial = compute_τII_guess(c, εII_total, args)
     end
 
     @print(verbose, "τII guess = $τ_initial")
@@ -408,7 +418,7 @@ This performs nonlinear Newton iterations for `τII` with given `εII_total` for
 
     # Initial guess of stress & strainrate
     if isnothing(τ_initial)
-        τ_initial = compute_τII_harmonic(c, εII_total, args)
+        τ_initial = compute_τII_guess(c, εII_total, args)
     end
 
     @print(verbose, "τII guess = $τ_initial")
@@ -656,7 +666,7 @@ This performs nonlinear Newton iterations for `τII` with given `εII_total` for
 
     # Initial guess of stress & strainrate
     if isnothing(τ_initial)
-        τ_initial = compute_τII_harmonic(c, εII_total, args)
+        τ_initial = compute_τII_guess(c, εII_total, args)
     end
     if isnothing(p_initial)
         p_initial = compute_p_harmonic(c, εvol_total, args)

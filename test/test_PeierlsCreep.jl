@@ -156,22 +156,122 @@ end
     @test dεII_dτII(a, 0.0; T = 1000.0) == Inf
 end
 
-# Actual behavior outside 0 ≤ F_T τ ≤ τ_P and below the strain rate at zero stress, see lean/QUESTIONS.md
-@testset "PeierlsCreep outside the range of its formula" begin
+@testset "PeierlsCreep at and above the Peierls stress" begin
     T = 1600.0
+    laws = (map(SetPeierlsCreep, peierls_law_list())..., PeierlsCreep(; q = 1.5), PeierlsCreep(; q = 1.4, o = 0.7))
+    for a in laws
+        τP = NumValue(a.TauP) / a.FT
+        highest = NumValue(a.A) / a.FE
+        @test issorted(compute_εII(a, x * τP; T) for x in 0:0.1:2)
+        for x in (1.1, 2.0)
+            @test compute_εII(a, x * τP; T) ≈ highest
+            @test compute_εII(a, x * τP * Pa; T = T * K) ≈ highest / s
+            @test dεII_dτII(a, x * τP; T) == 0
+            @test dεII_dτII(a, x * τP * Pa; T = T * K) == 0 / (Pa * s)
+        end
+        # slope below the Peierls stress, by central differences
+        τ, h = 0.6τP, 1.0e-6τP
+        @test dεII_dτII(a, τ; T) ≈ (compute_εII(a, τ + h; T) - compute_εII(a, τ - h; T)) / 2h rtol = 1.0e-6
+    end
+end
+
+@testset "PeierlsCreep inverse" begin
+    T = 1600.0
+    laws = (
+        map(SetPeierlsCreep, peierls_law_list())..., PeierlsCreep(; q = 1.4, o = 0.7), PeierlsCreep(; q = 0.6, o = 2.0),
+        PeierlsCreep(; o = 1.5),
+    )
+    for a in laws
+        τP = NumValue(a.TauP) / a.FT
+        lowest, highest = compute_εII(a, 0.0; T), NumValue(a.A) / a.FE
+        for x in (0.01, 0.3, 0.9, 1.0)
+            ε = compute_εII(a, x * τP; T)
+            @test compute_τII(a, ε; T) ≈ x * τP rtol = 1.0e-6
+        end
+        for x in (0.01, 0.3, 0.9)
+            ε = compute_εII(a, x * τP; T)
+            @test dτII_dεII(a, ε; T) * dεII_dτII(a, x * τP; T) ≈ 1 rtol = 1.0e-6
+        end
+        # `nextfloat` and `prevfloat`: rounding at the ends must not leave the domain of ^
+        for ε in (0.0, 1.0e-15 * lowest, prevfloat(lowest), lowest, nextfloat(lowest))
+            @test 0 <= compute_τII(a, ε; T) < 1.0e-4τP
+        end
+        for ε in (0.0, 0.5lowest)
+            @test compute_τII(a, ε; T) == 0
+            @test dτII_dεII(a, ε; T) == 0
+            @test compute_τII(a, ε / s; T = T * K) == 0Pa
+        end
+        for ε in (nextfloat(highest), 2highest)
+            @test compute_τII(a, ε; T) ≈ τP
+            @test dτII_dεII(a, ε; T) == 0
+            @test compute_τII(a, ε / s; T = T * K) ≈ τP * Pa
+        end
+    end
+end
+
+@testset "PeierlsCreep inverse in Float32" begin
+    # ε F_E / A is zero or subnormal in Float32, the stress and its slope are not
+    a = SetPeierlsCreep(Peierls.dry_olivine_Goetze_1979)
+    for (f, ε, T) in (
+            (compute_τII, 1.0f-36, 300.0f0), (compute_τII, 1.0f-28, 300.0f0), (dτII_dεII, 1.0f-28, 300.0f0),
+            (compute_τII, 1.0f-15, 1600.0f0), (dτII_dεII, 1.0f-15, 1600.0f0), (compute_τII, 0.0f0, 300.0f0),
+        )
+        y = @inferred f(a, ε; T)
+        @test y isa Float32
+        @test y ≈ f(a, Float64(ε); T = Float64(T)) rtol = 1.0e-4
+    end
+end
+
+function peierls_allocations(f::F, a, x, args) where {F}
+    f(a, x, args)
+    return @allocated f(a, x, args)
+end
+
+@testset "PeierlsCreep does not allocate" begin
+    a = SetPeierlsCreep(Peierls.dry_olivine_Demouchy_2013)
+    for law in (a, convert_precision(Float32, a)), R in (Float32, Float64), T in (1000.0, 1600.0)
+        args = (; T = R(T))
+        for (f, x) in (
+                (compute_εII, R(1.0e9)), (dεII_dτII, R(1.0e9)), (compute_εII, R(1.0e10)),
+                (compute_τII, R(1.0e-15)), (dτII_dεII, R(1.0e-15)), (compute_τII, R(1.0e-30)), (compute_τII, R(1.0e7)),
+            )
+            @test peierls_allocations(f, law, x, args) == 0
+        end
+    end
+end
+
+@testset "PeierlsCreep in dimensional and nondimensional units" begin
+    CharDim = GEO_units()
+    for law in peierls_law_list()
+        a, a_nd = SetPeierlsCreep(law), SetPeierlsCreep(law, CharDim)
+        τP = NumValue(a.TauP) / a.FT
+        for T in (900.0, 1600.0), x in (0.0, 0.5, 1.5)
+            τ_nd, T_nd = nondimensionalize(x * τP * Pa, CharDim), nondimensionalize(T * K, CharDim)
+            ε = compute_εII(a, x * τP; T)
+            @test ustrip(s^-1, dimensionalize(compute_εII(a_nd, τ_nd; T = T_nd), s^-1, CharDim)) ≈ ε rtol = 1.0e-9
+            for c in (0.5, 2.0)
+                ε_nd = nondimensionalize(c * ε / s, CharDim)
+                @test ustrip(Pa, dimensionalize(compute_τII(a_nd, ε_nd; T = T_nd), Pa, CharDim)) ≈ compute_τII(a, c * ε; T) rtol = 1.0e-9
+            end
+        end
+    end
+end
+
+@testset "PeierlsCreep in a composite" begin
+    v, el = LinearViscous(; η = 1.0e21Pa * s), ConstantElasticity()
     for law in peierls_law_list()
         a = SetPeierlsCreep(law)
-        τP = NumValue(a.TauP) / a.FT
-        rates = [compute_εII(a, x * τP; T) for x in (1.0, 1.1, 1.5, 2.0)]
-        @test issorted(rates; rev = true) && allunique(rates)
+        # every stress strains the Peierls element faster than 1e-15 / s
+        for c in (CompositeRheology(a, v), CompositeRheology(a, el)), f in (compute_τII, compute_τII_AD)
+            args = (; T = 1600.0, τII_old = 0.0, dt = 1.0e10)
+            @test compute_εII(c, 0.0, args) > 1.0e-15
+            @test f(c, 1.0e-15, args) == 0
+        end
+        # an elastic stress to relax gives a stress above zero although compute_τII(a, 1e-18) == 0
+        c = CompositeRheology(a, el)
+        args = (; T = 1000.0, τII_old = 1.0e7, dt = 1.0e10)
+        τ = compute_τII(c, 1.0e-18, args)
+        @test τ > 0
+        @test compute_εII(c, τ, args) - 1.0e-18 ≈ 0 atol = 1.0e-6 * args.τII_old / (2 * NumValue(el.G) * args.dt)
     end
-    @test_throws DomainError compute_εII(PeierlsCreep(; q = 1.5), 1.0e10; T)
-
-    a = SetPeierlsCreep(Peierls.dry_olivine_Goetze_1979)      # o = 1
-    @test compute_εII(a, 0.0; T) > 1.0e-15
-    @test compute_τII(a, 1.0e-15; T) < 0
-    a = SetPeierlsCreep(Peierls.dry_olivine_Demouchy_2013)    # o = 1/2, q = 2
-    τ = compute_τII(a, 1.0e-15; T)
-    @test τ > 0
-    @test compute_εII(a, τ; T) > 1.0e-15
 end

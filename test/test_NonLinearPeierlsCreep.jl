@@ -158,7 +158,7 @@ end
             ((; q = 0.0), "requires a finite q > 0"),
             ((; o = 0.0), "requires a finite o > 0"),
             ((; TauP = -1.0e9Pa), "requires a finite TauP > 0"),
-            ((; A = 0.0Pa^(-2) / s), "requires a finite A > 0"),
+            ((; A = -1.0Pa^(-2) / s), "requires a finite A ≥ 0"),
             ((; E = -1.0J / mol), "requires a finite E ≥ 0"),
             ((; R = 0.0J / mol / K), "requires a finite R > 0"),
         )
@@ -181,4 +181,24 @@ end
     a = NonLinearPeierlsCreep(; n = 1.0)
     @test dεII_dτII(a, 0.0; T = 1000.0) ≈
         NumValue(a.A) * a.FT * exp(-NumValue(a.E) / (NumValue(a.R) * 1000.0)) / a.FE
+    # n = 0: only the barrier depends on the stress
+    a = NonLinearPeierlsCreep(; n = 0NoUnits, A = 1.0 / s, o = 1.0NoUnits, E = 5.0e4J / mol)
+    slope = (compute_εII(a, 1.0e3; T = 1000.0) - compute_εII(a, 0.0; T = 1000.0)) / 1.0e3
+    @test slope > 0
+    @test dεII_dτII(a, 0.0; T = 1000.0) ≈ slope rtol = 1.0e-5
+    @test dεII_dτII(a, 0.0f0; T = 1000.0f0) ≈ slope rtol = 1.0e-5
+    @test dεII_dτII(a, 0.0Pa; T = 1000.0K) ≈ slope / (Pa * s) rtol = 1.0e-5
+    # ... and with E = 0 nothing does
+    @test dεII_dτII(NonLinearPeierlsCreep(; n = 0.0, E = 0.0J / mol), 0.0; T = 1000.0) == 0
+end
+
+@testset "NonLinearPeierlsCreep switched off by A = 0" begin
+    for n in (0.0, 0.5, 2.0)
+        a = NonLinearPeierlsCreep(; n, A = 0.0Pa^(-n) / s)
+        for τ in (0.0, 1.0e8, 1.0f8, 1.0e10)
+            @test compute_εII(a, τ; T = 1000.0) == 0
+            @test dεII_dτII(a, τ; T = 1000.0) == 0
+        end
+        @test compute_εII(a, 1.0e8Pa; T = 1000.0K) == 0 / s
+    end
 end

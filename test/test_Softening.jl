@@ -167,6 +167,8 @@ end
     @test_throws ArgumentError LinearSoftening(1.0, 2.0, 1.0, 0.0)
     @test_throws "requires lo ≤ hi = 0.0; got lo = 1.0" LinearSoftening(1.0, 2.0, 1.0, 0.0)
     @test_throws "requires a finite hi; got hi = Inf" LinearSoftening(1.0, 2.0, 0.0, Inf)
+    @test_throws "requires a finite min_value; got min_value = NaN" LinearSoftening(NaN, 2.0, 0.0, 1.0)
+    @test_throws "requires a finite max_value; got max_value = Inf" LinearSoftening(1.0, Inf, 0.0, 1.0)
     @test_throws ArgumentError DecaySoftening(; εref = 0.0)
     @test_throws "requires a finite εref > 0; got εref = -1.0" DecaySoftening(; εref = -1.0)
     @test_throws "requires a finite n; got n = NaN" DecaySoftening(; n = NaN)

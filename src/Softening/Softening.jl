@@ -27,7 +27,7 @@ Softening law that ramps a parameter linearly from `max_value` to `min_value` as
 variable increases from `lo` to `hi`, holding the end values constant outside `[lo, hi]`. With `lo == hi` it
 steps from `max_value` to `min_value` there. The call `(s)(x, value)` ramps down from `value`.
 
-The constructor throws an `ArgumentError` unless `lo` and `hi` are finite and `lo ≤ hi`.
+The constructor throws an `ArgumentError` unless all four values are finite and `lo ≤ hi`.
 """
 struct LinearSoftening{T1, T2, T3} <: AbstractSoftening
     min_value::T2
@@ -46,7 +46,7 @@ struct LinearSoftening{T1, T2, T3} <: AbstractSoftening
         s = new{typeof(hi_GU), typeof(max_value_GU), typeof(slope_GU)}(
             min_value_GU, max_value_GU, lo_GU, hi_GU, slope_GU
         )
-        require_finite(s, :lo, :hi)
+        require_finite(s, :min_value, :max_value, :lo, :hi)
         NumValue(s.lo) <= NumValue(s.hi) || throw_parameter(s, :lo, "lo ≤ hi = $(UnitValue(s.hi))")
         return s
     end
@@ -121,7 +121,8 @@ end
 Softening law that decays a parameter as `max_value / (x/εref + 1)^n`, where `x` is the softening
 variable, `εref` a reference value, and `n` the decay exponent, which is `n ≥ 0` for a value that decays.
 
-The constructor throws an `ArgumentError` unless `εref` is finite and positive and `n` is finite.
+The constructor throws an `ArgumentError` unless `εref` is finite and positive and `n` is finite. The call throws a
+`DomainError` for `x < -εref` if `n` is not an integer; accumulated strain is not negative.
 """
 @with_kw_noshow struct DecaySoftening{T, U1, U2} <: AbstractSoftening
     εref::GeoUnit{T, U1} = 1.0e-13
