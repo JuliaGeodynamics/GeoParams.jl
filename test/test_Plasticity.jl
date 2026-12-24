@@ -849,3 +849,25 @@ end
         @test iszero(CR.lambda(F, DruckerPrager(; Ψ = 10.0), ηve, ηvp; K = T(Inf), dt = T(1.0e3)))
     end
 end
+
+@testset "extra keywords are ignored" begin
+    state = (; P = 1.0e6, τII = 1.0e7, Pf = 1.0e5, EII = 0.1, perturbation_C = 0.9)
+    softening_C = LinearSoftening(0.0, 1.0e7, 0.0, 1.0)
+    allocated(f::F, p, x; kw...) where {F} = @allocated f(p, x; kw...)
+    allocated_F(p; kw...) = @allocated compute_yieldfunction(p; kw...)
+    for law in (DruckerPrager, DruckerPrager_regularised, DruckerPragerCap), p in (law(), law(; softening_C))
+        s = p isa DruckerPrager_regularised ? merge(state, (; λ = 1.0e-15)) : state
+        F = @inferred compute_yieldfunction(p; s..., T = 300.0, phase = 1)
+        @test F === compute_yieldfunction(p; s...) === compute_yieldfunction(p, merge(s, (; T = 300.0)))
+        allocated_F(p; s..., T = 300.0)
+        @test allocated_F(p; s..., T = 300.0) == 0
+        for f in (∂Q∂P, ∂F∂P, ∂Q∂τII, ∂F∂τII, ∂F∂λ)
+            @test (@inferred f(p, 1.0e6; T = 300.0)) === f(p, 1.0e6)
+            allocated(f, p, 1.0e6; T = 300.0)
+            @test allocated(f, p, 1.0e6; T = 300.0) == 0
+        end
+        @test ∂Q∂τ(p, (1.0, 2.0, 3.0); T = 300.0) === ∂Q∂τ(p, (1.0, 2.0, 3.0))
+    end
+    cap = DruckerPragerCap()
+    @test compute_flowpotential(cap; state..., T = 300.0) === compute_flowpotential(cap; state...)
+end
