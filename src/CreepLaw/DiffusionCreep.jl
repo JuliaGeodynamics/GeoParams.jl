@@ -13,7 +13,7 @@ export DiffusionCreep,
 Defines diffusion creep law parameters
 
 r is the water-fugacity exponent
-p is the negative defined grain size exponent (value is set negative in the calculation of σ and ε)
+p is the grain size exponent as it enters the flow law, so negative for grain size sensitive weakening
 A is a   material specific rheological parameter
 E is the activation energy
 V is the activation volume
@@ -21,19 +21,20 @@ R is the universal gas constant
 Apparatus defines the appartus type that shall be recreated (Axial Compression, Simple Shear, Invariant)
 =#
 """
-    DiffusionCreep(r = 0NoUnits, p = A = 1.5MPa/s, E = 476.0kJ/mol, V = 6e-6m^3/mol, apparatus = AxialCompression )
+    DiffusionCreep(; d = 5mm, n = 1NoUnits, r = 0NoUnits, p = -3NoUnits, A = 1.5e6Pa^(-n - r) * m^(-p) / s, E = 500kJ/mol, V = 24e-6m^3/mol, R = 8.3145J/mol/K, Apparatus = AxialCompression)
 
-Defines the flow law parameter of a dislocation creep law.
+Defines the flow law parameters of a diffusion creep law.
 
 The (isotropic) diffusion creep law, as used by experimentalists, is given by
 ```math
-     \\dot{\\gamma} = A \\sigma_\\mathrm{d} d^{\\mathrm{p}} f_\\mathrm{H2O}^r \\exp\\left(-\\frac{E+PV}{RT}\\right)
+     \\dot{\\gamma} = A \\sigma_\\mathrm{d}^n d^{\\mathrm{p}} f_\\mathrm{H2O}^r \\exp\\left(-\\frac{E+PV}{RT}\\right)
 ```
 where
 - ``d`` is the grain size ``[\\mathrm{m}]`` (default 5 mm), stored in the law
+- ``n`` is the power law exponent
 - ``r`` is the exponent of fugacity dependence
-- ``p`` is the exponent of grain size
-- ``A`` is a pre-exponential factor ``[\\mathrm{MPa}^{-n}s^{-1}]`` (if manually defined, ``n`` and ``r`` must be either pre-defined or substituted)
+- ``p`` is the exponent of grain size, negative if a smaller grain size weakens the material
+- ``A`` is a pre-exponential factor ``[\\mathrm{MPa}^{-(n+r)}m^{-p}s^{-1}]``; the water fugacity ``f_\\mathrm{H2O}`` is a stress (if manually defined, ``n``, ``r`` and ``p`` must be either pre-defined or substituted)
 - ``E`` is the activation energy ``\\mathrm{[kJ/mol]}``
 - ``V`` is the activation volume ``\\mathrm{[m^3/mol]}``
 - ``\\dot{\\gamma}`` is the strain rate ``\\mathrm{[1/s]}``
@@ -46,6 +47,19 @@ The grain size used in the computations is the stored field `d`, unless a grain 
 runtime as keyword (or in the `args` NamedTuple), e.g. `compute_εII(law, τII; T, P, d = 1e-4)`, in which case
 the runtime value (scalar or array) overrides the stored one. In the Unitful methods `d` must be a length
 (e.g. `d = 100μm`).
+
+The constructor throws an `ArgumentError` unless `d`, `n` and `R` are positive, `A` is not negative and all parameters are
+finite. It does not compare the unit of `A` with the exponents. `nondimensionalize` scales `A` by its unit, so a law
+is only scaled consistently if `A` carries `Pa^(-n - r) * m^(-p) / s`, or
+`Pa^-n * m^(-p) / s` for a law written with a dimensionless water content in place of the fugacity.
+
+`A = 0` switches the mechanism off: the strain rate and `dεII_dτII` are zero at any finite stress
+(for `n < 1`, `dεII_dτII` is `NaN` at zero stress), and `compute_τII` returns `Inf` for a positive strain
+rate and `NaN` for a strain rate of zero.
+
+`compute_εII` and `compute_τII` are inverses of each other for `A > 0`, `T > 0` (in Kelvin), `f > 0`,
+`d > 0` and a positive stress or strain rate. With `f = 0` and `r > 0` the strain rate is zero at any stress, and
+`compute_τII` returns `Inf`.
 
 # Example
 ```jldoctest
@@ -101,9 +115,13 @@ struct DiffusionCreep{T, U0, U1, U2, U3, U4, U5} <: AbstractCreepLaw{T}
         U5 = typeof(RU).types[2]
         name = pointer(ptr2string(Name))
         # Create struct
-        return new{T, U0, U1, U2, U3, U4, U5}(
+        law = new{T, U0, U1, U2, U3, U4, U5}(
             name, dU, nU, rU, pU, AU, EU, VU, RU, Int8(Apparatus), FT, FE
         )
+        check_positive_parameters(law, :d, :n, :R)
+        check_prefactor(law, AU)
+        check_finite_parameters(law, :r, :p, :E, :V)
+        return law
     end
 
 end
@@ -162,13 +180,19 @@ The grain size `d` defaults to the value stored in `a`; a runtime `d` (scalar) o
         d = nothing,
         kwargs...,
     )
+    return evaluate_widening(_εII, a, TauII, T, P, f, d)
+end
+
+@inline function _εII(a::DiffusionCreep, TauII, T, P, f, d)
     Tc = precision_of(TauII)
     T, P, f = convert_precision(Tc, T), convert_precision(Tc, P), convert_precision(Tc, f)
     @unpack_val Tc n, r, p, A, E, V, R = a
     d = _grain_size(Tc, a, d)
     FT, FE = convert_precision(Tc, a.FT), convert_precision(Tc, a.FE)
 
-    return @pow A * (TauII * FT)^n * f^r * d^p * exp(-(E + P * V) / (R * T)) / FE
+    factors = @pow (A, (TauII * FT)^n, f^r, d^p, exp(-(E + P * V) / (R * T)))
+    ε = prod(factors) / FE
+    return ε, _intermediates(factors)
 end
 
 @inline function compute_εII(
@@ -229,20 +253,21 @@ returns the derivative of strainrate versus stress
         d = nothing,
         kwargs...,
     )
+    return evaluate_widening(_dεII_dτII, a, TauII, T, P, f, d)
+end
+
+@inline function _dεII_dτII(a::DiffusionCreep, TauII, T, P, f, d)
     Tc = precision_of(TauII)
     T, P, f = convert_precision(Tc, T), convert_precision(Tc, P), convert_precision(Tc, f)
     @unpack_val Tc n, r, p, A, E, V, R = a
     d = _grain_size(Tc, a, d)
     FT, FE = convert_precision(Tc, a.FT), convert_precision(Tc, a.FE)
 
-    return @pow (TauII * FT)^(n - 1) *
-        f^r *
-        d^p *
-        A *
-        FT *
-        n *
-        exp((-E - P * V) / (R * T)) *
-        inv(FE)
+    factors = @pow (
+        (TauII * FT)^(n - 1), f^r, d^p, A, FT, n, exp((-E - P * V) / (R * T)), inv(FE),
+    )
+    dε = prod(factors)
+    return dε, _intermediates(factors)
 end
 
 @inline function dεII_dτII(
@@ -278,6 +303,10 @@ Returns diffusion creep stress as a function of 2nd invariant of the strain rate
         d = nothing,
         kwargs...,
     )
+    return evaluate_widening(_τII, a, EpsII, T, P, f, d)
+end
+
+@inline function _τII(a::DiffusionCreep, EpsII, T, P, f, d)
     Tc = precision_of(EpsII)
     T, P, f = convert_precision(Tc, T), convert_precision(Tc, P), convert_precision(Tc, f)
     @unpack_val Tc n, r, p, A, E, V, R = a
@@ -286,13 +315,11 @@ Returns diffusion creep stress as a function of 2nd invariant of the strain rate
 
     n_inv = inv(n)
 
-    τ = @pow A^-n_inv *
-        (EpsII * FE)^n_inv *
-        f^(-r * n_inv) *
-        d^(-p * n_inv) *
-        exp((E + P * V) / (n * R * T)) / FT
-
-    return τ
+    factors = @pow (
+        A^-n_inv, (EpsII * FE)^n_inv, f^(-r * n_inv), d^(-p * n_inv), exp((E + P * V) / (n * R * T)),
+    )
+    τ = prod(factors) / FT
+    return τ, (A, _intermediates(factors)...)
 end
 
 @inline function compute_τII(
@@ -348,6 +375,10 @@ end
         d = nothing,
         kwargs...,
     )
+    return evaluate_widening(_dτII_dεII, a, EpsII, T, P, f, d)
+end
+
+@inline function _dτII_dεII(a::DiffusionCreep, EpsII, T, P, f, d)
     Tc = precision_of(EpsII)
     T, P, f = convert_precision(Tc, T), convert_precision(Tc, P), convert_precision(Tc, f)
     @unpack_val Tc n, r, p, A, E, V, R = a
@@ -356,14 +387,12 @@ end
 
     n_inv = inv(n)
 
-    return @pow (
-        FE *
-            A^(-n_inv) *
-            f^(-r * n_inv) *
-            d^(-p * n_inv) *
-            (EpsII * FE)^(n_inv - 1) *
-            exp((E + P * V) / (n * R * T))
-    ) / (FT * n)
+    factors = @pow (
+        FE, A^(-n_inv), f^(-r * n_inv), d^(-p * n_inv), (EpsII * FE)^(n_inv - 1),
+        exp((E + P * V) / (n * R * T)),
+    )
+    dτ = prod(factors) / (FT * n)
+    return dτ, (A, _intermediates(factors)...)
 end
 
 @inline function dτII_dεII(
@@ -462,8 +491,9 @@ function Transform_DiffusionCreep(pp::AbstractCreepLaw{T}) where {T}
     A_Pa = uconvert(Pa^(power_Pa) * m^(power_m) / s, Value(pp.A))
     E_J = uconvert(J / mol, Value(pp.E))
     V_m3 = uconvert(m^3 / mol, Value(pp.V))
+    R = uconvert(J / mol / K, Value(pp.R))
     Apparatus = pp.Apparatus
-    args = (Name = unsafe_string(pp.Name), d = d, n = n, p = p, r = r, A = A_Pa, E = E_J, V = V_m3, Apparatus = Apparatus)
+    args = (Name = unsafe_string(pp.Name), d = d, n = n, p = p, r = r, A = A_Pa, E = E_J, V = V_m3, R = R, Apparatus = Apparatus)
 
     return DiffusionCreep(; args...)
 end
@@ -489,8 +519,9 @@ function Transform_DiffusionCreep(pp::AbstractCreepLaw{T}, kwargs::NamedTuple) w
     A_Pa = uconvert(Pa^(power_Pa) * m^(power_m) / s, Value(A_new))
     E_J = uconvert(J / mol, E_new)
     V_m3 = uconvert(m^3 / mol, V_new)
+    R = uconvert(J / mol / K, Value(pp.R))
     Apparatus = pp.Apparatus
-    args = (Name = unsafe_string(pp.Name), d = d_new, n = n_new, p = p_new, r = r_new, A = A_Pa, E = E_J, V = V_m3, Apparatus = Apparatus)
+    args = (Name = unsafe_string(pp.Name), d = d_new, n = n_new, p = p_new, r = r_new, A = A_Pa, E = E_J, V = V_m3, R = R, Apparatus = Apparatus)
 
     return DiffusionCreep(; args...)
 end

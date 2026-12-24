@@ -178,4 +178,40 @@ using ForwardDiff: derivative
     )
     @test rk32(; P = 2.0f8, T = 1200.0f0) isa Float32
     @test IdealGas_Density(; Rs = 461.5f0J / kg / K)(; P = 1.0f8, T = 1000.0f0) isa Float32
+
+    # derivatives at low pressure, where two roots of the cubic merge near Z = 0
+    for F in (Float32, Float64), P in F[1.0e-2, 1, 1.0e2, 1.0e4, 1.0e5], T in F(300):F(7):F(2400)
+        ρ = hc(; P, T)
+        @test derivative(P -> hc(; P, T), P) ≈ ρ / P rtol = 0.05
+        @test derivative(T -> hc(; P, T), T) ≈ -ρ / T rtol = 0.1
+    end
+    for (P, T) in ((1.0e6, 900.0), (2.0e7, 640.0), (2.0e7, 700.0), (3.0e8, 1200.0))
+        h = 1.0e-5
+        ∂P(P, T) = derivative(P -> hc(; P, T), P)
+        ∂T(P, T) = derivative(T -> hc(; P, T), T)
+        @test ∂P(P, T) ≈ (hc(; P = P * (1 + h), T) - hc(; P = P * (1 - h), T)) / (2h * P) rtol = 1.0e-6
+        @test ∂T(P, T) ≈ (hc(; P, T = T * (1 + h)) - hc(; P, T = T * (1 - h))) / (2h * T) rtol = 1.0e-6
+        # second derivatives go through nested dual numbers
+        @test derivative(P -> ∂P(P, T), P) ≈ (∂P(P * (1 + h), T) - ∂P(P * (1 - h), T)) / (2h * P) rtol = 1.0e-5
+        @test derivative(P -> ∂T(P, T), P) ≈ derivative(T -> ∂P(P, T), T) rtol = 1.0e-8
+    end
+
+    # the three roots coincide at Z = 1/3, at 694.08 K and 32.23 MPa
+    @test GeoParams.MaterialParameters.Density.largest_cubic_root(1 / 3, 1 / 27) ≈ 1 / 3
+    @test all(
+        isfinite(hc(; P = 3.222878904835936e7 + i * 2.0^-28, T = 694.0791250197105 + j * 2.0^-43))
+            for i in -300:300, j in -300:300
+    )
+
+    # reference scales divide or multiply the density and must be positive
+    @test_throws "HalbachChatterjee_Density requires Tref > 0; got Tref = 0.0 K" HalbachChatterjee_Density(; Tref = 0.0K)
+    @test_throws "requires Pref > 0" HalbachChatterjee_Density(; Pref = -1.0e5Pa)
+    @test_throws "requires ρref > 0" HalbachChatterjee_Density(; ρref = NaN * kg / m^3)
+    @test_throws "RedlichKwong_Density requires Tref > 0" RedlichKwong_Density(; Tref = -1.0K)
+    @test_throws "requires Pref > 0" RedlichKwong_Density(; Pref = 0.0Pa)
+    @test_throws "requires ρref > 0" RedlichKwong_Density(; ρref = Inf * kg / m^3)
+    @test_throws "requires a finite T0" RedlichKwong_Density(; T0 = NaN * K)
+    @test_throws "requires finite coeffs" RedlichKwong_Density(; coeffs = (NaN, 1.0, 1.0))
+    @test_throws "IdealGas_Density requires Rs > 0" IdealGas_Density(; Rs = 0.0J / kg / K)
+    @test_throws ArgumentError IdealGas_Density(-461.5J / kg / K)
 end

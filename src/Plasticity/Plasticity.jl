@@ -18,6 +18,24 @@ export AbstractPlasticity,
     ∂F∂τII, ∂F∂P, ∂F∂λ,
     compute_εII
 
+# Called on the new law by the inner constructors, so that every way of building or copying a law
+# passes through it. The dilation angle may be negative, for compaction.
+function check_angles(p::AbstractPlasticity)
+    ϕ, Ψ = NumValue(p.ϕ), NumValue(p.Ψ)
+    0 ≤ ϕ < 90 ||
+        throw(ArgumentError("$(nameof(typeof(p))) requires a friction angle 0 ≤ ϕ < 90 in degrees; got ϕ = $ϕ"))
+    isfinite(Ψ) ||
+        throw(ArgumentError("$(nameof(typeof(p))) requires a finite dilation angle Ψ; got Ψ = $Ψ"))
+    return nothing
+end
+
+# `x / τII`, or zero at zero stress. Only the value of a dual number is tested, since the partials of
+# the invariant are NaN there.
+@inline function divide_by_invariant(x, τII)
+    r = x / τII
+    return ifelse(iszero(_plain(τII)), zero(r), r)
+end
+
 include("DruckerPrager.jl")    # DP plasticity
 include("DruckerPrager_regularised.jl")    # regularized DP plasticity
 include("DruckerPragerCap.jl")    # DP plasticity with tensile cap
@@ -29,7 +47,9 @@ Returns the gradient of the plastic flow potential `Q` with respect to the devia
 `τij` (given as a 3- or 6-component `NTuple`/`SVector`), i.e. the direction of plastic flow
 ``\\partial Q/\\partial \\tau_{ij}``. Also accessible as [`compute_plasticpotentialDerivative`](@ref).
 
-For Drucker-Prager laws, an optional keyword `τII` reuses a previously computed second invariant of `τij`.
+For [`DruckerPrager`](@ref) and [`DruckerPrager_regularised`](@ref), an optional keyword `τII` reuses a
+previously computed second invariant of `τij`. At zero stress, the apex of the cone, `Q` has no gradient and zeros
+are returned by convention. [`DruckerPragerCap`](@ref) follows the same convention.
 
 Keyword arguments (e.g. `P`, `Pf`, `EII`, `perturbation_C`) are forwarded to the component functions
 and define the state at which the gradient is evaluated.
@@ -39,12 +59,13 @@ function ∂Q∂τ end
 """
     ∂Q∂τII(p::AbstractPlasticity, τII; kwargs...)
 
-Returns the derivative of the plastic flow potential `Q` with respect to the second invariant of the
-deviatoric stress, ``\\partial Q/\\partial \\tau_{II}``.
+Returns half the derivative of the plastic flow potential `Q` with respect to the second invariant of
+the deviatoric stress, ``A_\\tau = \\tfrac{1}{2}\\partial Q/\\partial \\tau_{II}``, so that `λ̇ * ∂Q∂τII` is the
+invariant of the plastic strain rate. It is `1/2` for [`DruckerPrager`](@ref) and
+[`DruckerPrager_regularised`](@ref).
 
-For [`DruckerPragerCap`](@ref) the returned value is `Aτ = (∂Q/∂τII)/2`: the diagonal components of
-[`∂Q∂τ`](@ref) are `Aτ * τij / τII` and the shear components are `2Aτ * τij / τII`
-(engineering-shear convention), so `∂Q∂τII` is half the full derivative.
+The diagonal components of [`∂Q∂τ`](@ref) are `Aτ * τij / τII` and the shear components are
+`2Aτ * τij / τII` (engineering-shear convention); all are zero at zero stress.
 """
 function ∂Q∂τII end
 
@@ -114,7 +135,7 @@ for t in (:NTuple, :SVector)
                 p::Union{DruckerPrager, DruckerPrager_regularised}, τij::$(t){6};
                 τII = second_invariant(τij), kwargs...
             )
-            invτII = inv(τII)
+            invτII = divide_by_invariant(one(τII), τII)
             half_invτII = invτII / 2
             result = (
                 τij[1] * half_invτII, τij[2] * half_invτII, τij[3] * half_invτII,
@@ -127,7 +148,7 @@ for t in (:NTuple, :SVector)
                 p::Union{DruckerPrager, DruckerPrager_regularised}, τij::$(t){3};
                 τII = second_invariant(τij), kwargs...
             )
-            invτII = inv(τII)
+            invτII = divide_by_invariant(one(τII), τII)
             half_invτII = invτII / 2
             result = (τij[1] * half_invτII, τij[2] * half_invτII, τij[3] * invτII)
             return $(t === :NTuple ? :Tuple : :SVector)(result)
@@ -155,11 +176,11 @@ end
 # Plastic finite strain and strain rate
 
 """
-    plastic_strain(εvp::T, p::AbstractPlasticity{T}, τij, λ̇::T, dt::T)
+    plastic_strain(εvp::T, p::AbstractPlasticity, τij, λ̇::T, dt::T)
 
     Integrate the finite plastic strain. Equations from Duretz et al. 2019 G3
 """
-function plastic_strain(εvp::T, p::AbstractPlasticity{T}, τij, λ̇::T, dt::T; kwargs...) where {T}
+function plastic_strain(εvp::T, p::AbstractPlasticity, τij, λ̇::T, dt::T; kwargs...) where {T}
     return εvp += plastic_strain(p, τij, λ̇; kwargs...) * dt
 end
 

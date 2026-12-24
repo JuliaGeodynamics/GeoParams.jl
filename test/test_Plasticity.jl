@@ -2,6 +2,7 @@ using Test
 using GeoParams
 using StaticArrays
 using LaTeXStrings
+import ForwardDiff
 
 @testset "Plasticity.jl" begin
 
@@ -525,10 +526,43 @@ using LaTeXStrings
         end
     end
 
+    @testset "in-place routines agree with the scalar ones" begin
+        softening_C = LinearSoftening(0.0, 1.0e7, 0.0, 1.0)
+        P, τII, Pf, EII = [-1.0e5, 1.0e6, 3.0e7], [1.0e6, 1.0e7, 5.0e7], [0.0, 1.0e5, 2.0e5], [0.0, 0.3, 2.0]
+        λ = [0.0, 1.0e-15, 1.0e-14]
+        for (p, extra) in (
+                    (DruckerPrager(; softening_C), (;)),
+                    (DruckerPrager_regularised(; softening_C), (; λ)),
+                    (DruckerPragerCap(; softening_C, Ψ = 10.0), (;)),
+                ), perturbation_C in (1.0, 0.0, 0.7, [0.5, 1.0, 1.5])
+            states = (; P, τII, Pf, EII, perturbation_C, extra...)
+            at(i) = map(x -> x[i], states)
+            F = similar(P)
+            compute_yieldfunction!(F, p; states...)
+            @test F == [compute_yieldfunction(p; at(i)...) for i in 1:3]
+            compute_yieldfunction!(F, p, states)
+            @test F == [compute_yieldfunction(p; at(i)...) for i in 1:3]
+            if p isa DruckerPragerCap
+                compute_flowpotential!(F, p; states...)
+                @test F == [compute_flowpotential(p; at(i)...) for i in 1:3]
+            end
+        end
+    end
+
     @testset "plastic_strain / lambda" begin
         # plastic strain rate from named multiplier and stress
         dp = DruckerPrager(; C = 1.0e6Pa)
         @test compute_εII(dp, (; λ = 2.0, τII = 1.0e8, P = 0.0)) == compute_εII(dp, 2.0, 1.0e8, (; τII = 1.0e8, P = 0.0))
+        @test compute_εII(dp, (; λ = 2.0f0, τII = 1.0f8, P = 0.0f0)) === 1.0f0
+        @test compute_εII(dp, (; λ = 2.0, τII = 1.0e5, P = 0.0)) == 0
+        # yielding is tested at the positional τII
+        for p in (dp, DruckerPrager_regularised(; C = 1.0e6Pa, η_vp = 1.0e6Pa * s))
+            @test compute_εII(p, 2.0, 1.0e8, (; P = 0.0)) == 1
+            @test compute_εII(p, 2.0, 1.0e8) == 1
+            @test compute_εII(p, 2.0, 1.0e8, (; P = 0.0, τII = 0.0)) == 1
+            @test compute_εII(p, 2.0, 1.0e5, (; P = 0.0, τII = 1.0e8)) == 0
+            @test compute_εII(p, 2.0f0, 1.0f8, (; P = 0.0f0)) === 1.0f0
+        end
         mod = GeoParams.MaterialParameters.ConstitutiveRelationships
         p = DruckerPrager(; ϕ = 30.0, Ψ = 10.0, C = 1.0e7Pa)
         εvp = mod.plastic_strain(p, (1.0, 1.0, 1.0), 1.0e-15)
@@ -536,6 +570,8 @@ using LaTeXStrings
         # accumulating form: plastic_strain(εvp, p, τij, λ̇, dt)
         εvp2 = mod.plastic_strain(0.0, p, (1.0, 1.0, 1.0), 1.0e-15, 1.0e3)
         @test isfinite(εvp2) && εvp2 > 0
+        # the precision of the state may differ from that of the law
+        @test mod.plastic_strain(0.0f0, p, (1.0f0, 1.0f0, 1.0f0), 1.0f-15, 1.0f3) ≈ Float32(εvp2)
         @test isfinite(mod.lambda(1.0e6, p, 1.0e20, 1.0e19))
         @test isfinite(mod.lambda(1.0e6, p, 1.0e20, 1.0e19; K = 2.0e10, dt = 1.0e3, h = 1.0e5, τij = (1.0e6, 1.0e6, 1.0e6)))
         # hardening enters through dε_pl/dλ̇ = plastic_strain(p, τij, 1)
@@ -620,6 +656,93 @@ using LaTeXStrings
         end
     end
 
+    @testset "DruckerPragerCap derivatives in mixed precision" begin
+        softenings = (NoSoftening(), LinearSoftening(0.0, 1.0e7, 0.0, 1.0), DecaySoftening())
+        for softening_C in softenings, T in (Float32, Float64)
+            p = convert_precision(T, DruckerPragerCap(; Ψ = 10.0, softening_C))
+            # shear branch, tensile cap and the center of the cap
+            for (P, τII) in ((1.0e8, 1.0e8), (-5.0e4, 1.0e5), (-1.0e5, 0.0)), T1 in (Float32, Float64), T2 in (Float32, Float64)
+                kw = (; Pf = T2(1.0e3), EII = T2(0.25), perturbation_C = T2(0.9))
+                kw64 = (; Pf = 1.0e3, EII = 0.25, perturbation_C = 0.9)
+                for f in (∂Q∂P, ∂F∂P)
+                    @test (@inferred f(p, T1(P); τII = T2(τII), kw...))::T1 ≈ f(p, P; τII, kw64...) rtol = 1.0e-3
+                end
+                for f in (∂Q∂τII, ∂F∂τII)
+                    @test (@inferred f(p, T1(τII); P = T2(P), kw...))::T1 ≈ f(p, τII; P, kw64...) rtol = 1.0e-3
+                end
+                for τ in ((τII, -τII, 0.0), (0.0, 0.0, 0.0, τII, 0.0, 0.0))
+                    g = @inferred ∂Q∂τ(p, T1.(τ); P = T2(P), kw...)
+                    @test eltype(g) == T1
+                    @test all(isapprox.(g, ∂Q∂τ(p, τ; P, kw64...); rtol = 1.0e-3))
+                end
+            end
+        end
+
+        # dual numbers in the differentiated variable or in the state
+        cap = DruckerPragerCap(; Ψ = 10.0)
+        for (P, τII) in ((1.0e8, 1.0e8), (-5.0e4, 1.0e5))
+            hs = ((P, τII) -> ∂Q∂P(cap, P; τII), (P, τII) -> ∂F∂P(cap, P; τII), (P, τII) -> ∂Q∂τII(cap, τII; P), (P, τII) -> ∂F∂τII(cap, τII; P))
+            for h in hs
+                x, y = P, τII
+                xd, yd = ForwardDiff.Dual(x, 1.0), ForwardDiff.Dual(y, 1.0)
+                dx, dy = cbrt(eps()) * abs(x), cbrt(eps()) * abs(y)
+                @test ForwardDiff.partials(@inferred(h(xd, y)), 1) * x ≈ (h(x + dx, y) - h(x - dx, y)) / 2dx * x atol = 1.0e-6
+                @test ForwardDiff.partials(@inferred(h(x, yd)), 1) * y ≈ (h(x, y + dy) - h(x, y - dy)) / 2dy * y atol = 1.0e-6
+            end
+        end
+
+        # dual numbers in the softening variables
+        for g in (
+                x -> compute_yieldfunction(cap; P = -5.0e4, τII = 1.0e6, perturbation_C = x),
+                x -> compute_flowpotential(cap; P = -5.0e4, τII = 1.0e6, perturbation_C = x),
+                x -> ∂Q∂P(cap, -5.0e4; τII = 1.0e6, perturbation_C = x),
+            )
+            @test ForwardDiff.derivative(g, 0.9) ≈ (g(0.9 + 1.0e-5) - g(0.9 - 1.0e-5)) / 2.0e-5 rtol = 1.0e-6
+        end
+    end
+
+    @testset "DruckerPragerCap tensile strength" begin
+        # The cap lies between the apex -C cot(ϕ) of the Drucker-Prager line and zero pressure
+        for (C, pT) in ((1.0e7, 1.0e5), (0.0, -1.0e5), (1.0e4, -1.0e5), (1.0e7, -1.8e7), (1.0e7, NaN), (Inf, -1.0e5))
+            @test_throws ArgumentError DruckerPragerCap(; C = C * Pa, pT = pT * Pa)
+        end
+        @test_throws "pT ≤ 0" DruckerPragerCap(; pT = 1.0e5Pa)
+        @test_throws "C cos(ϕ) + pT sin(ϕ) ≥ 0" DruckerPragerCap(; C = 0.0Pa)
+        @test DruckerPragerCap(; C = 0.0Pa, ϕ = 0.0) isa DruckerPragerCap
+        @test_throws ArgumentError DruckerPragerCap(; C = 1.0e7, pT = -1.8e7)
+
+        # With pT at the apex the cap vanishes and the law is Drucker-Prager, also when rounding, here
+        # or by a change of units or precision, moves pT past the apex.
+        for T in (Float64, Float32), ϕ in T.(1:7:85), C in T.((1.0e6, 1.3e7, 3.7e7))
+            cap = DruckerPragerCap(; ϕ, C = C * Pa, pT = -C * cotd(ϕ) * Pa)
+            dp = DruckerPrager(; ϕ, C = C * Pa)
+            @test nondimensionalize(cap, CharUnits_GEO) isa DruckerPragerCap
+            @test convert_precision(Float32, cap) isa DruckerPragerCap{Float32}
+            for P in T.((0.0, 1.0e7, 1.0e9)), τII in T.((0.0, 1.0e6, 1.0e8))
+                @test compute_yieldfunction(cap; P, τII) ≈ compute_yieldfunction(dp; P, τII) atol = 10 * eps(T) * (C + P + τII)
+            end
+        end
+
+        # Without cohesion Q = τII - sin(Ψ) P
+        soft = DruckerPragerCap(; Ψ = 10.0, softening_C = LinearSoftening(0.0, 1.0e7, 0.0, 1.0))
+        for (p, state) in (
+                (DruckerPragerCap(; Ψ = 10.0, C = 0.0Pa, pT = 0.0Pa), (;)),
+                (DruckerPragerCap(; Ψ = 10.0), (; perturbation_C = 0.0)),
+                (soft, (; EII = 1.0)),
+            )
+            @test compute_flowpotential(p; P = 1.0e6, τII = 1.0e7, state...) ≈ 1.0e7 - sind(10) * 1.0e6
+            @test compute_yieldfunction(p; P = 1.0e6, τII = 1.0e7, state...) ≈ 1.0e7 - 0.5e6
+        end
+
+        # C and pT may be given in different units of stress, and pT defaults to Pa
+        state = (; P = 1.0, τII = 20.0)
+        cap = DruckerPragerCap(; C = 10.0MPa)
+        @test UnitValue(cap.pT) ≈ -0.1MPa
+        @test compute_yieldfunction(cap; state...) ≈ compute_yieldfunction(DruckerPragerCap(); P = 1.0e6, τII = 2.0e7) / 1.0e6
+        @test compute_yieldfunction(DruckerPragerCap(; pT = -0.1MPa); P = 1.0e6, τII = 2.0e7) ≈
+            compute_yieldfunction(DruckerPragerCap(); P = 1.0e6, τII = 2.0e7)
+    end
+
     @testset "DruckerPrager generic (args, kwargs) interfaces" begin
         p = DruckerPrager(; C = 1.0e6)
         a = (; P = 1.0e6, τII = 2.0e7)
@@ -684,7 +807,113 @@ end
                 @test component(law, τij; τII = 2τII) ≈ expected[i] / 2
             end
         end
-        # The undefined direction at zero stress retains its existing NaN behavior.
-        @test all(isnan, ∂Q∂τ(law, ntuple(_ -> zero(T), N)))
+    end
+end
+
+@testset "Drucker-Prager at zero stress" begin
+    CR = GeoParams.MaterialParameters.ConstitutiveRelationships
+    for law in (DruckerPrager(), DruckerPrager_regularised(), DruckerPragerCap()), T in (Float32, Float64), N in (3, 6)
+        zeros_N = ntuple(_ -> zero(T), N)
+        components = N == 3 ? (CR.∂Q∂τxx, CR.∂Q∂τyy, CR.∂Q∂τxy) :
+            (CR.∂Q∂τxx, CR.∂Q∂τyy, CR.∂Q∂τzz, CR.∂Q∂τyz, CR.∂Q∂τxz, CR.∂Q∂τxy)
+        for τij in (zeros_N, SVector(zeros_N))
+            @test (@inferred ∂Q∂τ(law, τij)) === τij
+            @test (@inferred ∂Q∂τ(law, τij; τII = zero(T))) === τij
+            @test all(f -> f(law, τij) === zero(T), components)
+            @test all(f -> f(law, τij; τII = zero(T)) === zero(T), components)
+            @test CR.plastic_strain(law, τij, one(T)) === zero(T)
+        end
+        # the convention is confined to zero stress
+        @test all(isnan, ∂Q∂τ(law, ntuple(i -> i == 1 ? T(NaN) : zero(T), N)))
+        law isa DruckerPragerCap && continue
+        @test iszero(ForwardDiff.jacobian(τ -> ∂Q∂τ(law, τ), SVector(zeros_N)))
+        @test ∂Q∂τII(law, zero(T)) === T(0.5)
+    end
+    for T in (Float32, Float64)
+        F, ηve, ηvp = T(1.0e6), T(1.0e20), T(1.0e19)
+        kw = (; K = T(2.0e10), dt = T(1.0e3), h = T(1.0e10), τij = (zero(T), zero(T), zero(T)))
+        λ = @inferred CR.lambda(F, DruckerPrager(), ηve, ηvp; kw...)
+        @test λ isa T && λ ≈ F / (ηve + ηvp)
+    end
+end
+
+@testset "plastic multiplier without dilation" begin
+    CR = GeoParams.MaterialParameters.ConstitutiveRelationships
+    for T in (Float32, Float64)
+        F, ηve, ηvp = T(1.0e6), T(1.0e20), T(1.0e19)
+        for dt in (zero(T), T(1.0e3))
+            λ = @inferred CR.lambda(F, DruckerPrager(), ηve, ηvp; K = T(Inf), dt)
+            @test λ isa T && λ ≈ F / (ηve + ηvp)
+        end
+        # incompressible elasticity permits no dilation
+        @test iszero(CR.lambda(F, DruckerPrager(; Ψ = 10.0), ηve, ηvp; K = T(Inf), dt = T(1.0e3)))
+    end
+end
+
+@testset "extra keywords are ignored" begin
+    state = (; P = 1.0e6, τII = 1.0e7, Pf = 1.0e5, EII = 0.1, perturbation_C = 0.9)
+    softening_C = LinearSoftening(0.0, 1.0e7, 0.0, 1.0)
+    allocated(f::F, p, x; kw...) where {F} = @allocated f(p, x; kw...)
+    allocated_F(p; kw...) = @allocated compute_yieldfunction(p; kw...)
+    for law in (DruckerPrager, DruckerPrager_regularised, DruckerPragerCap), p in (law(), law(; softening_C))
+        s = p isa DruckerPrager_regularised ? merge(state, (; λ = 1.0e-15)) : state
+        F = @inferred compute_yieldfunction(p; s..., T = 300.0, phase = 1)
+        @test F === compute_yieldfunction(p; s...) === compute_yieldfunction(p, merge(s, (; T = 300.0)))
+        allocated_F(p; s..., T = 300.0)
+        @test allocated_F(p; s..., T = 300.0) == 0
+        for f in (∂Q∂P, ∂F∂P, ∂Q∂τII, ∂F∂τII, ∂F∂λ)
+            @test (@inferred f(p, 1.0e6; T = 300.0)) === f(p, 1.0e6)
+            allocated(f, p, 1.0e6; T = 300.0)
+            @test allocated(f, p, 1.0e6; T = 300.0) == 0
+        end
+        @test ∂Q∂τ(p, (1.0, 2.0, 3.0); T = 300.0) === ∂Q∂τ(p, (1.0, 2.0, 3.0))
+    end
+    cap = DruckerPragerCap()
+    @test compute_flowpotential(cap; state..., T = 300.0) === compute_flowpotential(cap; state...)
+end
+
+@testset "friction and dilation angles" begin
+    for law in (DruckerPrager, DruckerPrager_regularised, DruckerPragerCap)
+        for ϕ in (-10, -1.0e-3, 90, 120.0, NaN, Inf)
+            @test_throws "0 ≤ ϕ < 90" law(; ϕ, sinϕ = 0.5, cosϕ = 0.5)
+        end
+        for Ψ in (NaN, Inf)
+            @test_throws "finite dilation angle" law(; Ψ, sinΨ = 0.0, cosΨ = 1.0)
+        end
+        @test law(; ϕ = 0) isa law
+        @test law(; ϕ = 89.0) isa law
+        @test NumValue(law(; Ψ = -10).Ψ) == -10
+        @test law(; ϕ = 30.0f0, C = 1.0f7Pa) isa law
+    end
+end
+
+@testset "DruckerPragerCap with a friction angle that changes" begin
+    # C cos(ϕ) + pT sin(ϕ) is zero at ϕ = 45
+    strengths = (; ϕ = 30.0, C = 1.0e7Pa, pT = -1.0e7Pa)
+    for softening_ϕ in (
+            LinearSoftening(60.0, 30.0, 0.0, 1.0),
+            NonLinearSoftening(; ξ₀ = 30.0, Δ = -30.0),
+            NonLinearSoftening(; ξ₀ = 60.0, Δ = 30.0),
+            DecaySoftening(; n = -0.1),
+        )
+        @test_throws "at every friction angle" DruckerPragerCap(; strengths..., softening_ϕ)
+        # a tensile strength of zero is above the apex at every angle below 90
+        softening_ϕ isa DecaySoftening || @test DruckerPragerCap(; strengths..., pT = 0.0Pa, softening_ϕ) isa DruckerPragerCap
+    end
+    CharDim = GEO_units(; viscosity = 1.0e19, length = 10km)
+    for softening_ϕ in (
+            LinearSoftening(10.0, 30.0, 0.0, 1.0),
+            LinearSoftening(44.0, 30.0, 0.0, 1.0),
+            LinearSoftening(45.0, 30.0, 0.0, 1.0),
+            NonLinearSoftening(; ξ₀ = 30.0, Δ = 20.0),
+            DecaySoftening(),
+        )
+        p = DruckerPragerCap(; strengths..., softening_ϕ)
+        @test nondimensionalize(p, CharDim) isa DruckerPragerCap
+        @test convert_precision(Float32, p) isa DruckerPragerCap{Float32}
+        for EII in (0.0, 0.5, 1.0, 10.0)
+            # the end of the cap stays at pT
+            @test compute_yieldfunction(p; P = -1.0e7, τII = 0.0, EII) ≈ 0 atol = 1.0
+        end
     end
 end

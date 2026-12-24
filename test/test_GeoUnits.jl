@@ -612,6 +612,40 @@ using Unitful
         @test [1.0u"Pa", 2.0u"Pa"] .* gu2 == [3.0u"Pa", 6.0u"Pa"]
     end
 
+    @testset "dimensionalize laws with tuples of GeoUnits" begin
+        near(x, y) = x == y
+        # a unitless value is the same number whether or not it is marked as dimensional
+        near(x::GeoUnit, y::GeoUnit) =
+            (Unit(y) == NoUnits || isdimensional(x) == isdimensional(y)) &&
+            Unit(x) == Unit(y) && isapprox(x.val, y.val; rtol = 100eps(typeof(y.val)))
+        near(x::Tuple, y::Tuple) = length(x) == length(y) && all(map(near, x, y))
+        near(x::AbstractFloat, y::AbstractFloat) = isapprox(x, y; rtol = 100eps(typeof(y)))
+
+        oxd_wt = (62.4, 0.55, 20.01, 0.03, 3.22, 9.08, 3.52, 0.93, 2.0)
+        ρ(law, F) = compute_density(law, (; P = F(1.0e8), T = F(1473.15), mH2O = F(0.05)))
+        ε(law, F) = compute_εII(law, F(1.0e6); T = F(1473.15), mH2O = F(0.05))
+        # the characteristic mass of `GEO_units()`, 1e39 kg, exceeds the Float32 range
+        CD32 = GEO_units(; length = 10km, viscosity = 1.0e19Pas, stress = 1MPa, temperature = 800C)
+        for (CD, F) in ((GEO_units(), Float64), (CD32, Float64), (CD32, Float32)),
+                (law, f) in (
+                    (Melt_DensityX(), ρ), (Melt_DensityX(; oxd_wt), ρ),
+                    (GiordanoMeltViscosity(), ε), (GiordanoMeltViscosity(; oxd_wt, η0 = 10Pas), ε),
+                )
+
+            p = convert_precision(F, law)
+            nd = nondimensionalize(p, CD)
+            dim = @inferred dimensionalize(nd, CD)
+            for name in fieldnames(typeof(p))
+                @test near(getfield(dim, name), getfield(p, name))
+            end
+            @test typeof(dim) === typeof(nd)
+            @test f(dim, F) isa F
+            @test f(dim, F) ≈ f(p, F) rtol = 1000eps(F)
+            # a dimensional law is returned with the same fields
+            @test all(near(getfield(dimensionalize(p, CD), name), getfield(p, name)) for name in fieldnames(typeof(p)))
+        end
+    end
+
     @testset "dimensionalize (value, unit, CharDim) forms" begin
         CharDim = GEO_units()
         # 3-arg dimensionalize of a bare nondimensional value back to a unit

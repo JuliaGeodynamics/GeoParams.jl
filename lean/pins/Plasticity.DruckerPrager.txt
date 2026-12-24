@@ -9,6 +9,14 @@
     sinΨ::GeoUnit{T, U} = sind(Ψ)NoUnits # Dilation angle
     cosΨ::GeoUnit{T, U} = cosd(Ψ)NoUnits # Dilation angle
     C::GeoUnit{T, U1} = 10.0e6Pa # Cohesion
+
+    function DruckerPrager{T, U, U1, S1, S2}(
+            softening_ϕ, softening_C, ϕ, Ψ, sinϕ, cosϕ, sinΨ, cosΨ, C
+        ) where {T, U, U1, S1 <: AbstractSoftening, S2 <: AbstractSoftening}
+        s = new{T, U, U1, S1, S2}(softening_ϕ, softening_C, ϕ, Ψ, sinϕ, cosϕ, sinΨ, cosΨ, C)
+        check_angles(s)
+        return s
+    end
 end
 
 ### src/Plasticity/DruckerPrager.jl => yieldFunction
@@ -26,7 +34,7 @@ end
 
 ### src/Plasticity/DruckerPrager.jl => yieldFunction
 function compute_yieldfunction(
-        s::DruckerPrager; P = 0.0, τII = 0.0, Pf = 0.0, EII = 0.0, perturbation_C = 1.0
+        s::DruckerPrager; P = 0.0, τII = 0.0, Pf = 0.0, EII = 0.0, perturbation_C = 1.0, kwargs...
     )
     return s(; P = P, τII = τII, Pf = Pf, EII = EII, perturbation_C = perturbation_C)
 end
@@ -38,7 +46,7 @@ for t in (:NTuple, :SVector)
                 p::Union{DruckerPrager, DruckerPrager_regularised}, τij::$(t){6};
                 τII = second_invariant(τij), kwargs...
             )
-            invτII = inv(τII)
+            invτII = divide_by_invariant(one(τII), τII)
             half_invτII = invτII / 2
             result = (
                 τij[1] * half_invτII, τij[2] * half_invτII, τij[3] * half_invτII,
@@ -51,7 +59,7 @@ for t in (:NTuple, :SVector)
                 p::Union{DruckerPrager, DruckerPrager_regularised}, τij::$(t){3};
                 τII = second_invariant(τij), kwargs...
             )
-            invτII = inv(τII)
+            invτII = divide_by_invariant(one(τII), τII)
             half_invτII = invτII / 2
             result = (τij[1] * half_invτII, τij[2] * half_invτII, τij[3] * invτII)
             return $(t === :NTuple ? :Tuple : :SVector)(result)
@@ -81,5 +89,24 @@ end
     Tc = precision_of(F)
     K, dt, h, τij = convert_precision(Tc, (K, dt, h, τij))
     @unpack_val Tc sinϕ, cosϕ, sinΨ = p
-    return F * inv(ηve + ηvp + K * dt * sinΨ * sinϕ + h * cosϕ * dt * plastic_strain(p, τij, one(T)))
+    # zero without dilation, also for an infinite K
+    dilation = K * dt * sinΨ * sinϕ
+    dilation = ifelse(iszero(sinΨ), zero(dilation), dilation)
+    return F * inv(ηve + ηvp + dilation + h * cosϕ * dt * plastic_strain(p, τij, one(T)))
+end
+
+### src/Plasticity/Plasticity.jl => divideByInvariant
+@inline function divide_by_invariant(x, τII)
+    r = x / τII
+    return ifelse(iszero(_plain(τII)), zero(r), r)
+end
+
+### src/Plasticity/Plasticity.jl => yieldFunction, lambda
+function check_angles(p::AbstractPlasticity)
+    ϕ, Ψ = NumValue(p.ϕ), NumValue(p.Ψ)
+    0 ≤ ϕ < 90 ||
+        throw(ArgumentError("$(nameof(typeof(p))) requires a friction angle 0 ≤ ϕ < 90 in degrees; got ϕ = $ϕ"))
+    isfinite(Ψ) ||
+        throw(ArgumentError("$(nameof(typeof(p))) requires a finite dilation angle Ψ; got Ψ = $Ψ"))
+    return nothing
 end

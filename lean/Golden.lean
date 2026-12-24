@@ -132,7 +132,7 @@ def druckerPrager2DCSV : String :=
       for C in [1e6, 2e7] do
         for (P, Pf) in [(0.0, 0.0), (1e8, 3e7), (-5e6, 0.0)] do
           for (xx, yy, xy) in [(1e6, -1e6, 0.0), (0.0, 0.0, 3e6), (2e6, 5e5, -7e5),
-              (-4e7, 1e7, 2e7)] do
+              (-4e7, 1e7, 2e7), (0.0, 0.0, 0.0)] do
             k := k + 1
             let τII := TensorAlgebra.secondInvariantVoigt2 xx yy xy
             let pert := if k % 2 == 0 then 1.0 else 0.9
@@ -152,7 +152,7 @@ def druckerPrager3DCSV : String :=
     for (xx, yy, zz, yz, xz, xy) in [(1e6, -1e6, 0.0, 0.0, 0.0, 0.0),
         (0.0, 0.0, 0.0, 0.0, 0.0, 3e6), (0.0, 0.0, 0.0, 2e6, 0.0, 0.0),
         (2e6, 5e5, -2.5e6, 1e5, -3e5, 7e5),
-        (-4e7, 1e7, 3e7, 2e7, 5e6, -1e7)] do
+        (-4e7, 1e7, 3e7, 2e7, 5e6, -1e7), (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)] do
       let dq := DruckerPrager.dQdτ3 xx yy zz yz xz xy
       rows := rows ++ [[xx, yy, zz, yz, xz, xy, dq.1, dq.2.1, dq.2.2.1, dq.2.2.2.1, dq.2.2.2.2.1,
         dq.2.2.2.2.2, DruckerPrager.plasticStrain3 xx yy zz yz xz xy 1.0]]
@@ -302,7 +302,7 @@ def gbsCSV : String :=
       "eps_of_tau", "tau_of_eps", "deps_dtau", "dtau_deps"] <| Id.run do
     let mut rows := []
     for (n, p, A, E, V, app) in [(3.5, -2.0, 6.5e-30, 400e3, 18e-6, 1.0),
-        (2.0, -1.0, 1.0e-20, 300e3, 0.0, 3.0)] do
+        (2.0, -1.0, 1.0e-20, 300e3, 0.0, 3.0), (1.0, 0.5, 1.0e-18, 350e3, -5e-6, 2.0)] do
       let (FT, FE) := correction app
       let q : GBS.Params Float := { n, p, A, E, V, R, FT, FE }
       for d in [1e-5, 1e-3] do

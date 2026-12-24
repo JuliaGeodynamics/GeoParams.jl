@@ -81,6 +81,163 @@ settled, add `(ruled: <decision>)` to its `Ruling` field. Do not delete items.
 - Ruling: (ruled: A. A result that is not finite is evaluated again in the stored
   precision, and only the result is narrowed.)
 
+## Melt_DensityX: is `mH2O` the water mass fraction of the melt?
+
+- Julia: `src/Density/Density.jl`, call method of `Melt_DensityX`, keyword `mH2O`
+- Reading A: `100 * mH2O` replaces the ninth entry of `oxd_wt`, and the nine contents are then
+  normalized to 100 %.
+- Reading B: `mH2O` is the mass fraction of water in the melt, and the other eight oxides share
+  `1 - mH2O`.
+- Modeled: A, in `withWater` and `equationofstate-melt-specific-volume`
+- Why: the code does A. The keyword's name, for a melt water content as a mass fraction, suggests B.
+  They agree only if the dry contents add up to `100 (1 - mH2O)`. The default dry contents add up to
+  98.97, so `mH2O = 0.05` gives a melt with 4.81 % water.
+  Remedies: keep A, or divide the dry contents by their sum and multiply them by
+  `100 (1 - mH2O)`, which changes the density of every call with `mH2O`.
+- Ruling: (ruled: A. The docstring states the resulting water mass fraction.)
+
+## Melt_DensityX: should the unused keywords be accepted?
+
+- Julia: `src/Density/Density.jl`, keyword constructor of `Melt_DensityX`
+- Reading A: `norm_MP` and `sum_XMW` are derived from `oxd_wt` and `MW`, and are keywords only so
+  that a law can be rebuilt from its fields.
+- Reading B: a caller may set them.
+- Modeled: A, in `Oxides`, which has no such fields
+- Why: `Melt_DensityX(; sum_XMW = 1kg / mol)` returns the same densities as `Melt_DensityX()`
+  without a message. The density does not read `ρ0`, `α`, `β` and `sum_Vliq` either; `get_α` reads
+  `α`. Remedies: document the keywords as derived or unused, or reject them.
+- Ruling: (ruled: A. The docstring names the derived keywords and the fields that the density does
+  not use.)
+
+## Density laws: which units do parameters have when the state has none?
+
+- Julia: `src/Density/Density.jl`, constructors and call methods of all density laws; the values
+  come from `convert(GeoUnit, x)` in `src/Units.jl`
+- Reading A: parameters must be given in SI units if the law is called with plain numbers.
+- Reading B: parameters may be given in any unit and are converted to SI units.
+- Modeled: A, in every definition of `Density.EquationOfState`
+- Why: the number is stored as given, and a call with plain numbers reads it without its unit.
+  `HalbachChatterjee_Density(; Pref = 0.1MPa)(; P = 1e8, T = 1473.15)` returns 2 % of the value for
+  `Pref = 1e5Pa`, and `IdealGas_Density(; Rs = 0.4615kJ / kg / K)` a thousand times the value for
+  `Rs = 461.5J / kg / K`. Calls with unitful `P` and `T`, and nondimensionalized laws, are correct.
+  Other laws built on `GeoUnit` share this.
+- Ruling: open, tracked for a package-wide decision. The docstrings of the four laws of
+  `Density.EquationOfState` and `docs/src/man/nondimensionalize.md` state reading A.
+## Creep laws: must the fugacity `f` be positive?
+
+- Julia: `src/CreepLaw/DislocationCreep.jl` and `src/CreepLaw/DiffusionCreep.jl`, `compute_εII` and
+  `compute_τII`; "Water fugacity and water content" in `docs/src/man/creeplaws.md`
+- Reading A: `f > 0` is a precondition. `f = 0` is a dry limit in which a wet law (`r > 0`) does not
+  flow.
+- Reading B: `f = 0` is an error, or selects a dry law.
+- Modeled: A, as the hypothesis `0 < f`, and in `dislocation-rate-zero-without-fugacity`,
+  `dislocation-stress-unbounded-without-fugacity` and their `diffusion-` counterparts
+- Why: for `DislocationCreep(; n = 3.5, r = 1.2)`, `T = 1500.0` and `f = 0.0`, `compute_εII` returns
+  `0.0` and `compute_τII` returns `Inf`. With `f = -1.0` and a non-integer `r` both throw a
+  `DomainError`. The docstrings of both laws and the manual state the precondition and the limit.
+- Ruling: (ruled: A)
+
+## Creep laws: should a constructor reject an `A` whose unit contradicts the exponents?
+
+- Julia: constructors of `DislocationCreep`, `DiffusionCreep` and `GrainBoundarySliding`;
+  `nondimensionalize(::GeoUnit, ::GeoUnits)` in `src/Units.jl`
+- Reading A: `A` must carry `Pa^(-n - r) * m^(-p) / s`, and anything else is a user error.
+- Reading B: the unit of `A` is the caller's responsibility.
+- Modeled: B. The unit of `A` is not part of `Params`.
+- Why: `nondimensionalize` scales `A` by its own unit. For `n = 3`, `r = 0`, the laws with
+  `A = 1.0Pa^-3 / s` and `A = 1.0Pa^-2 / s` have the same `compute_εII` on plain numbers and different
+  scaled `A`; an `A` without unit is not scaled. But A would reject two entries of the database,
+  `Dislocation.wet_olivine1_Hirth_2003` and `Diffusion.wet_olivine1_Hirth_2003`, whose `f` is a
+  dimensionless water content, so that `A` rightly carries `Pa^-n`. It would also reject overrides such
+  as `SetDislocationCreep(law; n = 3.1)`, which keep the unit of the tabulated `A`, and laws given in
+  plain numbers. Remedies: warn in `nondimensionalize`; accept both `Pa^(-n - r)` and `Pa^-n`, and
+  require `A` along with an override of `n`, `r` or `p`; or leave it to the docstrings, which state it.
+- Ruling: (ruled: B. No check, because shipped entries differ; the docstrings state the unit that
+  `nondimensionalize` needs.)
+
+## Grain boundary sliding: should copies of a law keep a custom gas constant?
+
+- Julia: `src/CreepLaw/GrainBoundarySliding.jl`, `remove_tensor_correction`; also
+  `Transform_DislocationCreep`, `Transform_DiffusionCreep` and `Transform_GrainBoundarySliding`
+- Reading A: `remove_tensor_correction` changes only `FT` and `FE`, so `R` is kept.
+- Reading B: `R` is reset to its default.
+- Modeled: neither
+- Why: `R` divides the Arrhenius exponent. In a nondimensionalized law it is about 1, so that the
+  dimensional default `8.3145` in its place divides the exponent by 8.3. The database entries all use
+  the default.
+- Ruling: (ruled: A. `remove_tensor_correction` and the `Transform_*` functions keep `R`.)
+
+## Creep laws: which units may an override of `A` have?
+
+- Julia: `Transform_DiffusionCreep` and `Transform_GrainBoundarySliding`, reached by
+  `SetDiffusionCreep(law; A)` and `SetGrainBoundarySliding(law; A)`
+- Reading A: any unit of the right dimension.
+- Reading B: only a product of a length, `Pa` with a prefix, and a time.
+- Modeled: neither
+- Why: the powers are read from the first and second factor of the unit in alphabetical order, so
+  `A = 1.0e-10Pa^-1 / s` with `p = 0` and `A = 1.0e-10bar^-1 * m^3 / s` throw a `DimensionError`. Remedy:
+  look the powers up by dimension.
+- Ruling: open
+
+## Creep laws: what is the unit of an omitted `f` in the unitful methods?
+
+- Julia: methods for `Quantity` of `DislocationCreep` and `DiffusionCreep`, default `f = 1NoUnits`
+- Reading A: 1 Pa for a law in fugacity, as `docs/src/man/creeplaws.md` says ("1 Pa or 1 H/10⁶ Si").
+- Reading B: a dimensionless 1.
+- Modeled: neither
+- Why: for a law in fugacity the code follows B, and the strain rate has the wrong unit:
+  `compute_εII(SetDislocationCreep(Dislocation.wet_olivine_Hirth_2003), 1.0e6Pa; T = 1500K)` is in
+  `Pa^-1.2 / s`. Its number is that of A. Remedy: choose the unit of the default from that of `A`, or
+  require `f` when `r ≠ 0`.
+- Ruling: open
+## Drucker-Prager: does `compute_εII(p, λdot, τII, args)` test yielding at its argument `τII`?
+
+- Julia: `src/Plasticity/DruckerPrager.jl`, `compute_εII(p::DruckerPrager, λdot, τII, args)`, and the
+  method of the same form in `src/Plasticity/DruckerPrager_regularised.jl`
+- Reading A: `args` holds the whole state. The yield function is evaluated at `args.τII`, zero if
+  absent, and the positional `τII` is not used for it.
+- Reading B: the positional `τII` is the stress at which yielding is tested, as in
+  `compute_yieldfunction(p, merge(args, (; τII)))`.
+- Modeled: neither
+- Why: for `p = DruckerPrager(; C = 1e6Pa)`, `compute_εII(p, 2.0, 1e8, (; P = 0.0))` returns `0.0`
+  although `τII = 1e8` is far above yield; with `(; P = 0.0, τII = 1e8)` it returns `1.0`. The form
+  `compute_εII(p, args)` passes both and is not affected. B changes the first result to `1.0`; a
+  third remedy is to throw when `args` has no `τII`.
+- Ruling: (ruled: B. The positional `τII` is used, and a `τII` in `args` is ignored.)
+
+## Drucker-Prager: does the in-place yield function apply `perturbation_C`?
+
+- Julia: `compute_yieldfunction!(F, s; P, τII, Pf, EII, kwargs...)` of `DruckerPrager` and
+  `DruckerPrager_regularised`
+- Reading A: the perturbation of the cohesion is honored, as in the scalar `compute_yieldfunction`
+  and in the in-place method of `DruckerPragerCap`.
+- Reading B: the in-place method does not support it.
+- Modeled: neither; `yieldFunction` models the scalar method, which applies it.
+- Why: the keyword is accepted through `kwargs...` and ignored. For `DruckerPrager(; C = 1e6Pa)`,
+  `P = 1e6` and `τII = 1e7`, `perturbation_C = 0.0` gives `8.633974596215561e6` in place and `9.5e6`
+  from the scalar method. A changes the first value; B should reject the keyword.
+- Ruling: (ruled: A. The in-place method agrees with the scalar one, for a number or an array.)
+
+## PowerLawPermeability: is the porosity normalized by the stored `ϕ`?
+
+- Julia: `src/Permeability/Permeability.jl`, `PowerLawPermeability`, field `ϕ` ("reference porosity")
+  and its call method
+- Reading A: `k = c k0 ϕ^n`, as the formula of the docstring, `param_info`, `show` and the tests say.
+  The field is superfluous.
+- Reading B: `k = c k0 (ϕ / ϕ_ref)^n`, where `k0` is the "reference permeability" at the stored
+  "reference porosity".
+- Reading C: `k = c k0 ϕ^n`, and the stored `ϕ` is the porosity where the caller gives none.
+- Modeled: A, in `powerLaw` and `permeability-powerlaw-stored-porosity`
+- Why: the call method never reads the field, and the docstring cites no reference.
+  `PowerLawPermeability(; ϕ = 0.1)(; ϕ = 0.2)` and `PowerLawPermeability(; ϕ = 0.5)(; ϕ = 0.2)` both
+  return `8.0e-15`; under B they return `8.0e-12` and `6.4e-14`. `PowerLawPermeability(; ϕ = 0.1)((;))`
+  returns `1.0e-18`, the value at the hard-coded default `0.01`; under C it returns `1.0e-15`. B is
+  `CarmanKozenyPermeability(; c = c * k0, ϕ0 = ϕ_ref, n)`.
+  Remedies: keep A and the docstring, which says that the field is not used; keep A and remove the
+  field, which changes the positional constructor; or B, which multiplies every value by
+  `ϕ_ref^(-n)`, a factor of `1e6` for the defaults; or C, which changes calls without a porosity.
+- Ruling: A. The field is kept and the docstring states that it is not used.
+
 ## Peierls creep: what strain rate above the Peierls stress?
 
 - Julia: `src/CreepLaw/PeierlsCreep.jl`, `compute_εII(::PeierlsCreep, τ; T)`
@@ -106,13 +263,9 @@ settled, add `(ruled: <decision>)` to its `Ruling` field. Do not delete items.
 - Why: the inverse formula fails at ordinary conditions. For `ε = 1e-15` and
   `T = 1600.0` it gives `-1.15e9` Pa for `dry_olivine_Goetze_1979` (`o = 1`) and
   `3.25e8` Pa for `dry_olivine_Demouchy_2013` (`o = 1/2`), at which the strain
-  rate is `2.5e-4`; at `ε = 0` it gives `-Inf` and `Inf`. The value is also a
-  starting guess of the Newton iterations of `CompositeRheology`:
-  `CompositeRheology(SetPeierlsCreep(GeoParams.Peierls.dry_olivine_Demouchy_2013),
-  LinearViscous(; η = 1e21Pa * s))` strains faster than that at any stress.
+  rate is `2.5e-4`; at `ε = 0` it gives `-Inf` and `Inf`.
 - Ruling: (ruled: B. The derivative is zero where the stress is constant. The
-  stress of a composite of serial elements is zero where its elements strain
-  faster than the given rate at zero stress.)
+  ruling is about the law alone, not about `CompositeRheology`.)
 
 ## Elasticity: should `ConstantElasticity` accept inconsistent moduli?
 

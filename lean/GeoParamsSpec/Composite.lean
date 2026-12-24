@@ -110,7 +110,7 @@ section Dislocation
 
 variable {p : Dislocation.Params ℝ} {T P f : ℝ}
 
-theorem dislocation_series (hp : p.Valid) (hf : 0 < f) :
+theorem dislocation_series (hp : p.Valid) (hA : 0 < p.A) (hf : 0 < f) :
     SeriesElement (fun τ => Dislocation.εII p τ T P f) where
   cont := by
     simp only [Dislocation.εII_def]
@@ -119,7 +119,7 @@ theorem dislocation_series (hp : p.Valid) (hf : 0 < f) :
   mono := by
     intro a ha b hb hab
     simp only [Dislocation.εII_def]
-    have := hp.A_pos; have := hp.FE_pos
+    have := hp.FE_pos
     have ha' : (0 : ℝ) ≤ a * p.FT := mul_nonneg ha hp.FT_pos.le
     have hpow : (a * p.FT) ^ p.n < (b * p.FT) ^ p.n :=
       Real.rpow_lt_rpow ha' (mul_lt_mul_of_pos_right hab hp.FT_pos) hp.n_pos
@@ -127,10 +127,10 @@ theorem dislocation_series (hp : p.Valid) (hf : 0 < f) :
   zero := by
     simp [Dislocation.εII_def, Real.zero_rpow hp.n_pos.ne']
 
-theorem dislocation_tendsto (hp : p.Valid) (hf : 0 < f) :
+theorem dislocation_tendsto (hp : p.Valid) (hA : 0 < p.A) (hf : 0 < f) :
     Tendsto (fun τ => Dislocation.εII p τ T P f) atTop atTop := by
   simp only [Dislocation.εII_def]
-  have := hp.FT_pos; have := hp.A_pos; have := hp.FE_pos
+  have := hp.FT_pos; have := hp.FE_pos
   have hc : 0 < p.A * f ^ p.r * Real.exp (-(p.E + P * p.V) / (p.R * T)) / p.FE := by positivity
   have h : Tendsto (fun τ => (τ * p.FT) ^ p.n) atTop atTop :=
     (tendsto_rpow_atTop hp.n_pos).comp (tendsto_id.atTop_mul_const hp.FT_pos)
@@ -143,20 +143,24 @@ section Diffusion
 
 variable {q : Diffusion.Params ℝ} {T P f d : ℝ}
 
-theorem diffusion_series (hq : q.Valid) (hf : 0 < f) (hd : 0 < d) :
+theorem diffusion_series (hq : q.Valid) (hA : 0 < q.A) (hf : 0 < f) (hd : 0 < d) :
     SeriesElement (fun τ => Diffusion.εII q τ T P f d) := by
-  simp only [Diffusion.εII_eq]; exact dislocation_series (hq.toDislocation hd) hf
+  simp only [Diffusion.εII_eq]
+  exact dislocation_series (hq.toDislocation hd) (Diffusion.Params.toDislocation_A_pos hA hd) hf
 
-theorem diffusion_tendsto (hq : q.Valid) (hf : 0 < f) (hd : 0 < d) :
+theorem diffusion_tendsto (hq : q.Valid) (hA : 0 < q.A) (hf : 0 < f) (hd : 0 < d) :
     Tendsto (fun τ => Diffusion.εII q τ T P f d) atTop atTop := by
-  simp only [Diffusion.εII_eq]; exact dislocation_tendsto (hq.toDislocation hd) hf
+  simp only [Diffusion.εII_eq]
+  exact dislocation_tendsto (hq.toDislocation hd) (Diffusion.Params.toDislocation_A_pos hA hd) hf
 
 end Diffusion
 
 /-- The composite of dislocation creep, diffusion creep and a linear viscous
-element, as in the golden vectors, has a unique stress for every `ε ≥ 0`. -/
+element, as in the golden vectors, has a unique stress for every `ε ≥ 0`.
+The prefactors are positive: both mechanisms are active. -/
 theorem seriesεII_root_unique {pdis : Dislocation.Params ℝ} {pdif : Diffusion.Params ℝ}
     {η T P f d ε : ℝ} (hdis : pdis.Valid) (hdif : pdif.Valid) (hη : 0 < η)
+    (hAdis : 0 < pdis.A) (hAdif : 0 < pdif.A)
     (hf : 0 < f) (hd : 0 < d) (hε : 0 ≤ ε) :
     ∃! τ, 0 ≤ τ ∧ seriesεII pdis pdif η τ T P f d = ε := by
   have := series_root_unique
@@ -164,8 +168,8 @@ theorem seriesεII_root_unique {pdis : Dislocation.Params ℝ} {pdif : Diffusion
       linearεII η]
     (fun i => by
       fin_cases i
-      · exact dislocation_series hdis hf
-      · exact diffusion_series hdif hf hd
+      · exact dislocation_series hdis hAdis hf
+      · exact diffusion_series hdif hAdif hf hd
       · exact linearεII_series hη)
     2 (linearεII_tendsto hη) hε
   simpa [Fin.sum_univ_three, seriesεII, add_assoc] using this

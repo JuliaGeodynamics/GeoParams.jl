@@ -7,6 +7,7 @@ module Density
 
 using Adapt
 using Parameters, Unitful, LaTeXStrings, MuladdMacro
+using ForwardDiff: Dual, value, partials
 using ..Units
 using ..PhaseDiagrams
 using GeoParams: AbstractMaterialParam, AbstractMaterialParamsStruct, @extractors, add_extractor_functions, AbstractPhaseDiagramsStruct
@@ -31,6 +32,17 @@ abstract type AbstractDensity{T} <: AbstractMaterialParam end
 Supertype of density parameterizations for volcanic conduit flow.
 """
 abstract type ConduitDensity{T} <: AbstractDensity{T} end
+
+# Parameter check, called on the new law by the inner constructors so that every way of building
+# or copying a law passes through it.
+function check_positive(p, names::Vararg{Symbol})
+    for name in names
+        v = getfield(p, name)
+        0 < NumValue(v) < Inf ||
+            throw(ArgumentError("$(nameof(typeof(p))) requires $name > 0; got $name = $(UnitValue(v))"))
+    end
+    return nothing
+end
 
 export compute_density, # calculation routines
     compute_density!, # in place calculation
@@ -477,6 +489,9 @@ Returns `NaN` for `T ≤ 273.15K` or `P ≤ 0` (`τ ≤ 0` or `ω ≤ 0`), since
 those exponents would otherwise throw an opaque low-level `DomainError` about
 complex exponentiation.
 
+A call with plain numbers for `P` and `T` uses the stored parameter values as given, so the parameters must then be
+in SI units (`Pref = 1e5Pa`, not `0.1MPa`) or the law nondimensionalized.
+
 # References
 - Huber C., Bachmann O. , Manga M., Two Competing Effects of Volatiles on Heat Transfer in Crystal-rich Magmas: Thermal Insulation vs Defrosting, Journal of Petrology, 847–867, https://doi.org/10.1093/petrology/egq003
 - Degruyter, W., Huber, C. (2014), A model for the eruption frequency of upper crustal silicic magma chambers, EPSL 403, 117-130, https://doi.org/10.1016/j.epsl.2014.06.047
@@ -501,7 +516,13 @@ struct RedlichKwong_Density{T, U1, U2, U3} <: AbstractDensity{T}
         U1 = typeof(T0U).types[2]
         U2 = typeof(PrefU).types[2]
         U3 = typeof(ρrefU).types[2]
-        return new{T, U1, U2, U3}(T.(coeffs), T0U, TrefU, PrefU, ρrefU)
+        p = new{T, U1, U2, U3}(T.(coeffs), T0U, TrefU, PrefU, ρrefU)
+        all(isfinite, p.coeffs) ||
+            throw(ArgumentError("RedlichKwong_Density requires finite coeffs; got coeffs = $(p.coeffs)"))
+        isfinite(NumValue(p.T0)) ||
+            throw(ArgumentError("RedlichKwong_Density requires a finite T0; got T0 = $(UnitValue(p.T0))"))
+        check_positive(p, :Tref, :Pref, :ρref)
+        return p
     end
     RedlichKwong_Density(coeffs, T0, Tref, Pref, ρref) = RedlichKwong_Density(; coeffs, T0, Tref, Pref, ρref)
 end
@@ -538,13 +559,24 @@ Ideal-gas density
 ```math
     \\rho_g = \\frac{P}{R_s T}
 ```
-with specific gas constant `Rs` (default: water vapor, ``R/M_w = 8.314/0.01802``).
-Unlike [`RedlichKwong_Density`](@ref) this is dimensionally homogeneous, so it
-nondimensionalizes cleanly and serves as the analytic derivative check for the
-Redlich–Kwong fit.
+with specific gas constant `Rs`; the default, 461.5 J/kg/K, is ``R/M_w`` of water vapor
+rounded to four digits. Like [`RedlichKwong_Density`](@ref) this is dimensionally
+homogeneous, so it nondimensionalizes cleanly. It serves as the analytic derivative
+check for the Redlich–Kwong fit.
+
+`P` and `T` are not checked: for `T > 0` the density is `0` at `P = 0` and negative for `P < 0`.
+
+A call with plain numbers for `P` and `T` uses the stored value of `Rs` as given, so `Rs` must
+then be in SI units (`461.5J/kg/K`, not `0.4615kJ/kg/K`) or the law nondimensionalized.
 """
 @with_kw_noshow struct IdealGas_Density{_T, U1} <: AbstractDensity{_T}
     Rs::GeoUnit{_T, U1} = 461.5J / kg / K   # specific gas constant
+
+    function IdealGas_Density{_T, U1}(Rs) where {_T, U1}
+        p = new{_T, U1}(Rs)
+        check_positive(p, :Rs)
+        return p
+    end
 end
 IdealGas_Density(args...) = promote_construct(IdealGas_Density, args...)
 isdimensional(s::IdealGas_Density) = isdimensional(s.Rs)
@@ -591,15 +623,20 @@ temperature (647 K) it is the vapor branch even where liquid water is stable.
 Against IAPWS-95 (Wagner & Pruß 2002) the density is within 0.8 % for
 0.1–400 MPa and 600–1200 °C (fitted to data at 100–1000 °C and 0.002–5 GPa), and it
 tends to the ideal-gas density as ``P \\to 0``. Below the critical temperature it deviates
-up to ~10 % from IAPWS-95 (e.g. 370 °C and 15 MPa). The cubic has three real roots up to
-~690 K: between 647 and 690 K at ~13–31 MPa the largest root is up to 60 % below IAPWS-95
-(650 K, 24 MPa), and the density jumps where the vapor-like root vanishes (at 673 K from
-205 to 480 kg/m³ between 27.7 and 27.8 MPa). Invalid inputs (``P \\le 0`` or
-``T \\le 0``) give `NaN`.
+up to ~10 % from IAPWS-95 (e.g. 370 °C and 15 MPa). The cubic has three positive roots up to
+694 K, where they merge at 32.2 MPa: between 647 and 690 K at ~13–31 MPa the largest root is
+up to 60 % below IAPWS-95 (650 K, 24 MPa), and the density jumps where the vapor-like root
+vanishes (at 673 K from 208 to 481 kg/m³ between 27.7 and 27.8 MPa). Invalid inputs
+(``P \\le 0`` or ``T \\le 0``) give `NaN`.
+
+Pressures above the fitted 5 GPa are extrapolated without a warning. Far above, ``b(P)`` falls to
+zero at 148.8 GPa, where the density diverges, and the density is negative at higher pressure.
 
 The fit's units enter through the reference quantities `Tref = 1K`, `Pref = 1e5Pa`
 (1 bar) and `ρref = 1e3kg/m^3` (1 g/cm³), so the law nondimensionalizes like
-[`RedlichKwong_Density`](@ref); they are not material parameters.
+[`RedlichKwong_Density`](@ref); they are not material parameters. A call with plain numbers for
+`P` and `T` uses their stored values as given, so they must then be in SI units (`Pref = 1e5Pa`,
+not `0.1MPa`) or the law nondimensionalized.
 
 # References
 - Halbach H., Chatterjee N.D. (1982), An empirical Redlich-Kwong-type equation of state for water to 1,000 °C and 200 kbar, Contributions to Mineralogy and Petrology 79, 337-345, https://doi.org/10.1007/BF00371526
@@ -609,12 +646,45 @@ The fit's units enter through the reference quantities `Tref = 1K`, `Pref = 1e5P
     Tref::GeoUnit{_T, U1} = 1.0K                # temperature unit of the fit
     Pref::GeoUnit{_T, U2} = 1.0e5Pa             # pressure unit of the fit (1 bar)
     ρref::GeoUnit{_T, U3} = 1.0e3kg / m^3       # density unit of M/V (1 g/cm³)
+
+    function HalbachChatterjee_Density{_T, U1, U2, U3}(Tref, Pref, ρref) where {_T, U1, U2, U3}
+        p = new{_T, U1, U2, U3}(Tref, Pref, ρref)
+        check_positive(p, :Tref, :Pref, :ρref)
+        return p
+    end
 end
 HalbachChatterjee_Density(args...) = promote_construct(HalbachChatterjee_Density, args...)
 isdimensional(s::HalbachChatterjee_Density) = isdimensional(s.ρref)
 
 function param_info(s::HalbachChatterjee_Density)
     return MaterialParamsInfo(; Equation = L"P = RT/(V - b(P)) - a(T)/(\sqrt{T} V (V + b(P))),\ \rho = M/V")
+end
+
+# Largest real root of Z³ - Z² + c Z - d = 0, written as t³ + s t + q = 0 with Z = t + 1/3
+@inline function largest_cubic_root(c, d)
+    Tc = precision_of(c)
+    s = c - Tc(1 / 3)
+    q = c / 3 - d - Tc(2 / 27)
+    Δ = (q / 2)^2 + (s / 3)^3
+    t = if Δ > 0
+        # Cardano; u is the larger-magnitude cube root, so u - s/(3u) does not cancel
+        u = cbrt(-q / 2 + copysign(sqrt(Δ), -q / 2))
+        u - s / (3u)
+    elseif iszero(s)   # triple root
+        zero(s)
+    else
+        r = sqrt(-s / 3)
+        2r * cos(acos(clamp(-q / (2r^3), -1, 1)) / 3)
+    end
+    return t + Tc(1 / 3)
+end
+
+# Implicit derivative of the root. The closed form has infinite intermediate derivatives at Δ = 0,
+# which rounding reaches at low pressure, where the root itself is smooth.
+@inline function largest_cubic_root(c::Dual{Tag}, d::Dual{Tag}) where {Tag}
+    c0, d0 = value(c), value(d)
+    Z = largest_cubic_root(c0, d0)
+    return Dual{Tag}(Z, (partials(d) - Z * partials(c)) / (3Z^2 - 2Z + c0))
 end
 
 @inline function (rho::HalbachChatterjee_Density)(; P = 0.0e0, T = 0.0e0, kwargs...)
@@ -630,20 +700,7 @@ end
         (Tc(6.3944e-2) + p * (Tc(2.3776e-5) + Tc(4.5717e-10) * p))
     A = a * p / (R^2 * θ^2 * sqrt(θ))
     B = b * p / (R * θ)
-    # Largest root of Z³ - Z² + c Z - AB = 0, written as t³ + s t + q = 0 with Z = t + 1/3
-    c = A - B - B^2
-    s = c - Tc(1 / 3)
-    q = c / 3 - A * B - Tc(2 / 27)
-    Δ = (q / 2)^2 + (s / 3)^3
-    t = if Δ > 0
-        # Cardano; u is the larger-magnitude cube root, so u - s/(3u) does not cancel
-        u = cbrt(-q / 2 + copysign(sqrt(Δ), -q / 2))
-        u - s / (3u)
-    else
-        r = sqrt(-s / 3)
-        2r * cos(acos(clamp(-q / (2r^3), -1, 1)) / 3)
-    end
-    Z = t + Tc(1 / 3)
+    Z = largest_cubic_root(A - B - B^2, A * B)
     return ρref * (M * p / (Z * R * θ))
 end
 @inline (s::HalbachChatterjee_Density)(args) = s(; args...)
@@ -697,8 +754,8 @@ end
     ρmelt = compute_density(rho.ρmelt, kwargs)
     ρsolid = compute_density(rho.ρsolid, kwargs)
     # Skip the gas EOS entirely when no gas is present: a zero-weighted term
-    # must not depend on ρgas's domain restrictions (gas laws return NaN for
-    # P ≤ 0).
+    # must not depend on ρgas's domain restrictions (RedlichKwong_Density and
+    # HalbachChatterjee_Density return NaN for P ≤ 0, IdealGas_Density for P = T = 0).
     ρgas = iszero(ϕ_gas) ? zero(ρmelt) : compute_density(rho.ρgas, kwargs)
     ϕ_m = 1 - ϕ_x - ϕ_gas
     return @muladd ϕ_m * ρmelt + ϕ_gas * ρgas + ϕ_x * ρsolid
@@ -720,24 +777,40 @@ Set a density depending on the oxide composition after the python script by Iaco
 - `oxd_wt::NTuple{9, T}`: Melt composition as 9-element Tuple containing concentrations
              in [wt%] of the following oxides ordered in the exact sequence \n
              (SiO2 TiO2 Al2O3 FeO MgO CaO Na2O K2O H2O) \n
-             Default values are for a hydrous N-MORB composition
+             Default values are for a hydrous N-MORB composition.
+             They must be nonnegative with a positive sum, and are normalized to 100 %
 
-The callable also accepts an `mH2O` keyword (melt water content, mass
-fraction) that overrides the struct's own `oxd_wt[9]` for that call,
-recomputing only the water-dependent aggregates. `mH2O` is accepted as
-given: GeoParams does not check it for consistency with any `Solubility` or
-other closure's dissolved-water output — that is the caller's/solver's
-responsibility.
+- `MW`, `MV`, `dVdT`, `dVdP`, `Tref`: molar weights, partial molar volumes at `Tref` and `P0`, their temperature and
+             pressure derivatives, and the reference temperatures of the nine oxides. `MW` and `MV` must be positive
+- `P0`: reference pressure of `MV`
+
+The constructor computes `norm_MP` (mole fractions) and `sum_XMW` (mean molar weight) from `oxd_wt` and `MW` and
+ignores values passed for these two keywords. The density does not use the fields `ρ0`, `α`, `β` and `sum_Vliq`.
+
+The density is `sum_XMW` divided by the volume of one mole of melt, which is linear in `P` and `T`. The law is
+calibrated up to 1,627 °C and 30 kbar and does not check the state. Far beyond that the volume of the default law
+falls to zero (at about 17 GPa for 1473 K), and the density is negative at higher pressure, such as 20 GPa.
+
+The callable also accepts an `mH2O` keyword that overrides the struct's own water content for that call. `100 * mH2O`
+takes the place of `oxd_wt[9]`, in the units of the other contents, and the nine contents are then normalized by their
+sum. The resulting water mass fraction is `mH2O / (sum(oxd_wt[1:8]) / 100 + mH2O)`, which equals `mH2O` only if the
+nine contents then add up to 100. The default dry contents add up to 98.97, so `mH2O = 0.05` gives 4.81 % water.
+The density is `NaN` for `mH2O < 0`, and for `mH2O = 0` if `oxd_wt[1:8]` are all zero, which leaves no melt.
+GeoParams does not check `mH2O` for consistency with any `Solubility` or other closure's dissolved-water output: that
+is the caller's/solver's responsibility.
+
+A call with plain numbers for `P` and `T` uses the stored parameter values as given, so the parameters must then be in
+SI units (`MW` in kg/mol, not g/mol) or the law nondimensionalized.
 
 ## References
 - Iacovino K & Till C (2019). DensityX: A program for calculating the densities of magmatic liquids up to 1,627 °C and 30 kbar. Volcanica 2(1), p 1-10. [doi:10.30909/vol.02.01.0110](https://dx.doi.org/10.30909/vol.02.01.0110)
 """
 struct Melt_DensityX{T, T1, T2, T3, T4, T5, T6, U, U1, U2, U3, U4, U5} <: AbstractDensity{T}
     oxd_wt::NTuple{9, T} # Oxide weight percent
-    MW::NTuple{9, T1}    # Molar weights g/mol
+    MW::NTuple{9, T1}    # Molar weights in kg/mol
     MV::NTuple{9, T2}    # Partial molar volumes
-    dVdT::NTuple{9, T3}  # Partial molar volumes
-    dVdP::NTuple{9, T4}  # Partial molar volumes
+    dVdT::NTuple{9, T3}  # Temperature derivatives of the partial molar volumes
+    dVdP::NTuple{9, T4}  # Pressure derivatives of the partial molar volumes
     Tref::NTuple{9, T5} # Reference temperature in K
     norm_MP::NTuple{9, T6} # Normalized molar proportions
     P0::GeoUnit{T, U}    # Pressure
@@ -763,6 +836,13 @@ struct Melt_DensityX{T, T1, T2, T3, T4, T5, T6, U, U1, U2, U3, U4, U5} <: Abstra
             sum_Vliq = 0.0m^3 / mol
         )
 
+        oxd_wt = float.(promote(oxd_wt...))
+        all(x -> 0 <= x < Inf, oxd_wt) && sum(oxd_wt) > 0 ||
+            throw(ArgumentError("Melt_DensityX requires oxd_wt ≥ 0 with a positive sum; got oxd_wt = $oxd_wt"))
+        all(x -> 0 < ustrip(UnitValue(convert(GeoUnit, x))) < Inf, MW) ||
+            throw(ArgumentError("Melt_DensityX requires MW > 0; got MW = $MW"))
+        all(x -> 0 < ustrip(UnitValue(convert(GeoUnit, x))) < Inf, MV) ||
+            throw(ArgumentError("Melt_DensityX requires MV > 0; got MV = $MV"))
         sum_XMW, norm_MP = compute_XMW_norm_MP(oxd_wt, MW)
 
         MWU = ntuple(i -> convert(GeoUnit, MW[i]), Val(9))
@@ -834,26 +914,24 @@ function (s::Melt_DensityX)(; P::Number = 0.0e0, T::Number = 0.0e0, mH2O = s.oxd
     T, mH2O = convert_precision(Tc, T), convert_precision(Tc, mH2O)
     # mH2O overrides the struct's own frozen water content for this call; the
     # water-dependent aggregates (sum_XMW, norm_MP) are only recomputed when
-    # it actually differs, so the default path stays exactly as fast as
-    # before this kwarg existed. mH2O is accepted as given: GeoParams does
-    # not check it for consistency with any Solubility/other closure's
-    # dissolved water — that is the caller's/solver's responsibility.
+    # it actually differs, which keeps the default path fast.
     P0, ρ0, sum_XMW, sum_Vliq, MV, dVdT, Tref, norm_MP, dVdP = if P isa Quantity
         (; MV, dVdT, dVdP, Tref, norm_MP) = s
         @unpack_units Tc P0, ρ0, sum_XMW, sum_Vliq = s
-        norm_MPv = unpack_units(norm_MP)
+        unpack(x) = map(y -> convert_precision(Tc, y), unpack_units(x))
+        norm_MPv = unpack(norm_MP)
         if mH2O != s.oxd_wt[9] / 100
-            oxd_wt = oxd_wt = s.oxd_wt[1:8]..., 100 * mH2O
-            sum_XMW, norm_MPv = compute_XMW_norm_MP(oxd_wt, unpack_units(s.MW))
+            oxd_wt = convert_precision(Tc, s.oxd_wt[1:8])..., 100 * mH2O
+            sum_XMW, norm_MPv = compute_XMW_norm_MP(oxd_wt, unpack(s.MW))
         end
-        P0, ρ0, sum_XMW, sum_Vliq, unpack_units(MV), unpack_units(dVdT), unpack_units(Tref), norm_MPv, unpack_units(dVdP)
+        P0, ρ0, sum_XMW, sum_Vliq, unpack(MV), unpack(dVdT), unpack(Tref), norm_MPv, unpack(dVdP)
 
     else
         (; MV, dVdT, dVdP, Tref, norm_MP) = s
         @unpack_val Tc P0, ρ0, sum_XMW, sum_Vliq = s
         norm_MPv = unpack_vals(Tc, norm_MP)
         if mH2O != convert_precision(Tc, s.oxd_wt[9] / 100)
-            oxd_wt = oxd_wt = s.oxd_wt[1:8]..., 100 * mH2O
+            oxd_wt = convert_precision(Tc, s.oxd_wt[1:8])..., 100 * mH2O
             sum_XMW, norm_MPv = compute_XMW_norm_MP(oxd_wt, unpack_vals(Tc, s.MW))
         end
         P0, ρ0, sum_XMW, sum_Vliq, unpack_vals(Tc, MV), unpack_vals(Tc, dVdT), unpack_vals(Tc, Tref), norm_MPv, unpack_vals(Tc, dVdP)
@@ -862,7 +940,9 @@ function (s::Melt_DensityX)(; P::Number = 0.0e0, T::Number = 0.0e0, mH2O = s.oxd
     sum_Vliq = @muladd (MV[1] + (dVdT[1] * (T - Tref[1])) + (dVdP[1] * (P - P0))) * norm_MP[1]
     Base.@nexprs 8 i -> sum_Vliq += @muladd (MV[i + 1] + dVdT[i + 1] * (T - Tref[i + 1]) + dVdP[i + 1] * (P - P0)) * norm_MP[i + 1]
 
-    return sum_XMW / sum_Vliq
+    ρ = sum_XMW / sum_Vliq
+    # A negative water content is outside the domain, but normalizes to a finite density
+    return mH2O >= 0 ? ρ : ρ * oftype(ustrip(ρ), NaN)
 end
 
 @inline (s::Melt_DensityX)(args) = s(; args...)

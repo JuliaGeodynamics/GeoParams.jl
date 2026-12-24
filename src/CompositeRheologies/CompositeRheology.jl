@@ -357,17 +357,6 @@ _compute_τII_harmonic_element(v::Parallel{T, N, Nplast, is_plastic}, EpsII, arg
 # a non-plastic || element contributes like a serial one; without it a composite of only || elements has no finite guess
 _compute_τII_harmonic_element(v::Parallel{T, N, 0}, EpsII, args) where {T, N} = inv(first(compute_τII(v, EpsII, args)))
 
-# Start of the stress iterations: the harmonic average, or, where an element makes it zero, that of the others. A
-# Peierls law takes zero stress for strain rates up to its rate at zero stress, where Newton steps can have zero length
-# (its slope is infinite for o < 1).
-function compute_τII_guess(v::CompositeRheology, EpsII, args)
-    τII = compute_τII_harmonic(v, EpsII, args)
-    iszero(τII) || return τII
-    sum_inv = nreduce(vi -> _finite_or_zero(first(_compute_τII_harmonic_element(vi, EpsII, args))), v.elements)
-    return iszero(sum_inv) ? τII : oftype(τII, inv(sum_inv))
-end
-@inline _finite_or_zero(x) = isfinite(x) ? x : zero(x)
-
 """
     compute_p_harmonic(v::CompositeRheology, EpsVol, args)
 
