@@ -21,8 +21,8 @@ Temperatures are plain numbers in the unit of `T₀` and `CT`. At and below the 
 `0 / 0`: that is `NaN` in `Float` and a meaningless `0` in `ℝ`, so every theorem about a viscosity
 assumes a temperature above the pole and a water content in `[0, 1]`. The golden vectors check the
 `NaN` at the pole, and Julia tests check it for both. The constructors also reject parameters that
-are not finite; real numbers have none of these. The recomputation in `Float64` of a `Float32` result that
-leaves the range of `Float32` is a matter of rounding and is not modeled. -/
+are not finite; real numbers have none of these. The recomputation in `Float64` of a `Float32`
+result that leaves the range of `Float32` is a matter of rounding and is not modeled. -/
 
 @[expose] public section
 
