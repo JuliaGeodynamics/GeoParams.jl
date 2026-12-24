@@ -1,0 +1,12 @@
+key	205109f9a9bb2b1c734e36128699cd0a451ae362e2d704473a0e5dc31ec90405
+id	verdict	reason
+permeability-hazen-increasing	FAITHFUL	0 < C is the constructor's 0 <= C without the zero that the docstring names; Ici 0 is the constructor's D10 >= 0. Excludes C / D10^2 or a law that does not read D10.
+permeability-hazen-homogeneous	FAITHFUL	ValidHazen is the constructor check "finite and not negative"; 0 < L is a characteristic length. Excludes C * D10 and C * D10^3, which scale by L and L^3; nondimensionalize divides D10 by L and leaves C, confirmed by running both forms.
+permeability-powerlaw-increasing	FAITHFUL	c, k0, n > 0 are the constructor's ranges without the zeros that the docstring names; Ici 0 is the range of a porosity. Excludes a law in 1 - ϕ and a negative exponent.
+permeability-powerlaw-bounds	FAITHFUL	p.Valid is the constructor check on c, k0 and n; 0 <= ϕ <= 1 is the range of a porosity. Documented "reached for c = 1 at ϕ = 1". Excludes c k0 (ϕ / ϕref)^n, which is not c k0 at ϕ = 1. At ϕ = 0 with n = 0 Julia also gives c k0.
+permeability-powerlaw-exponent	FAITHFUL	p.Valid is the constructor check; a, ϕ >= 0 is the range of a porosity. Excludes exp(n ϕ), ϕ^n / (1 - ϕ)^2 and the exponent n - 1. Zero porosity is finite because n >= 0, and x^0 = 1 there in Julia too.
+permeability-powerlaw-stored-porosity	FAITHFUL	Documented "stored but does not enter the permeability". c, k0, n > 0 are accepted by the constructor; 0 < ϕref < 1 is the range of a porosity. Excludes c k0 (ϕ / ϕref)^n, which equals c k0 at ϕref. The porosity is passed, so the default 0.01 plays no part.
+permeability-carmankozeny-reference	FAITHFUL	p.Valid is the constructor check, with ϕ0 > 0 so that the ratio is defined. Documented "the permeability at ϕ = ϕ0". Excludes c ϕ^n without the normalization and c (ϕ / ϕ0)^n / (1 - ϕ)^2.
+permeability-carmankozeny-increasing	FAITHFUL	c, n > 0 are the constructor's ranges without the zeros that the docstring names, ϕ0 > 0 is checked; Ici 0 is the range of a porosity. Excludes the inverted ratio ϕ0 / ϕ.
+permeability-carmankozeny-exponent	FAITHFUL	p.Valid is the constructor check; a, ϕ >= 0 is the range of a porosity. Excludes c (ϕ / ϕ0)^n / (1 - ϕ)^2 and a pow_check whose shortcut for n = 0 or n = 1 returns another power.
+permeability-carmankozeny-power-law	FAITHFUL	p.Valid is the constructor check, ϕ >= 0 is the range of a porosity, and the stored ϕref is arbitrary, as in the constructor. Relates two separately coded methods. Excludes the inverted ratio, a factor 1 / (1 - ϕ)^2, and a power law that reads ϕref.
