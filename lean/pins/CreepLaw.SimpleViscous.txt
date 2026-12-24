@@ -174,3 +174,45 @@ end
     p = @pow r^(n - 1)
     return n * η0 * p, (r, p)
 end
+
+### src/CreepLaw/CreepLaw.jl => Arrhenius.εII, Arrhenius.τII, Arrhenius.dεII_dτII, Arrhenius.dτII_dεII, Powerlaw.εII, Powerlaw.τII, Powerlaw.dεII_dτII, Powerlaw.dτII_dεII
+@inline _evaluate_kernel(kernel::F, a, x, args::Vararg{Any, N}) where {F, N} = evaluate_widening(kernel, a, x, args...)
+
+### src/CreepLaw/CreepLaw.jl => Arrhenius.εII, Arrhenius.τII, Arrhenius.dεII_dτII, Arrhenius.dτII_dεII, Powerlaw.εII, Powerlaw.τII, Powerlaw.dεII_dτII, Powerlaw.dτII_dεII
+@inline _evaluate_kernel(kernel::F, a, x::Union{Quantity, AbstractArray}, args::Vararg{Any, N}) where {F, N} = first(kernel(a, x, args...))
+
+### src/CreepLaw/CreepLaw.jl => Arrhenius.εII, Arrhenius.τII, Arrhenius.dεII_dτII, Arrhenius.dτII_dεII
+@inline _unit_temperature(a::ArrheniusType, x) = one(precision(a))
+
+### src/CreepLaw/CreepLaw.jl => Arrhenius.εII, Arrhenius.τII, Arrhenius.dεII_dτII, Arrhenius.dτII_dεII
+@inline _unit_temperature(a::ArrheniusType, x::Quantity) = one(precision(a)) * a.T_O.unit
+
+### src/CreepLaw/CreepLaw.jl => Arrhenius.viscosity
+@inline _law_temperature(a::ArrheniusType, T) = T
+
+### src/CreepLaw/CreepLaw.jl => Arrhenius.viscosity
+@inline _law_temperature(a::ArrheniusType, T::Quantity) = uconvert(a.T_O.unit, T)
+
+### src/Utils.jl => Powerlaw.εII, Powerlaw.τII, Powerlaw.dεII_dτII, Powerlaw.dτII_dεII
+@inline fastpow(x::Number, n::Integer) = x^n
+
+### src/Utils.jl => Powerlaw.εII, Powerlaw.τII, Powerlaw.dεII_dτII, Powerlaw.dτII_dεII
+@inline function fastpow(x::Number, n::AbstractFloat)
+    isinteger(n) && return x^Int(n)
+    # At zero and at subnormal numbers the derivative of `exp(log(x) * n)` is `0 * Inf`. `_plain`: a dual number
+    # of value zero compares by its partials.
+    v = _plain(x)
+    v >= floatmin(float(v)) && return exp(log(x) * n)
+    return x^n
+end
+
+### src/Utils.jl => Powerlaw.εII, Powerlaw.τII, Powerlaw.dεII_dτII, Powerlaw.dτII_dεII
+@inline function pow_check(x::T, n) where {T}
+    return if isone(x) || isone(n)
+        x
+    elseif iszero(n)
+        one(T)
+    else
+        fastpow(x, n)
+    end
+end

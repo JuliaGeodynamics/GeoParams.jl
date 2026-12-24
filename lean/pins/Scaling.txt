@@ -356,3 +356,33 @@ function DiffusionCreep(Name, d, n, r, p, A, E, V, R, Apparatus, FT, FE)
         Name = Name, d = d, n = n, r = r, p = p, A = A, E = E, V = V, R = R, Apparatus = Apparatus
     )
 end
+
+### src/Units.jl => dislocation, diffusion
+@inline _nondimensionalize(z::NTuple{N, GeoUnit}, g::Union{GeoUnits, Nothing}) where {N} = ntuple(i -> nondimensionalize(z[i], g), Val(N))
+
+### src/Units.jl => dislocation, diffusion
+@inline _nondimensionalize(z, ::Any) = z
+
+### src/Units.jl => dimensionalize
+@generated function dimensionalize(
+        MatParam::AbstractMaterialParam, g::Union{GeoUnits, Nothing}
+    )
+    Keys = fieldnames(MatParam)
+    N = length(Keys)
+    # All fields are replaced at once: constructors may reject a mix of dimensional and
+    # nondimensional fields.
+    return quote
+        Base.@_inline_meta
+        Vals = Base.@ntuple $N i -> _in_field(_dimensionalize, MatParam, $Keys[i], getfield(MatParam, $Keys[i]), g)
+        strip_type_parameters(MatParam)(Vals...)
+    end
+end
+
+### src/Units.jl => dimensionalize
+@inline _dimensionalize(z::Union{GeoUnit, AbstractMaterialParam}, g::Union{GeoUnits, Nothing}) = dimensionalize(z, g)
+
+### src/Units.jl => dimensionalize
+@inline _dimensionalize(z::NTuple{N, GeoUnit}, g::Union{GeoUnits, Nothing}) where {N} = ntuple(i -> dimensionalize(z[i], g), Val(N))
+
+### src/Units.jl => dimensionalize
+@inline _dimensionalize(z, ::Any) = z

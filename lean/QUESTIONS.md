@@ -393,6 +393,7 @@ settled, add `(ruled: <decision>)` to its `Ruling` field. Do not delete items.
   numbers", does not say what happens to a parameter with units.
 - Ruling: (ruled: A. Scaling a dimensional value with `NO_units()` throws an `ArgumentError` that
   says so.)
+
 ## PowerlawViscous: should the stress carry the factor 2 of the other viscous laws?
 
 - Julia: `src/CreepLaw/CreepLaw.jl`, docstring and `compute_τII` of `PowerlawViscous`

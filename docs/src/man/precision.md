@@ -68,8 +68,9 @@ The seismic-velocity corrections (`melt_correction`, `melt_correction_Takei`,
 `porosity_correction`, `anelastic_correction`) and `find_Xco2` run on the host only.
 
 `GEO_units` and `SI_units` choose the characteristic amount of substance so that the
-gas constant is 1. Activation energies then appear in units of `R` times the
-characteristic temperature, and molar masses stay within the `Float32` range.
+gas constant is approximately 1: the rounded value 8.3145 J/mol/K that the laws store
+becomes 1.0000045. Activation energies then appear approximately in units of `R` times
+the characteristic temperature, and molar masses stay within the `Float32` range.
 
 ```@docs
 precision_of
