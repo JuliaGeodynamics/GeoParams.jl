@@ -17,7 +17,9 @@ using GeoParams:
     AbstractMaterialParam,
     AbstractMaterialParamsStruct,
     AbstractPhaseDiagramsStruct,
-    PerpleX_LaMEM_Diagram
+    PerpleX_LaMEM_Diagram,
+    _isnormal,
+    _plain
 
 
 # to remove at some point
@@ -139,7 +141,7 @@ struct NONE <: AbstractUnitType end
     Structure that holds a GeoUnit parameter, and encodes the units and whether it is dimensional or not in the name.
 
     Having that is useful, as non-dimensionalization removes the units from a number and we thus no longer know how to transfer it back to the correct units.
-    With the GeoUnit struct, this information is retained, and we can thus redimensionalize it at a later StepRange
+    With the GeoUnit struct, this information is retained, and we can thus redimensionalize it at a later stage
 
 
 """
@@ -476,6 +478,15 @@ end
     cmYear = SecYear * 100     # to transfer m/s -> cm/yr
 end
 
+# Parameters are divided by powers of the characteristic values. The temperature is an absolute one.
+function _check_characteristic_values(; values...)
+    for (name, v) in pairs(values)
+        (ustrip(v) > 0 && isfinite(ustrip(v))) ||
+            throw(ArgumentError("characteristic values must be finite and positive; got $name = $v"))
+    end
+    return nothing
+end
+
 """
     GEO_units(;length=1000km, temperature=1000C, stress=10MPa, viscosity=1e20Pas)
 
@@ -484,6 +495,7 @@ Creates a non-dimensionalization object using GEO units.
 GEO units implies that upon dimensionalization, `time` will be in `Myr`, `length` in `km`, stress in `MPa`, etc.
 which is more convenient for typical geodynamic simulations than SI units
 The characteristic values given as input can be in arbitrary units (`km` or `m`), provided the unit is specified.
+Throws an `ArgumentError` unless they are finite and positive (the temperature in K).
 
 # Examples:
 ```jldoctest
@@ -528,11 +540,14 @@ function GEO_units(; length = 1000km, temperature = 1000C, stress = 10MPa, visco
     Sigma = uconvert(MPa, stress)
     Eta = uconvert(Pas, viscosity)
 
-    T_SI = uconvert(K, T)
-    Le_SI = uconvert(m, Le)
-    Sigma_SI = uconvert(Pa, Sigma)
+    # At least `Float64`: products such as the mass, 1e39 kg, and the volume exceed the range of
+    # `Float32` and `Int64`.
+    T_SI = 1.0 * uconvert(K, T)
+    Le_SI = uconvert(m, 1.0 * Le)
+    Sigma_SI = uconvert(Pa, 1.0 * Sigma)
+    _check_characteristic_values(; length = Le_SI, temperature = T_SI, stress = Sigma_SI, viscosity = Eta)
     Time_SI = Eta / Sigma_SI
-    Amount_SI = upreferred(float(Sigma_SI) * float(Le_SI)^3 / (Unitful.R * T_SI))   # gas constant becomes 1
+    Amount_SI = upreferred(Sigma_SI * Le_SI^3 / (Unitful.R * T_SI))   # gas constant becomes 1
     t = uconvert(Myr, Time_SI)
 
     return GeoUnits{GEO}(;
@@ -552,7 +567,7 @@ end
 """
     CharUnits = SI_units(length=1000m, temperature=1000K, stress=10Pa, viscosity=1e20)
 
-Specify the characteristic values using SI units
+Specify the characteristic values using SI units. Throws an `ArgumentError` unless they are finite and positive.
 
 # Examples:
 ```jldoctest
@@ -594,11 +609,14 @@ function SI_units(; length = 1000m, temperature = 1000K, stress = 10Pa, viscosit
     Sigma = uconvert(Pa, stress)
     Eta = uconvert(Pas, viscosity)
 
-    T_SI = uconvert(K, T)
-    Le_SI = uconvert(m, Le)
-    Sigma_SI = uconvert(Pa, Sigma)
+    # At least `Float64`: products such as the mass, 1e39 kg, and the volume exceed the range of
+    # `Float32` and `Int64`.
+    T_SI = 1.0 * uconvert(K, T)
+    Le_SI = uconvert(m, 1.0 * Le)
+    Sigma_SI = uconvert(Pa, 1.0 * Sigma)
+    _check_characteristic_values(; length = Le_SI, temperature = T_SI, stress = Sigma_SI, viscosity = Eta)
     Time_SI = Eta / Sigma_SI
-    Amount_SI = upreferred(float(Sigma_SI) * float(Le_SI)^3 / (Unitful.R * T_SI))   # gas constant becomes 1
+    Amount_SI = upreferred(Sigma_SI * Le_SI^3 / (Unitful.R * T_SI))   # gas constant becomes 1
     t = uconvert(s, Time_SI)
 
     return GeoUnits{SI}(;
@@ -618,7 +636,7 @@ end
 """
     CharUnits = NO_units(length=1, temperature=1, stress=1, viscosity=1)
 
-Specify the characteristic values in non-dimensional units
+Specify the characteristic values in non-dimensional units. Throws an `ArgumentError` unless they are finite and positive.
 
 # Examples:
 ```jldoctest
@@ -647,6 +665,7 @@ function NO_units(; length = 1, temperature = 1, stress = 1, viscosity = 1)
         error("viscosity should not have units")
     end
 
+    _check_characteristic_values(; length, temperature, stress, viscosity)
     T = temperature
     Le = length
     Sigma = stress
@@ -709,10 +728,10 @@ julia> upreferred(A)
 function nondimensionalize(param::GeoUnit{T, U}, g::Union{GeoUnits, Nothing}) where {T, U}
 
     if param.isdimensional
-        char_val = compute_units(param, g)
-        val_ND = upreferred.(param.val * param.unit) / char_val
-        val_ND_number = convert(T, val_ND)
-        param_ND = GeoUnit{T, U}(val_ND_number, param.unit, false)          # store new value, but keep original dimensions
+        # `1.0 *`: characteristic values such as the mass, 1e39 kg, exceed the Float32 range
+        val = upreferred.(1.0 * param.val * param.unit)
+        val_ND = val / (upreferred(param.unit) * _characteristic_value(param, g))
+        param_ND = GeoUnit{T, U}(_narrow(T, val_ND, val, param), param.unit, false)          # store new value, but keep original dimensions
 
     else
         param_ND = param
@@ -795,6 +814,23 @@ function nondimensionalize(
     end
 end
 
+# `x`, the scaled value of `param`, in the type `T` in which `param` is stored. `ref` is the value
+# before scaling: a result that `T` turns into zero or infinity is an error, unless `ref` was.
+function _narrow(::Type{T}, x, ref, param) where {T}
+    y = convert(T, x)
+    any(_out_of_range.(y, ustrip.(ref))) && _throw_out_of_range(precision_of(param.val), param)
+    return y
+end
+
+@inline _out_of_range(y, ref) =
+    (isfinite(_plain(ref)) && !isfinite(_plain(y))) || (iszero(_plain(y)) && !iszero(_plain(ref)))
+
+@noinline function _throw_out_of_range(::Type{T}, param) where {T}
+    from, to = param.isdimensional ? ("dimensional", "nondimensional") : ("nondimensional", "dimensional")
+    what = param.val isa Number ? "value $(param.val)" : "array"
+    throw(ArgumentError("the $to form of the $from $what, with unit $(param.unit), is outside the range of $T; use a wider type, or other characteristic units"))
+end
+
 nondimensionalize(args...) = nondimensionalize(Tuple(args[1:(end - 1)]), args[end])
 
 @inline dimension_types(::Unitful.Dimensions{T}) where {T} = T
@@ -804,24 +840,34 @@ nondimensionalize(args...) = nondimensionalize(Tuple(args[1:(end - 1)]), args[en
     compute_units(param::GeoUnit, g::GeoUnits)
 
 Returns the characteristic value of `param`'s physical dimension in the characteristic-units system
-`g`, used to nondimensionalize (or re-dimensionalize) quantities of that dimension.
+`g`, used to nondimensionalize (or re-dimensionalize) quantities of that dimension. The result has
+the numeric type of `param`; an `ArgumentError` is thrown if it is outside the range of that type.
 """
 function compute_units(
         param::GeoUnit{<:Union{T, AbstractArray{T}}, U}, g::GeoUnits
     ) where {T, U}
-    dim = Unitful.dimension(param.unit)              # Basic SI units
-    value::T = if dim == NoDims
-        one(T)
-    else
-        prod(dimension_types(dim)) do y
-            val::T = upreferred(getproperty(g, Unitful.name(y))).val      # Retrieve the characteristic value from structure g
-            pow = Float64(y.power)                                  # power by which it should be multiplied
-            val^pow                                     # multiply characteristic value
-        end
-    end
-    char_val_out = upreferred(param.unit) * value               # this is done for type-stability
+    value = convert(T, _characteristic_value(param, g))
+    (isfinite(_plain(value)) && !iszero(_plain(value))) ||
+        throw(ArgumentError("the characteristic value of $(param.unit) is outside the range of $T"))
+    return upreferred(param.unit) * value               # this is done for type-stability
+end
 
-    return char_val_out
+# The number in `compute_units`, in `Float64` or the wider type of `param`.
+_characteristic_value(param::GeoUnit, g::GeoUnits) =
+    _characteristic_value(promote_type(Float64, precision_of(param.val)), param, g)
+
+function _characteristic_value(::Type{W}, param, g) where {W}
+    dim = Unitful.dimension(param.unit)              # Basic SI units
+    dim == NoDims && return one(W)
+    bases = map(dimension_types(dim)) do y
+        convert(W, upreferred(getproperty(g, Unitful.name(y))).val)::W      # Retrieve the characteristic value from structure g
+    end
+    powers = map(y -> Float64(y.power), dimension_types(dim))             # power by which it should be multiplied
+    factors = map(^, bases, powers)
+    (all(_isnormal, factors) && all(_isnormal, cumprod(factors))) && return prod(factors)
+    # Powers of the mass and the time in units such as Pa^-8 leave the Float64 range while their
+    # product is inside it. Logarithms avoid that, at the cost of a few digits.
+    return exp(sum(map((b, p) -> p * log(b), bases, powers)))
 end
 
 """
@@ -829,7 +875,9 @@ end
 
 Non-dimensionalizes a material parameter structure (e.g., Density, CreepLaw)
 
-# """
+Throws an `ArgumentError` that names the law and the field if a nonzero finite parameter would
+become zero or infinite in the precision of the law.
+"""
 @generated function nondimensionalize(
         MatParam::T, g::Union{GeoUnits, Nothing}
     ) where {T <: AbstractMaterialParam}
@@ -838,8 +886,18 @@ Non-dimensionalizes a material parameter structure (e.g., Density, CreepLaw)
     N = length(Keys)
     return quote
         Vals = Base.@ntuple $N i ->
-        _nondimensionalize(getfield(MatParam, $Keys[i]), g)
+        _in_field(_nondimensionalize, MatParam, $Keys[i], getfield(MatParam, $Keys[i]), g)
         strip_type_parameters(MatParam)(Vals...)
+    end
+end
+
+# `f(args...)`, with the law `p` and its field `name` in front of the message of an `ArgumentError`.
+@inline function _in_field(f::F, p, name, args::Vararg{Any, N}) where {F, N}
+    return try
+        f(args...)
+    catch e
+        e isa ArgumentError || rethrow()
+        throw(ArgumentError("$(nameof(typeof(p))).$name: $(e.msg)"))
     end
 end
 
@@ -875,17 +933,8 @@ message names the law and field, prefixed by those of any enclosing law or phase
     ) where {T, P <: Union{AbstractMaterialParam, AbstractMaterialParamsStruct}}
     N = fieldcount(P)
     return quote
-        vals = Base.@ntuple $N i -> _converted_field(T, p, i)
+        vals = Base.@ntuple $N i -> _in_field(_field_precision, p, $(fieldnames(P))[i], T, getfield(p, i))
         strip_type_parameters(p)(vals...)
-    end
-end
-
-function _converted_field(::Type{T}, p, i) where {T}
-    return try
-        _field_precision(T, getfield(p, i))
-    catch e
-        e isa ArgumentError || rethrow()
-        throw(ArgumentError("$(nameof(typeof(p))).$(fieldname(typeof(p), i)): $(e.msg)"))
     end
 end
 
@@ -996,9 +1045,9 @@ end
 
 function dimensionalize(param_ND::GeoUnit{T, U}, g::GeoUnits) where {T, U}
     param = if isdimensional(param_ND) == false
-        char_val = compute_units(param_ND, g)                   # Determine characteristic units
-        val = uconvert.(param_ND.unit, param_ND.val * char_val) # dimensionalize
-        GeoUnit{T, U}(ustrip.(val), param_ND.unit, true)        # store new value, but keep original dimensions
+        char_val = upreferred(param_ND.unit) * _characteristic_value(param_ND, g)   # Determine characteristic units
+        val = ustrip.(uconvert.(param_ND.unit, 1.0 * param_ND.val * char_val))      # dimensionalize
+        GeoUnit{T, U}(_narrow(T, val, param_ND.val, param_ND), param_ND.unit, true) # store new value, but keep original dimensions
     else
         param_ND
     end
@@ -1010,6 +1059,8 @@ end
 
 Dimensionalizes a material parameter structure (e.g., Density, CreepLaw)
 
+Throws an `ArgumentError` that names the law and the field if a nonzero finite parameter would
+become zero or infinite in the precision of the law.
 """
 @generated function dimensionalize(
         MatParam::AbstractMaterialParam, g::Union{GeoUnits, Nothing}
@@ -1020,7 +1071,7 @@ Dimensionalizes a material parameter structure (e.g., Density, CreepLaw)
     # nondimensional fields.
     return quote
         Base.@_inline_meta
-        Vals = Base.@ntuple $N i -> _dimensionalize(getfield(MatParam, $Keys[i]), g)
+        Vals = Base.@ntuple $N i -> _in_field(_dimensionalize, MatParam, $Keys[i], getfield(MatParam, $Keys[i]), g)
         strip_type_parameters(MatParam)(Vals...)
     end
 end
