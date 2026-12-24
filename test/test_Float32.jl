@@ -380,7 +380,7 @@ end
 
     @testset "melt, solubility and Herschel-Bulkley laws" begin
         @test compute_dϕdT(SmoothMelting(); T = 1.0f3) isa Float32
-        # exp in the Heaviside smoothing overflows Float32 well inside the solidus
+        # finite from far below the solidus to far above the liquidus, where the smoothed steps saturate
         for p in (SmoothMelting(), SmoothMelting(MeltingParam_5thOrder()))
             @test all(t -> isfinite(compute_dϕdT(p; T = Float32(t))), 300:10:2000)
         end

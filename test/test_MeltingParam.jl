@@ -299,7 +299,7 @@ using LaTeXStrings
 
     dϕdT = zeros(size(T))
     compute_dϕdT!(dϕdT, p, args)
-    @test sum(dϕdT) ≈ 0.006484456307540648
+    @test sum(dϕdT) ≈ 0.006484458820973323
 
     # try non-dimensionalisation
     p_nd = nondimensionalize(p, CharUnits_GEO)
@@ -345,10 +345,10 @@ using LaTeXStrings
     # test PhaseRatio and StaticArrays PhaseRatios as input
     args = (P = 0.0, T = 1000.0 + 273.15)
     PhaseRatio = (0.25, 0.25, 0.25, 0.25, 0.0)
-    @test 0.6991003705903673 ≈ compute_meltfraction_ratio(PhaseRatio, Mat_tup, args)
+    @test 0.6990975127596035 ≈ compute_meltfraction_ratio(PhaseRatio, Mat_tup, args)
 
     SvPhaseRatio = SA[0.25, 0.25, 0.25, 0.25, 0.0]
-    @test 0.6991003705903673 ≈ compute_meltfraction_ratio(SvPhaseRatio, Mat_tup, args)
+    @test 0.6990975127596035 ≈ compute_meltfraction_ratio(SvPhaseRatio, Mat_tup, args)
 
 
     @testset "melting parameterizations show & compute" begin
@@ -508,6 +508,67 @@ using LaTeXStrings
         end
     end
 
+    # The exponents of the smoothed steps reach 2k |T - T_s|, about 300 at 200 K for k = 0.2/K: exp
+    # overflows there in Float32, and in Float64 for the sharper steps.
+    @testset "SmoothMelting is finite far from the solidus and liquidus" begin
+        derivative = GeoParams.ForwardDiff.derivative
+        coefficients(p::MeltingParam_4thOrder) = map(NumValue, (p.f, p.e, p.d, p.c, p.b))
+        coefficients(p::MeltingParam_5thOrder) = map(NumValue, (p.f, p.e, p.d, p.c, p.b, p.a))
+        for curve in (MeltingParam_4thOrder(), MeltingParam_5thOrder()), k in (0.2, 1.0, 10.0)
+            p = SmoothMelting(; p = curve, k_sol = k / K, k_liq = k / K)
+            f(T) = compute_meltfraction(p, (; T))
+            df(T) = compute_dϕdT(p, (; T))
+            # The polynomial loses digits where its large terms cancel: its error is about eps times
+            # the sum of their magnitudes. The steps, of slope at most k / 2, pass it on to dϕ/dT.
+            c = abs.(coefficients(curve))
+            dc = ntuple(i -> i * c[i + 1], length(c) - 1)
+            atol(T, F) = eps(F) * evalpoly(T, c)
+            datol(T, F) = eps(F) * (evalpoly(T, dc) + 2k * evalpoly(T, c))
+            # Each test lists the temperatures that fail; a NaN fails every comparison.
+            Ts = 200.0:1.0:2500.0
+            @test (@inferred compute_meltfraction(p, (; T = 300.0f0))) isa Float32
+            @test (@inferred compute_dϕdT(p, (; T = 300.0f0))) isa Float32
+            @test filter(T -> !(abs(f(Float32(T)) - f(T)) <= atol(T, Float32)), Ts) == []
+            @test filter(T -> !(abs(df(Float32(T)) - df(T)) <= datol(T, Float32)), Ts) == []
+            for F in (Float32, Float64)
+                @test filter(T -> !(abs(derivative(f, T) - df(T)) <= datol(T, F)), F.(Ts)) == []
+                @test filter(T -> !isfinite(derivative(df, T)), F.(Ts)) == []
+            end
+        end
+    end
+
+    @testset "SmoothMelting stays in [0, 1] without a jump in dϕ/dT" begin
+        derivative = GeoParams.ForwardDiff.derivative
+        curves = (
+            MeltingParam_4thOrder(), MeltingParam_5thOrder(), MeltingParam_Quadratic(), MeltingParam_Assimilation(),
+            MeltingParam_Quadratic(; T_s = 1000.0K, T_l = 1010.0K), # narrower than the ramps for k = 0.02/K
+        )
+        for curve in curves, k in (0.02, 0.2, 1.0, 10.0)
+            p = SmoothMelting(; p = curve, k_sol = k / K, k_liq = k / K)
+            f(T) = compute_meltfraction(p, (; T))
+            df(T) = compute_dϕdT(p, (; T))
+            for F in (Float32, Float64)
+                @test filter(T -> !(0 <= f(T) <= 1), F(0):F(0.25):F(5000)) == []
+                @test f(floatmax(F)) == 1
+                @test df(floatmax(F)) == 0
+            end
+            Ts = 200.0:0.25:2500.0
+            @test filter(T -> !(abs(derivative(f, T) - df(T)) <= 1.0e-10), Ts) == []
+            # Across the ends of the ramps, where the branches meet, dϕ/dT changes by at most a slope
+            # times the step; a jump would not shrink with the step.
+            T_s, T_l = NumValue(curve.T_s), NumValue(curve.T_l)
+            w = min(1 / 2k, (T_l - T_s) / 2)
+            for T in (T_s - w, T_s, T_s + w, T_l - w, T_l, T_l + w)
+                @test abs(df(T + 1.0e-7) - df(T - 1.0e-7)) < 1.0e-5
+            end
+        end
+        # an inner fit that leaves [0, 1] between its solidus and liquidus is confined as well
+        p = SmoothMelting(MeltingParam_4thOrder(; f = -1268.63))
+        ϕ(T) = compute_meltfraction(p, (; T))
+        @test filter(T -> !(0 <= ϕ(T) <= 1), 0.0:0.25:5000.0) == []
+        @test filter(T -> !(abs(derivative(ϕ, T) - compute_dϕdT(p, (; T))) <= 1.0e-10), 0.0:0.25:5000.0) == []
+    end
+
     # The docstring of MeltingParam_5thOrder documents the decrease.
     @testset "the default 5th order fit decreases between 1298 K and 1337 K" begin
         p = MeltingParam_5thOrder()
@@ -654,6 +715,17 @@ using LaTeXStrings
         @test compute_dϕdT(vm; index = 3) == 0.0
     end
 
+    @testset "volatile-dependent laws stay in [0, 1]" begin
+        for p in (MeltingParam_Volatile(), MeltingParam_MaficVolatile()), F in (Float32, Float64)
+            grid = Iterators.product(500:50:1700, 0:100:1000, 0:0.5:8, 0:0.25:1) # K, MPa, wt%, wt%
+            outside = filter(collect(grid)) do (T, P, H2O, CO2)
+                ϕ = p(; T = F(T), P = F(1.0e6 * P), mH2O = F(H2O / 100), mCO2 = F(CO2 / 100))
+                !(0 <= ϕ <= 1)
+            end
+            @test isempty(outside)
+        end
+    end
+
     @testset "MeltingParam_Volatile" begin
         p = MeltingParam_Volatile()
         @test isbits(p)
@@ -675,6 +747,21 @@ using LaTeXStrings
         args = (; T = 1100.0, P = 2.0e8, mH2O = 0.04, mCO2 = 0.0)
         @test compute_meltfraction(p, args) == ϕ_wet
         @test p(args) == ϕ_wet
+
+        # the fitted crystal fraction leaves [0, 1] here: 1.038 on the cold tail, and an amplitude
+        # a < 0 that would give -0.0084 for CO2-rich, water-rich compositions at low pressure
+        for F in (Float32, Float64)
+            solid = (; T = F(700), P = F(4.0e8), mH2O = F(0.015))
+            @test compute_meltfraction(p, solid) === F(0)
+            @test compute_dϕdT(p, solid) == 0
+            liquid = (; T = F(600), P = F(0), mH2O = F(0.08), mCO2 = F(0.01))
+            @test compute_meltfraction(p, liquid) === F(1)
+            @test compute_dϕdT(p, liquid) == 0
+        end
+        @test p(; T = 1323.0, P = 0.0, mH2O = 0.08, mCO2 = 0.01) == 1
+
+        # a cold-end crystal fraction 2a < 1 leaves the melt fraction at 1 - 2a
+        @test p(; T = 600.0, P = 2.0e8, mH2O = 0.04) ≈ 0.17168 rtol = 1.0e-12
 
         # dϕ/dT by ForwardDiff vs central finite difference
         d = compute_dϕdT(p; T = 1100.0, P = 2.0e8, mH2O = 0.04, mCO2 = 0.0)
