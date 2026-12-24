@@ -94,7 +94,7 @@ settled, add `(ruled: <decision>)` to its `Ruling` field. Do not delete items.
   although `τII = 1e8` is far above yield; with `(; P = 0.0, τII = 1e8)` it returns `1.0`. The form
   `compute_εII(p, args)` passes both and is not affected. B changes the first result to `1.0`; a
   third remedy is to throw when `args` has no `τII`.
-- Ruling: open
+- Ruling: (ruled: B. The positional `τII` is used, and a `τII` in `args` is ignored.)
 
 ## Drucker-Prager: does the in-place yield function apply `perturbation_C`?
 
@@ -107,4 +107,4 @@ settled, add `(ruled: <decision>)` to its `Ruling` field. Do not delete items.
 - Why: the keyword is accepted through `kwargs...` and ignored. For `DruckerPrager(; C = 1e6Pa)`,
   `P = 1e6` and `τII = 1e7`, `perturbation_C = 0.0` gives `8.633974596215561e6` in place and `9.5e6`
   from the scalar method. A changes the first value; B should reject the keyword.
-- Ruling: open
+- Ruling: (ruled: A. The in-place method agrees with the scalar one, for a number or an array.)
