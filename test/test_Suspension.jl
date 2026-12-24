@@ -345,10 +345,12 @@ using GeoParams, ForwardDiff
     @testset "inference and allocations of the rate-dependent inverse" begin
         sus = Suspension(LinearViscous(η = 1.0e5Pa * s); crystals = Vona2011_Crystals(), bubbles = Mader2013_Bubbles())
         call(f::F, sus, t, ϕ_x) where {F} = f(sus, t; ϕ_x, ϕ_gas = 0.1)
+        allocated(f::F, sus, t, ϕ_x) where {F} = @allocated f(sus, t; ϕ_x, ϕ_gas = 0.1)
         dual = ForwardDiff.Dual
         for f in (compute_εII, dεII_dτII), (t, ϕ_x) in ((1.0e5, 0.2), (dual(1.0e5, 1.0), 0.2), (1.0e5, dual(0.2, 1.0)), (0.1MPa, 0.2))
             @test call(f, sus, t, ϕ_x) == @inferred call(f, sus, t, ϕ_x)
-            @test (@allocated call(f, sus, t, ϕ_x)) == 0
+            allocated(f, sus, t, ϕ_x)
+            @test allocated(f, sus, t, ϕ_x) == 0
         end
     end
 
