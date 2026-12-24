@@ -110,9 +110,17 @@ end
     # Skip the gas EOS entirely when no gas is present: a zero-weighted term
     # must not depend on ρgas's domain restrictions (RedlichKwong_Density and
     # HalbachChatterjee_Density return NaN for P ≤ 0, IdealGas_Density for P = T = 0).
-    ρgas = iszero(ϕ_gas) ? zero(ρmelt) : compute_density(rho.ρgas, kwargs)
+    # The typed zero gives both branches one type when P or T is a dual number.
+    ρ0 = zero_density(ρmelt, values(kwargs))
+    ρgas = iszero(ϕ_gas) ? ρ0 : compute_density(rho.ρgas, kwargs) + ρ0
     ϕ_m = 1 - ϕ_x - ϕ_gas
     return @muladd ϕ_m * ρmelt + ϕ_gas * ρgas + ϕ_x * ρsolid
+end
+
+### src/Density/Density.jl => threePhaseDensity
+@inline function zero_density(ρ, args)
+    Tc = precision_of(ρ)
+    return zero(ρ) * convert_precision(Tc, one(get(args, :P, 0))) * convert_precision(Tc, one(get(args, :T, 0)))
 end
 
 ### src/Energy/HeatCapacity.jl => latent
