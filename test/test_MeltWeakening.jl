@@ -1,5 +1,6 @@
 using Test
 using GeoParams
+using Unitful: @u_str
 
 @testset "MeltWeakening" begin
     diff0 = SetDiffusionCreep(GeoParams.Diffusion.wet_olivine_Mei_2000a)
@@ -28,6 +29,19 @@ using GeoParams
         @test compute_εII(diff, τ; args...) == compute_εII(diff0, τ; args...)
         @test compute_τII(dis, ε; args...) == compute_τII(dis0, ε; args...)
         @test compute_εII(MeltWeakening(dis0; α = 0), τ; args..., ϕ = 0.1) == compute_εII(dis0, τ; args...)
+    end
+
+    @testset "laws without other arguments" begin
+        law0 = PowerlawViscous(; n = 0.3)
+        law = MeltWeakening(law0; α = 31)
+        @test compute_εII(law, τ) == compute_εII(law0, τ)
+        for ϕ in (0.05, 5u"percent")
+            @test compute_εII(law, τ; ϕ) ≈ exp(31 * 0.05) * compute_εII(law0, τ) rtol = 1.0e-12
+            @test compute_εII(law, 1MPa; ϕ) ≈ compute_εII(law, τ; ϕ = 0.05) / s rtol = 1.0e-12
+            @test compute_τII(law, ε / s; ϕ) ≈ compute_τII(law, ε; ϕ = 0.05) * Pa rtol = 1.0e-12
+            @test dεII_dτII(law, 1MPa; ϕ) ≈ dεII_dτII(law, τ; ϕ = 0.05) / (Pa * s) rtol = 1.0e-12
+            @test dτII_dεII(law, ε / s; ϕ) ≈ dτII_dεII(law, ε; ϕ = 0.05) * Pa * s rtol = 1.0e-12
+        end
     end
 
     @testset "ϕ reaches the wrapped law" begin
@@ -87,5 +101,10 @@ using GeoParams
     @testset "invalid α" begin
         @test_throws "α must be non-negative" MeltWeakening(diff0; α = -26)
         @test_throws "α must be dimensionless" MeltWeakening(diff0; α = 26s)
+        # an infinite α gives NaN without melt
+        @test_throws "α must be non-negative and finite" MeltWeakening(diff0; α = Inf)
+        @test_throws "α must be non-negative and finite" MeltWeakening(diff0; α = NaN)
+        diff32 = convert_precision(Float32, nondimensionalize(diff0, GEO_units()))
+        @test_throws "finite in Float32" MeltWeakening(diff32; α = 1.0e39)
     end
 end
