@@ -56,9 +56,7 @@ end
 
 # In-place routine
 function compute_shearheating!(H_s::AbstractArray, s::ConstantShearheating, τ::NTuple{N, AbstractArray}, ε::NTuple{N, AbstractArray}, ε_el::Union{Nothing, NTuple{N, AbstractArray}}) where {N}
-    V = Val(N)
-
-    @inline f(x, i) = ntuple(j -> x[j][i], V)
+    @inline f(x, i) = map(y -> y[i], x)
     @inline f(::Nothing, i) = nothing
 
     for i in eachindex(H_s)
@@ -78,16 +76,38 @@ end
     return H_s
 end
 
-@inline _compute_shearheating(τ, ε, ::Nothing) = sum(τi * εi for (τi, εi) in zip(τ, ε))
-@inline _compute_shearheating(τ, ε, ε_el) = sum(τi * (εi - εi_el) for (τi, εi, εi_el) in zip(τ, ε, ε_el))
-@inline _compute_shearheating(τ::NTuple, ε::NTuple, ε_el::NTuple) = @.(τ * (ε - ε_el)) |> sum
-@inline _compute_shearheating(τ::NTuple, ε::NTuple, ::Nothing) = @.(τ * ε) |> sum
-# Symmetric 2D tensors (assuming Voigts notations)
-@inline _compute_shearheating(τ::NTuple{3}, ε::NTuple{3}, ε_el::NTuple{3}) = _compute_shearheating((τ..., τ[end]), (ε..., ε[end]), (ε_el..., ε_el[end]))
-@inline _compute_shearheating(τ::NTuple{3}, ε::NTuple{3}, ::Nothing) = _compute_shearheating((τ..., τ[end]), (ε..., ε[end]), nothing)
-# Symmetric 3D tensors (assuming Voigts notations)
-@inline _compute_shearheating(τ::NTuple{6}, ε::NTuple{6}, ε_el::NTuple{6}) = _compute_shearheating((τ..., τ[4:end]...), (ε..., ε[4:end]...), (ε_el..., ε_el[4:end]...))
-@inline _compute_shearheating(τ::NTuple{6}, ε::NTuple{6}, ::Nothing) = _compute_shearheating((τ..., τ[4:end]...), (ε..., ε[4:end]...), nothing)
+# Full contraction of tensors given with all components
+@inline function _compute_shearheating(τ, ε, ε_el)
+    check_components(τ, ε, ε_el)
+    return _contract(τ, ε, ε_el)
+end
+
+# Symmetric tensors in Voigt notation: `(xx, yy, xy)` in 2D and `(xx, yy, zz, yz, xz, xy)` in 3D. The entries may
+# differ in type, as they do for a dual number among floats, which `NTuple` would not match.
+const Voigt2D = Tuple{Any, Any, Any}
+const Voigt3D = Tuple{Any, Any, Any, Any, Any, Any}
+@inline _full_tensor(x::Voigt2D) = (x..., x[3])
+@inline _full_tensor(x::Voigt3D) = (x..., x[4], x[5], x[6])
+@inline _full_tensor(::Nothing) = nothing
+@inline _compute_shearheating(τ::Voigt2D, ε::Voigt2D, ε_el::Union{Nothing, Voigt2D}) =
+    _contract(_full_tensor(τ), _full_tensor(ε), _full_tensor(ε_el))
+@inline _compute_shearheating(τ::Voigt3D, ε::Voigt3D, ε_el::Union{Nothing, Voigt3D}) =
+    _contract(_full_tensor(τ), _full_tensor(ε), _full_tensor(ε_el))
+
+@inline _contract(τ, ε, ::Nothing) = sum(τi * εi for (τi, εi) in zip(τ, ε))
+@inline _contract(τ, ε, ε_el) = sum(τi * (εi - εi_el) for (τi, εi, εi_el) in zip(τ, ε, ε_el))
+# `+` of splatted tuples is inferred also if their entries differ in type
+@inline _contract(τ::Tuple, ε::Tuple, ::Nothing) = +(map(*, τ, ε)...)
+@inline _contract(τ::Tuple, ε::Tuple, ε_el::Tuple) = +(map((τi, εi, εi_el) -> τi * (εi - εi_el), τ, ε, ε_el)...)
+
+# `zip` and `map` stop at the shortest argument
+@inline function check_components(τ, ε, ε_el)
+    nτ, nε, nel = length(τ), length(ε), isnothing(ε_el) ? length(ε) : length(ε_el)
+    nτ == nε == nel || throw(
+        DimensionMismatch(lazy"shear heating requires the same number of components in τ, ε and ε_el; got $nτ, $nε and $nel")
+    )
+    return nothing
+end
 
 # Print info
 function show(io::IO, g::ConstantShearheating)
@@ -112,9 +132,9 @@ H_s = \\Chi \\cdot \\tau_{ij} ( \\dot{\\varepsilon}_{ij} - \\dot{\\varepsilon}^{
 - ``\\dot{\\varepsilon}^{el}_{ij}`` : The full elastic deviatoric strainrate tensor
 
 A symmetric tensor can also be given in Voigt notation, as the tuple `(xx, yy, xy)` in 2D or `(xx, yy, zz, yz, xz, xy)`
-in 3D; each shear component then counts twice. This applies only if all arguments are tuples of 3 or 6 numbers, and
-the numbers within each tuple have the same type. Anything else, such as a `Vector`, an `SVector` or the tuple
-`(1.0, 2.0, 3)`, is summed entry by entry, and must hold all 4 or 9 components.
+in 3D; each shear component then counts twice. This applies if all arguments are tuples of 3 or 6 entries, whatever
+the types of the entries. Anything else, such as a `Vector` or an `SVector`, is summed entry by entry and must hold all
+4 or 9 components. Arguments with different numbers of components throw a `DimensionMismatch`.
 
 """
 compute_shearheating(s::AbstractShearheating, τ, ε, ε_el)
@@ -164,7 +184,7 @@ The shear heating terms require the full deviatoric stress & strain rate tensors
             \\right)
 ```
 Since ``\\tau_{zx}=\\tau_{xz}``, most geodynamic codes only take one of the terms into account; shear heating requires all components to be used,
-or a tuple of 3 or 6 arrays of the same element type in the Voigt notation described in [`compute_shearheating`](@ref)!
+or a tuple of 3 or 6 arrays in the Voigt notation described in [`compute_shearheating`](@ref)!
 """
 compute_shearheating!(H_s, s::AbstractShearheating, τ, ε, ε_el)
 

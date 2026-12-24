@@ -948,14 +948,89 @@ end
     @test compute_radioactive_heat(law; z = 1.0e4, T = 900.0) ≈ H
     @test compute_radioactive_heat(law, [0, 10000]) ≈ [1.0e-6, H]
     @test compute_radioactive_heat(law, [0.0f0, 1.0f4]) isa Vector{Float32}
+    @test law([0.0, 1.0e4], (; T = 900.0)) ≈ [1.0e-6, H]
 end
 
-@testset "shear heating reads Voigt notation from tuples of one type" begin
+@testset "shear heating: Voigt tuples and component counts" begin
     law = ConstantShearheating(1.0)
-    ε = (1.0, 1.0, 1.0)
-    @test compute_shearheating(law, (1.0, 2.0, 3.0), ε) == 9
-    @test compute_shearheating(law, (1, 2, 3), ε) == 9
-    # any other container is summed entry by entry
-    @test compute_shearheating(law, (1.0, 2.0, 3), ε) == 6
-    @test compute_shearheating(law, SA[1.0, 2.0, 3.0], ε) == 6
+    # full contractions of τ and of ε - ε_el, where each shear component counts twice
+    τ2, ε2, e2 = (1.0, 2.0, 3.0), (0.5, 1.0, 1.5), (0.1, 0.2, 0.3)
+    τ3, ε3, e3 = (1.0, 2.0, 3.0, 4.0, 5.0, 6.0), (0.5, 1.0, 1.5, 2.0, 2.5, 3.0), (0.1, 0.2, 0.3, 0.4, 0.5, 0.6)
+    twice(τ, ε, w) = sum(w .* τ .* ε)
+    allocations(l::L, xs::X) where {L, X} = @allocated compute_shearheating(l, xs...)
+    for (τ, ε, e, w) in ((τ2, ε2, e2, (1, 1, 2)), (τ3, ε3, e3, (1, 1, 1, 2, 2, 2)))
+        # entries of different types, in any of the arguments
+        mixed(x) = (Float32(x[1]), Base.tail(x)...)
+        whole = (Int.(τ)[1], Base.tail(τ)...)
+        for t in (τ, mixed(τ), whole), r in (ε, mixed(ε))
+            @test (@inferred compute_shearheating(law, t, r)) ≈ twice(τ, ε, w)
+            for el in (e, mixed(e))
+                @test (@inferred compute_shearheating(law, t, r, el)) ≈ twice(τ, ε .- e, w) rtol = 1.0e-6
+                allocations(law, (t, r, el))
+                @test allocations(law, (t, r, el)) == 0
+            end
+        end
+        # derivatives with respect to one stress or strain-rate component
+        n = length(τ)
+        for i in 1:n
+            at(x, v) = ntuple(j -> j == i ? v : x[j], n)
+            @test FD.derivative(v -> compute_shearheating(law, at(τ, v), ε), τ[i]) ≈ w[i] * ε[i]
+            @test FD.derivative(v -> compute_shearheating(law, τ, at(ε, v), e), ε[i]) ≈ w[i] * τ[i]
+        end
+        # arrays with different element types
+        fields(x) = ntuple(j -> fill(j == 1 ? Float32(x[j]) : x[j], 4), n)
+        H_s = zeros(4)
+        compute_shearheating!(H_s, law, fields(τ), fields(ε))
+        @test all(≈(twice(τ, ε, w)), H_s)
+        compute_shearheating!(H_s, law, fields(τ), fields(ε), fields(e))
+        @test all(≈(twice(τ, ε .- e, w); rtol = 1.0e-6), H_s)
+        inplace(H, l, t, r, el) = @allocated compute_shearheating!(H, l, t, r, el)
+        inplace(H_s, law, fields(τ), fields(ε), fields(e))
+        @test inplace(H_s, law, fields(τ), fields(ε), fields(e)) == 0
+    end
+    @test FD.derivative(x -> compute_shearheating(law, (1.0, 2.0, x), (1.0, 1.0, 1.0)), 3.0) == 2
+
+    # any container other than a tuple holds all components
+    @test compute_shearheating(law, SA[1.0, 2.0, 3.0], SA[1.0, 1.0, 1.0]) == 6
+    # tuples of all components may also have entries of different types
+    @test (@inferred compute_shearheating(law, (1.0f0, 2.0, 2.0, 3.0), (1, 1.0, 1.0, 1.0))) == 8
+
+    # every argument has the same number of components
+    three, four = (1.0, 2.0, 3.0), (1.0, 1.0, 1.0, 1.0)
+    message = "same number of components"
+    for convert in (identity, SVector, collect)
+        a, b = convert(three), convert(four)
+        @test_throws message compute_shearheating(law, a, b)
+        @test_throws message compute_shearheating(law, b, a)
+        @test_throws message compute_shearheating(law, a, b, b)
+        @test_throws message compute_shearheating(law, b, b, a)
+        @test_throws DimensionMismatch compute_shearheating(law, a, b)
+    end
+    @test_throws message compute_shearheating(law, (1.0,), four)
+    allocations(law, (SVector(four), SVector(four)))
+    @test allocations(law, (SVector(four), SVector(four))) == 0
+end
+
+@testset "smoothed glass transition far from Tg" begin
+    for (FT, ΔTg) in ((Float32, 20.0), (Float64, 20.0), (Float64, 0.5), (Float64, 1.0e-3), (Float32, 1.0e-3))
+        law = T_HeatCapacity_Moitra_smoothed(; ΔTg = ΔTg * K)
+        stepped = T_HeatCapacity_Moitra()
+        cp(l) = T -> compute_heatcapacity(l, (; T))
+        for T in FT.((298, 300, 600, 1400, 2000))
+            @test cp(law)(T) ≈ cp(stepped)(T)
+            @test (@inferred FD.derivative(cp(law), T)) isa FT
+            @test FD.derivative(cp(law), T) ≈ FD.derivative(cp(stepped), T)
+        end
+    end
+    # inside the transition the derivative is that of the documented formula
+    law = T_HeatCapacity_Moitra_smoothed()
+    glass(T) = 2020 - 0.133T + 4.54e6 / T^2 - 21100 / sqrt(T)
+    melt(T) = 2150 - 0.5T
+    H(T) = 1 / (1 + exp(-4 * (T - 1000) / 20))
+    documented(T) = (1 - H(T)) * glass(T) + H(T) * melt(T)
+    for T in (960.0, 990.0, 1000.0, 1005.0, 1040.0)
+        @test compute_heatcapacity(law, (; T)) ≈ documented(T)
+        @test FD.derivative(T -> compute_heatcapacity(law, (; T)), T) ≈ FD.derivative(documented, T)
+        @test ustrip(J / kg / K, compute_heatcapacity(law, (; T = T * K))) ≈ documented(T)
+    end
 end

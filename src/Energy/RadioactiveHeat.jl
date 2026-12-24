@@ -114,7 +114,7 @@ end
 function (s::ExpDepthDependentRadioactiveHeat)(
         z::AbstractArray{_T, N}, args...
     ) where {_T, N}
-    return s(z; args...)
+    return s(z)
 end
 function compute_radioactive_heat(
         s::ExpDepthDependentRadioactiveHeat, z::AbstractArray{_T, N}, args...

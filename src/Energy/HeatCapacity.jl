@@ -203,10 +203,17 @@ function param_info(s::T_HeatCapacity_Moitra_smoothed)
     return MaterialParamsInfo(; Equation = L"c_p = (1 - H) c_{p,glass} + H c_{p,melt};\ H = 1/(1 + \exp(-4 (T - T_g)/\Delta T_g))")
 end
 
+# 1 / (1 + exp(-θ)), with exponentials of nonpositive numbers only: for θ far below zero, exp(-θ) overflows and
+# automatic differentiation forms Inf * 0 = NaN.
+@inline function smooth_step(θ)
+    e = exp(θ > 0 ? -θ : θ)
+    return (θ > 0 ? one(e) : e) / (1 + e)
+end
+
 @inline function compute_heatcapacity(a::T_HeatCapacity_Moitra_smoothed; T, kwargs...)
     Tc = precision_of(T)
     @unpack_like T Tc a0, b0, c0, d0, a1, b1, Tg, ΔTg = a
-    H = inv(1 + exp(-4 * (T - Tg) / ΔTg))
+    H = smooth_step(4 * (T - Tg) / ΔTg)
     return (1 - H) * (a0 + b0 * T + c0 / T^2 + d0 / sqrt(T)) + H * (a1 + b1 * T)
 end
 
