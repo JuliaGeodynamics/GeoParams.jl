@@ -418,3 +418,350 @@ settled, add `(ruled: <decision>)` to its `Ruling` field. Do not delete items.
   is `ViscosityPartialMelt_Costa_etal_2009`, with `ϕ = 1`, which the docstring of `MeltWeakening` excludes as
   crystal-bearing magma. The docstring states A.
 - Ruling: open
+
+## LinearViscous: should the constructor reject `η ≤ 0`?
+
+- Julia: `src/CreepLaw/CreepLaw.jl`, constructor of `LinearViscous`
+- Reading A: `η` must be finite and positive, and the constructor should throw an `ArgumentError`, as
+  those of `PowerlawViscous` and `ArrheniusType` do for `η0`.
+- Reading B: a positive `η` is the caller's obligation, which the docstring should state.
+- Modeled: neither; `0 < η` is assumed in `suspension-mader-stress-increases-iff` and
+  `suspension-vona-mader-stress-increases`
+- Why: neither the constructor nor the docstring restricts `η`.
+  `compute_εII(LinearViscous(; η = -1.0e20Pa * s), 1.0e6)` is `-5.0e-15`, and with `η = 0Pa * s` it is
+  `Inf`. The wrappers pass the sign on:
+  `compute_εII(MeltWeakening(LinearViscous(; η = -1.0e20Pa * s); α = 26), 1.0e6; ϕ = 0.05)` is
+  `-1.83e-14`.
+- Ruling: open
+
+## Creep laws: should a constructor reject a negative activation energy?
+
+- Julia: constructors of `DislocationCreep`, `DiffusionCreep`, `GrainBoundarySliding`,
+  `ArrheniusType` (`E_η`), `HerschelBulkley` (`Q`) and `LinearMeltViscosity` (`B`)
+- Reading A: these parameters must not be negative, and the constructors should throw, as those of
+  `PeierlsCreep` (`E > 0`) and `NonLinearPeierlsCreep` (`E ≥ 0`) do.
+- Reading B: the sign is the caller's obligation, which the docstrings should state. `ArrheniusType`
+  and `LinearMeltViscosity` say that the viscosity decreases with temperature for a positive value.
+- Modeled: neither; assumed as `0 < E + P V` in `dislocation-`, `diffusion-` and
+  `gbs-rate-increases-with-temperature`, `0 < E` in `simpleviscous-arrhenius-weakens-with-temperature`,
+  `0 < Q` in `herschelbulkley-stress-decreases-with-temperature`, and `0 < B` in
+  `meltviscosity-linear-decreasing`, `-limits` and `-lower-bound`
+- Why: the constructors only require a finite value. With a negative one the rock weakens on cooling,
+  and the numbers are finite. At 1000 K and 1500 K:
+  - `compute_εII(DislocationCreep(; n = 3, A = 1.0e-20Pa^-3 / s, E = -5.0e5J / mol, V = 0m^3 / mol), 1.0e6; T)`
+    is `5.9e24` and `1.2e16`; with `E = 5.0e5J / mol` it is `3.4e-28` and `1.7e-19`.
+  - `compute_τII(ArrheniusType(; η0 = 1e20Pa * s, E_η = -6e4K, T_O = 0K, T_η = 1273K), 1.0e-15; T)` is
+    `0.52` and `2.5e8`; with `E_η = 6e4K` it is `7.7e10` and `159.7`.
+  - `compute_τII(HerschelBulkley(; Q = -63772.0K), 1.0e-15; T)` is `1.0e8` and `1.53e8`; with
+    `Q = 63772.0K` it is `2.4e10` and `1.0e8`.
+  - `compute_τII(LinearMeltViscosity(; B = -1.3374e4K), 1.0; T)` is `2.4e-29` and `3.0e-21`; with
+    `B = 1.3374e4K` it is `1.0e10` and `82.8`.
+
+  The hypothesis for the first three laws also involves the pressure of the call: `E + P V` can be
+  negative for `E > 0` if `V < 0`, which a check of `E` alone does not see.
+- Ruling: open
+
+## Creep laws: should a constructor reject a positive grain size exponent `p`?
+
+- Julia: constructors of `DiffusionCreep` and `GrainBoundarySliding`
+- Reading A: `p ≤ 0`, and a positive `p` is the sign error of a user whose source writes `d^-p`; the
+  constructors should throw.
+- Reading B: the sign is the caller's obligation. The docstrings say that `p` is "negative if a smaller
+  grain size weakens the material".
+- Modeled: neither; `p < 0` is assumed in `diffusion-` and `gbs-rate-decreases-with-grain-size`
+- Why: `compute_εII(DiffusionCreep(; p = 3NoUnits), 1.0e6; T = 1500.0, d)` is `8.7e-15` for `d = 1.0e-3`
+  and `8.7e-12` for `d = 1.0e-2`. With `p = -3NoUnits` it is `8.7e3` and `8.7`. The result is finite,
+  wrong by a factor `d^6`, and grows with grain size.
+- Ruling: open
+
+## Creep laws: is `A = 0` a valid law?
+
+- Julia: constructors of `DislocationCreep`, `DiffusionCreep`, `GrainBoundarySliding` and
+  `NonLinearPeierlsCreep`
+- Reading A: the constructors should reject `A = 0`, as that of `PeierlsCreep` does.
+- Reading B: `A = 0` switches the mechanism off, and `A > 0` is the caller's obligation where a stress
+  is computed. The docstrings state this.
+- Modeled: B. `Params.Valid` admits `A = 0`; `0 < A` is assumed in the entries on positivity,
+  monotonicity, inverse pairs and `dτII_dεII` of the first three laws, and in
+  `peierls-nonlinear-increasing`. `dislocation-`, `diffusion-` and `gbs-rate-zero-without-prefactor`
+  cover `A = 0`.
+- Why: `compute_τII(DislocationCreep(; n = 3, A = 0Pa^-3 / s), 1.0e-15; T = 1000.0)` is `Inf`, and at a
+  strain rate of `0.0` it is `NaN`. The other two laws also give `Inf`.
+  `compute_εII(NonLinearPeierlsCreep(; A = 0Pa^-2 / s), 1.0e8; T = 1000.0)` is `0.0`.
+- Ruling: open
+
+## GiordanoMeltViscosity: should compositions with `BT ≤ 0`, or `AT < -6`, be rejected?
+
+- Julia: `src/CreepLaw/MeltViscosity.jl`, constructor of `GiordanoMeltViscosity`
+- Reading A: the constructor should reject a composition whose `BT` is not positive, and an `AT` below
+  the floor of `-6`.
+- Reading B: a composition in the range of natural melts is the caller's obligation. The docstring says
+  that the viscosity decreases "with `BT > 0` as in natural melts", and that laws with `AT < -6` reach
+  the floor.
+- Modeled: neither; `0 < BT` is assumed in `meltviscosity-giordano-floor`, `-decreasing`, `-limits` and
+  `-lower-bound`, and `-6 ≤ AT` in `-decreasing` and `-limits`
+- Why: `GiordanoMeltViscosity(; oxd_wt = (1.0, 0.0, 0.0, 0.0, 0.0, 99.0, 0.0, 0.0, 0.0))` is accepted
+  with `BT = -3712.6 K`. Its viscosity is the floor just above the pole: `compute_τII` of it at
+  `(1.0; T = 1500.0)` is `2.0e-6`, as is `compute_τII(GiordanoMeltViscosity(; AT = -8NoUnits), 1.0; T)`
+  at both 6000 K and 8000 K. A check in the constructor does not cover the keyword `mH2O`, which
+  changes `BT`.
+- Ruling: open
+
+## Suspension: which creep laws can be the melt?
+
+- Julia: `src/CreepLaw/Suspension.jl`, constructor of `Suspension`, and `compute_εII`
+- Reading A: the constructor should accept only laws whose stress increases strictly and without bound
+  from zero, and reject the others by type.
+- Reading B: any creep law is accepted, and a suitable melt law is the caller's obligation, which the
+  docstring should state.
+- Modeled: neither; `Melt.Valid` is assumed in `suspension-fluidity-inverts-viscosity`,
+  `suspension-rate-inverts-stress`, `suspension-residual-root-inverts-stress` and the entries on
+  derivatives
+- Why: the constructor accepts any `AbstractCreepLaw`. The docstring says that `compute_εII` "returns
+  `NaN` [...] if it finds no strain rate". The stress of `PeierlsCreep` does not exceed `4.9e9`, so no
+  strain rate has the stress `1.0e10`. With
+  `s = Suspension(PeierlsCreep(); crystals = Vona2011_Crystals())`,
+  `compute_εII(s, 1.0e10; T = 1000.0, ϕ_x = 0.2, ϕ_gas = 0.0)` is `3.26e11`, and `compute_τII` at that
+  strain rate is `4.9e9`. Below the Peierls stress, at `1.0e8`, the pair agrees. A melt with negative
+  viscosity throws a `DomainError` in the iteration:
+  `compute_εII(Suspension(LinearViscous(; η = -1.0e5Pa * s); crystals = Vona2011_Crystals()), 1.0e3; ϕ_x = 0.2, ϕ_gas = 0.0)`.
+- Ruling: open
+
+## Creep laws: what do they return at a state outside their domain?
+
+- Julia: the compute functions of all creep laws. No constructor can check these arguments.
+- Reading A: a state outside the domain should give `NaN`, as `Suspension` and the melt viscosities do.
+- Reading B: a valid state is the caller's obligation, which the docstrings should state.
+- Modeled: neither; the entries of the laws assume `0 < T` (`0 < T + T_O` for `ArrheniusType`), `0 < d`,
+  `0 < f`, a stress or strain rate that is not negative, and volume fractions in their range
+- Why: with `law = DislocationCreep(; n = 3, A = 1.0e-20Pa^-3 / s, V = 0m^3 / mol)`:
+  - `T`: `compute_εII(law, 1.0e6; T = -1000.0)` is `3.3e23`, `6.2e-27` at `T = 1000.0`, and `0.0` at
+    `T = 0.0`. `compute_εII(PeierlsCreep(), 1.0e8; T = -1000.0)` is `3.6e35`, and
+    `compute_τII(HerschelBulkley(), 1.0e-15; T = -1000.0)` is `1.0e8`.
+  - `d`: `compute_εII(DiffusionCreep(), 1.0e6; T = 1500.0, d = -1.0e-3)` is `-8.7e3` and `Inf` for
+    `d = 0.0`. `GrainBoundarySliding`, with `p = -2`, gives the value for `|d|`.
+  - `f`: `f = -1.0` throws a `DomainError` for `r = 1.2`. The case `f = 0` is ruled above.
+  - `τII`: `compute_εII(law, -1.0e6; T = 1000.0)` is `-6.2e-27`; with `n = 3.5` it throws a `DomainError`.
+    `compute_εII(PeierlsCreep(), -1.0e8; T = 1000.0)` is `6.4e-15`, and
+    `compute_τII(PowerlawViscous(), -1.0e-15)` is `1.0e3`, both positive.
+  - `mH2O`: `compute_τII(GiordanoMeltViscosity(), 1.0; T = 1500.0, mH2O)` is `0.077` for `1.5`, `126` for
+    `-0.001`, and throws a `DomainError` for `-0.02`. `T ≤ CT` gives `NaN`.
+  - `ϕ`: `Suspension` gives `NaN` for fractions outside their range.
+- Ruling: open
+
+## DruckerPragerCap: may the softened cohesion be negative?
+
+- Julia: `src/Plasticity/DruckerPragerCap.jl`, constructor; also `DruckerPrager` and
+  `DruckerPrager_regularised`
+- Reading A: the constructors should require a cohesion that is not negative, for the stored value and
+  for the range that `softening_C` gives, as they check the range of `softening_ϕ`.
+- Reading B: a softening law with values that are not negative is the caller's obligation, which the
+  docstrings should state.
+- Modeled: neither; `0 ≤ Csoft` is assumed in `druckerpragercap-softening-similar` and
+  `druckerpragercap-softening-valid`
+- Why: with `soft = LinearSoftening((-5.0e6Pa, 10.0e6Pa), (0.0, 1.0))`,
+  `compute_yieldfunction(DruckerPragerCap(; softening_C = soft); P = 0.0, τII = 0.0, EII = 1.0)` is
+  `4.33e6`: the material yields without stress. `DruckerPrager(; softening_C = soft)` gives the same.
+  The cap rejects a stored `C < 0`; the other two laws, whose entries do not constrain `C`, accept it:
+  `compute_yieldfunction(DruckerPrager(; C = -10.0e6Pa); P = 0.0, τII = 0.0)` is `8.66e6`.
+  `druckerpragercap-softening-similar` also needs a stored `C > 0`. The constructor accepts `C = 0` with
+  `ϕ = 0` or `pT = 0`; `pT` is then not scaled, which `druckerpragercap-softening-valid` covers.
+- Ruling: open
+
+## DruckerPrager: is the plastic multiplier defined for a negative dilation angle?
+
+- Julia: `src/Plasticity/DruckerPrager.jl`, constructor and `lambda`
+- Reading A: `Ψ ≥ 0`, and the constructor should reject a negative angle.
+- Reading B: compaction with `Ψ < 0` is allowed, and `lambda` needs a time step for which
+  `ηve + ηvp + K dt sin(Ψ) sin(ϕ) > 0`. This is the caller's obligation, which the docstring of `lambda`
+  should state.
+- Modeled: A, in `druckerprager-multiplier`, which assumes `0 ≤ sin(Ψ)`
+- Why: the constructor requires only a finite `Ψ`, and a comment in `src/Plasticity/Plasticity.jl` says
+  that it may be negative, for compaction. For a trial yield function `F = 1.0e6 > 0`,
+  `lambda(1.0e6, DruckerPrager(; Ψ = -10), 1.0e19, 0.0; K = 3.0e10, dt = 1.0e10)` is `-6.2e-14`, a
+  negative multiplier. It is `2.8e-14` for `Ψ = 10`, and `1.35e-13` for `Ψ = -10` with `dt = 1.0e9`. In
+  between, where the sum crosses zero, it is unbounded.
+- Ruling: open
+
+## DecaySoftening: should the constructor reject `n < 0`?
+
+- Julia: `src/Softening/Softening.jl`, constructor of `DecaySoftening`
+- Reading A: `n ≥ 0`, and the constructor should throw otherwise.
+- Reading B: the sign is the caller's obligation. The docstring says that `n ≥ 0` "for a value that
+  decays".
+- Modeled: neither; `0 ≤ n` and a parameter `≥ 0` are assumed in `softening-decay-decreasing`
+- Why: `DecaySoftening(; n = -0.1)(x, 10.0e6)` is `1.0e7` at `x = 0.0` and `2.0e8` at `x = 1.0`. The value
+  grows without bound. `LinearSoftening` can harden as well, but only up to `min_value`
+  (`softening-linear-hardening`).
+- Ruling: open
+
+## Plasticity: what do the laws return at a state outside their domain?
+
+- Julia: `compute_yieldfunction` of the three laws, `lambda`, and the softening laws. No constructor
+  can check these arguments.
+- Reading A: such a state should give `NaN` or throw.
+- Reading B: a valid state is the caller's obligation, which the docstrings should state.
+- Modeled: neither; the entries assume `0 ≤ τII`, `0 ≤ perturbation_C`, `0 ≤ λ̇`, an accumulated strain
+  that is not negative, and for `lambda` `0 < ηve` and `ηvp`, `K`, `dt`, `h` not negative
+- Why: `compute_yieldfunction(DruckerPrager(); P = 0.0, τII = 0.0, perturbation_C = -1.0)` is `8.66e6`, as
+  for `DruckerPragerCap()`. `compute_yieldfunction(DruckerPrager(); P = 1.0e7, τII = -1.0e6)` is
+  `-1.47e7`. `lambda(1.0e6, DruckerPrager(), ηve, 0.0)` is `Inf` for `ηve = 0.0` and `-1.0e-13` for
+  `ηve = -1.0e19`. `DecaySoftening()(-0.1, 1.0e7)` throws a `DomainError`, as its docstring says.
+- Ruling: open
+
+## Elasticity: is a finite `Kb` a condition of the volumetric functions?
+
+- Julia: `src/Elasticity/Elasticity.jl`, `compute_p`, `compute_εvol` and their derivatives
+- Reading A: an incompressible law, `Kb = Inf`, has no volumetric strain rate or pressure, and these
+  functions should throw for it. The constructor has to accept it: it is the default.
+- Reading B: a finite `Kb` is the caller's obligation. The docstring of `compute_p` states what it
+  returns for `Kb = Inf`.
+- Modeled: B; `Kb` is a positive real number in `elasticity-inverse-pressure`,
+  `elasticity-inverse-volumetric-strain-rate` and `elasticity-derivative-volumetric-strain-rate`, and
+  `ν < 1/2` in the entries on the moduli
+- Why: with `e = SetConstantElasticity(; G = 10e9Pa, ν = 0.5)`,
+  `compute_p(e, 0.0; P_old = 1.0e8, dt = 1.0e10)` is `NaN`, and it is `-Inf` for a volumetric strain rate
+  of `1.0e-15`. `compute_εvol(e, 2.0e8; P_old = 1.0e8, dt = 1.0e10)` is `-0.0`.
+- Ruling: open
+
+## Elasticity: what do the laws return for `dt ≤ 0`?
+
+- Julia: `src/Elasticity/Elasticity.jl`, the compute functions. No constructor can check `dt`.
+- Reading A: `dt ≤ 0` should give `NaN` or throw.
+- Reading B: `dt > 0` is the caller's obligation, which the docstrings should state.
+- Modeled: neither; `0 < dt` is assumed in the entries on inverse pairs and in
+  `elasticity-derivative-strain-rate` and `elasticity-derivative-volumetric-strain-rate`
+- Why: with `e = SetConstantElasticity(; G = 10e9Pa, ν = 0.25)`,
+  `compute_εII(e, 1.0e6; τII_old = 0.0, dt)` is `Inf` for `dt = 0.0` and `-5.0e-15` for `dt = -1.0e10`. With
+  `τII_old = 1.0e6` and `dt = 0.0` it is `NaN`. An omitted `dt` is `1`, without a message.
+- Ruling: open
+
+## Density laws: should the constructors reject a density `≤ 0`?
+
+- Julia: `src/Density/Density.jl`, constructors of `ConstantDensity`, `PT_Density` and
+  `Compressible_Density`, and the laws that contain a density law
+- Reading A: the reference density must be positive, and the constructors should throw.
+- Reading B: a positive density is the caller's obligation. The docstring of `BubbleFlow_Density` says
+  so for its two densities; the others do not.
+- Modeled: neither; `0 < ρ0` is assumed in `mixtures-pt-negative` and `mixtures-pt-below-compressible`,
+  and positive densities of the phases in the `mixtures-bubble-*` entries, `mixtures-pyroclast-bounds`,
+  `mixtures-pyroclast-below-gas`, the `heatcapacity-threephase-*` entries and `conductivity-moitra-positive`
+- Why: `PT_Density(; ρ0 = -2900kg / m^3)(; P = 1.0e8, T = 1000.0)` is `-3127`. The mixtures can hide the
+  sign. With `ρmelt = ConstantDensity(; ρ = -2300kg / m^3)`,
+  `compute_heatcapacity(ThreePhase_HeatCapacity(; ρ = ThreePhase_Density(; ρmelt)); P = 1.0e8, T = 1200.0, ϕ_x = 0.3, ϕ_gas = 0.1)`
+  is `1935`, and `1447` with the default melt density of `2300`.
+  `BubbleFlow_Density(; ρgas = ConstantDensity(; ρ = -1kg / m^3), c0 = 0.05)(; P = 1.0e6)` is `-22`, and `0.0`
+  with `ρ = 0kg / m^3`.
+- Ruling: open
+
+## Density laws: what do they return at a state outside their domain?
+
+- Julia: the call methods in `src/Density/Density.jl`. No constructor can check these arguments.
+- Reading A: such a state should give `NaN`, as `HalbachChatterjee_Density` and `RedlichKwong_Density` do
+  for `P ≤ 0`, and as `ThreePhase_HeatCapacity` does for its fractions.
+- Reading B: a valid state is the caller's obligation, which the docstrings should state.
+- Modeled: neither; the entries assume `0 < T` or `T0 < T`, `0 ≤ P` or `0 < P`, volume fractions between 0
+  and 1 with a sum of at most 1, and positive partial molar volumes in the melt law
+- Why: silent, finite results are
+  - `ThreePhase_Density()(; P = 1.0e8, T = 1200.0, ϕ_x = 0.8, ϕ_gas = 0.5)`: `1480`, with a melt fraction of
+    `-0.3`;
+  - `MeltDependent_Density()(; ϕ = 1.5)`: `1850`, below both phase densities;
+  - `BubbleFlow_Density(; c0 = 0.05)(; P = -1.0e6)`: `21.58`, the value at `P = 1.0e6`;
+  - `IdealGas_Density()(; P = 1.0e8, T = -100.0)`: `-2167`, and `Inf` at `T = 0.0`;
+  - `Melt_DensityX()(; P = 2.0e10, T = 1473.15)`: `-1.67e4`, which the docstring describes.
+
+  The two Redlich-Kwong laws return `NaN` for `P < 0`, and `HalbachChatterjee_Density` for `T ≤ 0`.
+- Ruling: open
+
+## Conductivity laws: should the constructors reject coefficients that make `k ≤ 0`?
+
+- Julia: `src/Energy/Conductivity.jl`, constructors of `ConstantConductivity`, `TP_Conductivity` and
+  `IAPWS_H2O_Conductivity`; `src/Energy/HeatCapacity.jl`, constructor of `ConstantHeatCapacity`
+- Reading A: `k > 0`, `Cp > 0`, `a, b > 0` and `c, d ≥ 0` are required, and the constructors should throw.
+  For the coefficients `L0` of the IAPWS law no simple condition is known.
+- Reading B: coefficients that give a positive conductivity are the caller's obligation, which the
+  docstrings should state.
+- Modeled: neither; assumed in `conductivity-tp-decreasing-temperature`,
+  `conductivity-tp-increasing-pressure`, `conductivity-iapws-formula`, `conductivity-iapws-homogeneous`,
+  and for the laws inside a mixture in the `conductivity-gas-*` and `conductivity-maxwell-*` entries and
+  `conductivity-moitra-positive`
+- Why: none of these constructors checks its values.
+  - `TP_Conductivity(; b = -474.0Watt / m)(; T, P = 0.0)` is `-0.077` at 300 K and `0.74` at 1000 K.
+  - `TP_Conductivity(; c = -300K)(; T, P = 0.0)` is `-473`, `Inf` and `475` at 299 K, 300 K and 301 K.
+  - `Maxwell_Conductivity(; kmatrix = ConstantConductivity(; k = 2.0Watt / m / K), kgas = ConstantConductivity(; k = -0.1Watt / m / K))(; ϕ_gas = 0.3)`
+    is `1.17`, positive in spite of the gas.
+  - `GasMixture_Conductivity(; kh2o = ConstantConductivity(; k = 0.1Watt / m / K), kco2 = ConstantConductivity(; k = 0Watt / m / K))(; X_co2 = 0.0)`
+    is `NaN`, though the mixture has no CO2.
+  - `IAPWS_H2O_Conductivity(; L0)(; P = 1.0e8, T = 1200.0)` is `-0.24` with the default `L0` negated, and
+    `0.24` with the default.
+- Ruling: open
+
+## Energy laws: should `T_g ≤ 0` or a negative heat source be rejected?
+
+- Julia: `src/Energy/HeatCapacity.jl`, constructor of `T_HeatCapacity_Moitra_smoothed`;
+  `src/Energy/RadioactiveHeat.jl`, constructor of `ExpDepthDependentRadioactiveHeat`
+- Reading A: `Tg > 0` and `H_0 ≥ 0`, and the constructors should throw, as they do for `ΔTg` and `h_r`.
+- Reading B: these are the caller's obligation, which the docstrings should state.
+- Modeled: neither; `0 < Tg` is assumed in `heatcapacity-smoothed-between-branches` and `0 < H_0` in
+  `heating-radioactive-decreasing`
+- Why: `compute_heatcapacity(T_HeatCapacity_Moitra_smoothed(; Tg = -1000K); T = 900.0)` is `1700`, the melt
+  branch, and `1203` with `Tg = 1000K`.
+  `compute_radioactive_heat(ExpDepthDependentRadioactiveHeat(; H_0 = -1.0e-6Watt / m^3); z = 1.0e4)` is
+  `-3.7e-7`, a heat sink.
+- Ruling: open
+
+## Energy laws: what do they return at a state outside their domain?
+
+- Julia: the call methods in `src/Energy`. No constructor can check these arguments.
+- Reading A: such a state should give `NaN`.
+- Reading B: a valid state is the caller's obligation, which the docstrings should state.
+- Modeled: neither; the entries assume `0 < T` or the temperature range of the fit, `0 ≤ P`, and
+  fractions between 0 and 1
+- Why: the fits return negative values without a message:
+  `compute_heatcapacity(T_HeatCapacity_Whittington(); T = 100.0)` is `-1316`,
+  `T_Conductivity_Whittington()(; T = 100.0)` is `-19.9`, and
+  `T_Conductivity_Whittington_parameterised()(; T = 3000.0)` is `-8.8`. `TP_Conductivity()(; T = -77.0)` is
+  `Inf`. A negative `T` throws a `DomainError` in `T_HeatCapacity_Moitra` and `IAPWS_H2O_Conductivity`.
+  Fractions out of range give `NaN` in `ThreePhase_HeatCapacity`, `GasMixture_Conductivity` and
+  `Maxwell_Conductivity`.
+- Ruling: open
+
+## Permeability laws: are zero coefficients and any stored porosity valid?
+
+- Julia: `src/Permeability/Permeability.jl`, constructors of the Hazen, power-law and Carman-Kozeny laws
+- Reading A: `C`, `c`, `k0` and `n` must be positive and the stored `ϕ` of `PowerLawPermeability` must lie
+  between 0 and 1, and the constructors should throw otherwise.
+- Reading B: zero gives an impermeable or a constant law, which is allowed, and the stored `ϕ` does not
+  enter the law. The docstrings state both.
+- Modeled: B, in `PowerLaw.Valid` and `CarmanKozeny.Valid`. The strict conditions are assumed only in
+  `permeability-hazen-increasing`, `permeability-powerlaw-increasing`,
+  `permeability-carmankozeny-increasing` and `permeability-powerlaw-stored-porosity`
+- Why: `compute_permeability(PowerLawPermeability(; k0 = 0m^2), (; ϕ = 0.1))` is `0.0`, and with `n = 0`
+  the permeability is `1.0e-12` even at `ϕ = 0.0`.
+  `compute_permeability(PowerLawPermeability(; ϕ), (; ϕ = 0.1))` is `1.0e-15` for a stored `ϕ` of `0.05`,
+  `1.5` and `-1.0`.
+- Ruling: open
+
+## Permeability laws: what do they return for a porosity outside `[0, 1]`?
+
+- Julia: the call methods in `src/Permeability/Permeability.jl`. No constructor can check `ϕ`.
+- Reading A: such a porosity should give `NaN`.
+- Reading B: a valid porosity is the caller's obligation, which the docstrings should state.
+- Modeled: neither; the entries assume `0 ≤ ϕ`, and `ϕ ≤ 1` in `permeability-powerlaw-bounds`
+- Why: `compute_permeability(PowerLawPermeability(), (; ϕ))` is `-1.0e-15` for `ϕ = -0.1` and `3.4e-12`, above
+  `k0`, for `ϕ = 1.5`. For `ϕ = -0.1` and `n = 2.5` it throws a `DomainError`.
+## Creep laws: must a unitful result have exactly the dimension of a strain rate or a stress?
+
+- Julia: unitful methods of `compute_εII` and `compute_τII` in `src/CreepLaw/GrainBoundarySliding.jl`
+  and `src/CreepLaw/DislocationCreep.jl`
+- Reading A: yes, so that the result converts to `1/s` or `Pa`.
+- Reading B: the dimension is that of the Unitful expression, up to the rounding of its exponents.
+- Modeled: neither. The theorems are about values in consistent units.
+- Why: Unitful turns a power with a `Float64` exponent into a rational exponent, which for 2.9 is not
+  `29//10`. For `p = first(GeoParams.GBS.dry_olivine_disGBS_Hansen_2011())` (`n = 2.9`) the unit of
+  `x = compute_εII(p, 1e8Pa; T = 1500.0K, P = 0.0Pa)` has a length exponent of about 1e-16, and
+  `uconvert(s^-1, x)` throws a `DimensionError`. Many laws of the database with a non-integer
+  exponent behave the same. The value is correct, and plain numbers and nondimensional laws are not
+  affected. Remedies: evaluate the values in SI units and attach the unit of the result; or round
+  the exponents of the result to those of `1/s` and `Pa`.
+- Ruling: open
