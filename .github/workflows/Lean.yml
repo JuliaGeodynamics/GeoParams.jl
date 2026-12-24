@@ -7,7 +7,7 @@ on:
   pull_request:
     paths:
       - 'lean/**'
-      - 'test/lean_golden/**'
+      - 'test/**'
       - '.github/workflows/Lean.yml'
 
 concurrency:
@@ -32,8 +32,18 @@ jobs:
       # Interpreted: compiling an executable links all of Mathlib (~20 min).
       - name: Regenerate golden vectors
         working-directory: lean
-        run: lake env lean --run Golden.lean ../test/lean_golden
+        run: |
+          for f in $(git ls-files -co Golden.lean Golden); do
+            lake env lean --run "$f" ../test/lean_golden || exit 1
+          done
       - name: Golden vectors are up to date
         run: |
           git status --porcelain test/lean_golden
           test -z "$(git status --porcelain test/lean_golden)"
+      - name: Audit; the registry is up to date
+        working-directory: lean
+        run: |
+          lake env lean Audit.lean
+          test -z "$(git status --porcelain registry.tsv)"
+      - name: No test is marked broken
+        run: "! git grep -n '@test_broken' -- test"
