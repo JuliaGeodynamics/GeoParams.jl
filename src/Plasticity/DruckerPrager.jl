@@ -221,12 +221,17 @@ end
     Compute the plastic multiplier λ for a Drucker-Prager yield surface. `F` is the trial yield surface,
     `ηve` is the visco-elastic effective viscosity (i.e. `(1/G/dt + 1/η)⁻¹`), `ηvp` is a regularization term,
     `K` is the elastic bulk modulus, h is the harderning, and `τij`` is the stress tensor in Voigt notation.
+    Without dilation (`Ψ = 0`), `K` may be infinite, as for incompressible elasticity. At zero stress the flow
+    direction `∂Q∂τ` is zero and hardening does not contribute.
     Equations from Duretz et al. 2019 G3
 """
 @inline function lambda(F::T, p::DruckerPrager, ηve::T, ηvp::T; K = zero(T), dt = zero(T), h = zero(T), τij = (one(T), one(T), one(T))) where {T}
     Tc = precision_of(F)
     K, dt, h, τij = convert_precision(Tc, (K, dt, h, τij))
     @unpack_val Tc sinϕ, cosϕ, sinΨ = p
-    return F * inv(ηve + ηvp + K * dt * sinΨ * sinϕ + h * cosϕ * dt * plastic_strain(p, τij, one(T)))
+    # zero without dilation, also for an infinite K
+    dilation = K * dt * sinΨ * sinϕ
+    dilation = ifelse(iszero(sinΨ), zero(dilation), dilation)
+    return F * inv(ηve + ηvp + dilation + h * cosϕ * dt * plastic_strain(p, τij, one(T)))
 end
 #-------------------------------------------------------------------------

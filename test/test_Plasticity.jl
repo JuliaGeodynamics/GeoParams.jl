@@ -836,3 +836,16 @@ end
         @test λ isa T && λ ≈ F / (ηve + ηvp)
     end
 end
+
+@testset "plastic multiplier without dilation" begin
+    CR = GeoParams.MaterialParameters.ConstitutiveRelationships
+    for T in (Float32, Float64)
+        F, ηve, ηvp = T(1.0e6), T(1.0e20), T(1.0e19)
+        for dt in (zero(T), T(1.0e3))
+            λ = @inferred CR.lambda(F, DruckerPrager(), ηve, ηvp; K = T(Inf), dt)
+            @test λ isa T && λ ≈ F / (ηve + ηvp)
+        end
+        # incompressible elasticity permits no dilation
+        @test iszero(CR.lambda(F, DruckerPrager(; Ψ = 10.0), ηve, ηvp; K = T(Inf), dt = T(1.0e3)))
+    end
+end
