@@ -250,3 +250,44 @@ settled, add `(ruled: <decision>)` to its `Ruling` field. Do not delete items.
   would be `6.0` instead of `9.0`, and the derivative with respect to a shear stress by `ForwardDiff`
   `1.0` instead of `2.0`. Vectors and static vectors hold all components, as the docstring states.
 - Ruling: (ruled: A. 3 or 6 entries are Voigt notation for any element types.)
+## Peierls creep: what strain rate above the Peierls stress?
+
+- Julia: `src/CreepLaw/PeierlsCreep.jl`, `compute_εII(::PeierlsCreep, τ; T)`
+- Reading A: the formula is used as it stands at any stress.
+- Reading B: the barrier vanishes above the Peierls stress, as in
+  `NonLinearPeierlsCreep`, whose term `1 - (σ_d/σ_p)^o` is clamped at zero.
+- Modeled: B, in `peierls-nondecreasing` and `peierls-no-barrier-above`
+- Why: with the formula as it stands and `q = 2`, as in all database laws, the
+  strain rate falls with stress above `σ_p`: for `dry_olivine_Goetze_1979` at
+  1600 K it is `4.9e11` at `σ_p` and `1.6e-6` at `2 σ_p`. With `q = 1.5`,
+  the base of the power is negative and the formula has no value.
+- Ruling: (ruled: B. The term is clamped at zero, so that the strain rate is
+  `A / F_E` at and above `σ_p`.)
+
+## Peierls creep: what stress below the strain rate at zero stress?
+
+- Julia: `src/CreepLaw/PeierlsCreep.jl`, `compute_τII(::PeierlsCreep, ε; T)`
+- Reading A: the inverse formula is used as it stands at any strain rate.
+- Reading B: `compute_τII` returns zero stress up to the strain rate at zero
+  stress, `A exp(-E/RT) / F_E`, and the Peierls stress from `A / F_E` on.
+- Modeled: B, in `peierls-zero-stress-at-low-rate` and
+  `peierls-peierls-stress-at-high-rate`
+- Why: the inverse formula fails at ordinary conditions. For `ε = 1e-15` and
+  `T = 1600.0` it gives `-1.15e9` Pa for `dry_olivine_Goetze_1979` (`o = 1`) and
+  `3.25e8` Pa for `dry_olivine_Demouchy_2013` (`o = 1/2`), at which the strain
+  rate is `2.5e-4`; at `ε = 0` it gives `-Inf` and `Inf`.
+- Ruling: (ruled: B. The derivative is zero where the stress is constant. The
+  ruling is about the law alone, not about `CompositeRheology`.)
+
+## Elasticity: should `ConstantElasticity` accept inconsistent moduli?
+
+- Julia: `src/Elasticity/Elasticity.jl`, constructor of `ConstantElasticity`
+- Reading A: the four fields are independent, and the user keeps them consistent.
+- Reading B: two moduli determine the others, as in `SetConstantElasticity`.
+- Modeled: B, in `elasticity-moduli-from-any-pair` and
+  `elasticity-moduli-consistency-check`
+- Why: with independent fields, `ConstantElasticity(; G = 10e9Pa, Kb = 20e9Pa)`
+  has the default `ν = 1/2`, so that `isvolumetric` returns `false` for a
+  compressible material and `E` is that of an incompressible one.
+- Ruling: (ruled: B. Any two parameters determine the others, `ν = 1/2` only for
+  `Kb = Inf`, and an inconsistent set throws an `ArgumentError`.)

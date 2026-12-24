@@ -112,3 +112,25 @@ end
         @test compute_εII(p, τ; T, d) + τ / 2.0e14 ≈ 1.0e-10 rtol = 1.0e-6
     end
 end
+
+@testset "VolumeBoundaryDiffusionCreep parameter checks" begin
+    for (kw, msg) in (
+            ((; d = 0.0m), "requires a finite d > 0; got d = 0.0 m"),
+            ((; Vm = 0.0m^3 / mol), "requires a finite Vm > 0"),
+            ((; R = 0.0J / mol / K), "requires a finite R > 0"),
+            ((; δ = -1.0m), "requires a finite δ ≥ 0"),
+            ((; D0v = NaN * m^2 / s), "requires a finite D0v ≥ 0"),
+            ((; Qv = Inf * J / mol), "requires a finite Qv"),
+            ((; D0v = 0.0m^2 / s, D0b = 0.0m^2 / s), "requires D0v > 0 unless both D0b > 0 and δ > 0"),
+            ((; D0v = 0.0m^2 / s, δ = 0.0m), "requires D0v > 0 unless both D0b > 0 and δ > 0"),
+        )
+        @test_throws ArgumentError VolumeBoundaryDiffusionCreep(; kw...)
+        @test_throws msg VolumeBoundaryDiffusionCreep(; kw...)
+    end
+    # either mechanism may be switched off
+    @test compute_εII(VolumeBoundaryDiffusionCreep(; D0v = 0.0m^2 / s), 1.0e6; T = 250.0) > 0
+    @test compute_εII(VolumeBoundaryDiffusionCreep(; D0b = 0.0m^2 / s), 1.0e6; T = 250.0) > 0
+
+    a = VolumeBoundaryDiffusionCreep(; R = 8.0J / mol / K)
+    @test Value(Transform_VolumeBoundaryDiffusionCreep(a).R) == 8.0J / mol / K
+end

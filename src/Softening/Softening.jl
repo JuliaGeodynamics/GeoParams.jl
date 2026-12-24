@@ -24,7 +24,10 @@ struct NoSoftening <: AbstractSoftening end
     LinearSoftening(min_max_values::NTuple{2}, lo_hi::NTuple{2})
 
 Softening law that ramps a parameter linearly from `max_value` to `min_value` as the softening
-variable increases from `lo` to `hi`, holding the end values constant outside `[lo, hi]`.
+variable increases from `lo` to `hi`, holding the end values constant outside `[lo, hi]`. With `lo == hi` it
+steps from `max_value` to `min_value` there. The call `(s)(x, value)` ramps down from `value`.
+
+The constructor throws an `ArgumentError` unless all four values are finite and `lo ≤ hi`.
 """
 struct LinearSoftening{T1, T2, T3} <: AbstractSoftening
     min_value::T2
@@ -40,9 +43,12 @@ struct LinearSoftening{T1, T2, T3} <: AbstractSoftening
         min_value_GU = convert(GeoUnit, min_value)
         slope_GU = convert(GeoUnit, slope)
 
-        return new{typeof(hi_GU), typeof(max_value_GU), typeof(slope_GU)}(
+        s = new{typeof(hi_GU), typeof(max_value_GU), typeof(slope_GU)}(
             min_value_GU, max_value_GU, lo_GU, hi_GU, slope_GU
         )
+        require_finite(s, :min_value, :max_value, :lo, :hi)
+        NumValue(s.lo) <= NumValue(s.hi) || throw_parameter(s, :lo, "lo ≤ hi = $(UnitValue(s.hi))")
+        return s
     end
 end
 
@@ -50,6 +56,11 @@ function LinearSoftening(min_value::T1, max_value::T1, lo::T2, hi::T2) where {T1
     # keep units here, so that the stored slope is consistently rescaled by nondimensionalize
     slope = (max_value - min_value) / (hi - lo)
     return LinearSoftening(min_value, max_value, lo, hi, slope)
+end
+
+# Values of different number types or units, such as `LinearSoftening(0, 1.0e6, 0, 1)`
+function LinearSoftening(min_value, max_value, lo, hi)
+    return LinearSoftening(promote(min_value, max_value), promote(lo, hi))
 end
 
 LinearSoftening(min_max_values::NTuple{2, T1}, lo_hi::NTuple{2, T2}) where {T1, T2} = LinearSoftening(min_max_values..., lo_hi...)
@@ -108,11 +119,21 @@ end
     DecaySoftening(; εref=1e-13, n=0.1)
 
 Softening law that decays a parameter as `max_value / (x/εref + 1)^n`, where `x` is the softening
-variable, `εref` a reference value, and `n` the decay exponent.
+variable, `εref` a reference value, and `n` the decay exponent, which is `n ≥ 0` for a value that decays.
+
+The constructor throws an `ArgumentError` unless `εref` is finite and positive and `n` is finite. The call throws a
+`DomainError` for `x < -εref` if `n` is not an integer; accumulated strain is not negative.
 """
 @with_kw_noshow struct DecaySoftening{T, U1, U2} <: AbstractSoftening
     εref::GeoUnit{T, U1} = 1.0e-13
     n::GeoUnit{T, U2} = 0.1
+
+    function DecaySoftening{T, U1, U2}(εref, n) where {T, U1, U2}
+        s = new{T, U1, U2}(εref, n)
+        require_positive(s, :εref)
+        require_finite(s, :n)
+        return s
+    end
 end
 
 function DecaySoftening(args::Vararg{Any, 2})
@@ -120,7 +141,7 @@ function DecaySoftening(args::Vararg{Any, 2})
     return DecaySoftening(; εref = εref, n = n)
 end
 
-@inline function (softening::DecaySoftening)(softening_var::T, max_value::T) where {T}
+@inline function (softening::DecaySoftening)(softening_var, max_value)
     Tc = precision_of(softening_var)
     max_value = convert_precision(Tc, max_value)
     @unpack_val Tc εref, n = softening

@@ -16,11 +16,11 @@ src/CreepLaw/HerschelBulkley.jl	excluded: not yet modeled (WP3.2)
 src/CreepLaw/MeltViscosity.jl	excluded: not yet modeled (WP3.3)	ViscosityPartialMelt_Costa_etal_2009 needs erf
 src/CreepLaw/MeltWeakening.jl	excluded: not yet modeled (WP3.1)	
 src/CreepLaw/NonLinearPeierlsCreep.jl	modeled	CreepLaw.Peierls; not modeled: derivative, iterative stress
-src/CreepLaw/PeierlsCreep.jl	modeled	CreepLaw.Peierls; not modeled: derivatives
+src/CreepLaw/PeierlsCreep.jl	modeled	CreepLaw.Peierls; not modeled: derivatives (automatic differentiation)
 src/CreepLaw/Suspension.jl	excluded: not yet modeled (WP3.2)	
 src/CreepLaw/VolumeBoundaryDiffusionCreep.jl	modeled	CreepLaw.VolumeBoundaryDiffusion
 src/Density/Density.jl	modeled	Density.EquationOfState, Energy.HeatCapacity, Energy.Heating; not modeled: ConstantDensity, Vector_Density; not yet modeled: PT_Density, Compressible_Density, T_Density, MeltDependent_Density, BubbleFlow_Density, GasPyroclast_Density, ThreePhase_Density (WP3.4)
-src/Elasticity/Elasticity.jl	modeled	Elasticity; not modeled: compute_p, volumetric derivatives, effective strain rate
+src/Elasticity/Elasticity.jl	modeled	Elasticity; not modeled: effective strain rate
 src/Energy/Conductivity.jl	excluded: not yet modeled (WP3.7)	
 src/Energy/Energy.jl	excluded: no constitutive law	
 src/Energy/HeatCapacity.jl	modeled	Energy.HeatCapacity; not modeled: ConstantHeatCapacity, Vector_HeatCapacity, enthalpy of phase diagrams
@@ -55,7 +55,7 @@ src/TensorAlgebra/TensorAlgebra.jl	modeled	TensorAlgebra; not modeled: matrix fo
 src/Traits/density.jl	excluded: no constitutive law	
 src/Traits/rheology.jl	excluded: no constitutive law	
 src/Units.jl	modeled	Scaling; not modeled: dimensionalize
-src/Utils.jl	modeled	Composite, Density.EquationOfState, Permeability; only nreduce, fastpow and pow_check, the other helpers hold no constitutive law
+src/Utils.jl	modeled	Composite, CreepLaw.Peierls, CreepLaw.VolumeBoundaryDiffusion, Density.EquationOfState, Elasticity, Permeability, Softening; only nreduce, fastpow, pow_check and the parameter checks, the other helpers hold no constitutive law
 src/Viscosity/Viscosity.jl	excluded: not yet modeled	
 src/ZirconAge/ZirconAges.jl	excluded: zircon ages	
 src/aliases.jl	excluded: no constitutive law	
