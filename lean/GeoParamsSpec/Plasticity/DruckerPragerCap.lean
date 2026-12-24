@@ -7,9 +7,10 @@ public import Mathlib.Analysis.SpecialFunctions.Sqrt
 /-!
 # Drucker–Prager cap plasticity
 
-Specification of the constructor check, the cohesion softening and the cap geometry of
-`DruckerPragerCap` in `src/Plasticity/DruckerPragerCap.jl`. The yield function and the flow
-potential, which select a branch and evaluate it, are not modeled.
+Specification of the constructor check, the cohesion softening, the cap geometry and the branch
+test of the yield function of `DruckerPragerCap` in `src/Plasticity/DruckerPragerCap.jl`. The values
+of the yield function and the flow potential are not modeled. Not covered for that reason: "With
+`pT` at the apex [...] the law is Drucker-Prager", of which `cap_at_apex` proves only the geometry.
 
 In the plane of pressure `P` and stress invariant `τII`, the yield surface is the line
 `τII = k P + c` with `k = sin ϕ` and `c = C cos ϕ`, closed by a circle of center `(py, 0)` and
@@ -76,6 +77,10 @@ def tensileCap (sinϕ cosϕ sinψ C pT : α) : TensileCap α :=
   let normvRf := b * cosa * (1 - sina + kq * cosa)⁻¹
   { k, kq, c, a, b, py, Ry, pd, τd, pq, Rf, pdf, sdf, normvRf }
 
+/-- `ismode2_yield(py, pd, τd, τII, P)`: the yield function takes its shear branch. -/
+def ismode2Yield (py pd τd τII P : α) : Bool :=
+  le (τd * (py - P)) (τII * (py - pd))
+
 end Generic
 
 /-! ## Theorems over ℝ -/
@@ -84,8 +89,9 @@ section Real
 
 variable {sinϕ cosϕ sinψ C pT : ℝ}
 
-/-- The constructor accepts these parameters: "`pT ≤ 0` and `C cos(ϕ) + pT sin(ϕ) ≥ 0`". Julia
-admits a rounding error in the second condition and rejects values that are not finite. -/
+/-- Conditions that the constructor enforces: "`pT ≤ 0` and `C cos(ϕ) + pT sin(ϕ) ≥ 0`". Julia
+admits a rounding error in the second condition, and also requires `0 ≤ ϕ < 90` in degrees, finite
+values, and the second condition at the friction angles that a softening law of GeoParams gives. -/
 abbrev ValidCap (sinϕ cosϕ C pT : ℝ) : Prop := pT ≤ 0 ∧ 0 ≤ C * cosϕ + pT * sinϕ
 
 /-- `cos α` for `tan α = k`. -/
@@ -150,8 +156,10 @@ theorem cap_center_witness :
 
 /-- The two branches of the documented yield function, "F = τII - k P - c or
 a (√(τII² + (P - py)²) - Ry)", meet at the delimiter point `(pd, τd)`: it lies on the shear line
-and on the circle, whose radius is perpendicular to the line there, so the surface is smooth. The
-other end of the circle is the tensile strength `pT`. -/
+and on the circle, whose radius is perpendicular to the line there. The surface is therefore smooth
+where the radius is positive, that is, for `pT` above the apex `-C cot ϕ` of the shear line. With
+`pT` at the apex the circle is a point and the surface has the corner of the Drucker-Prager cone.
+The other end of the circle is the tensile strength `pT`. -/
 theorem yieldCap_tangent (sinψ : ℝ) (hv : ValidCap sinϕ cosϕ C pT) :
     let cap := tensileCap sinϕ cosϕ sinψ C pT
     cap.τd - cap.k * cap.pd - cap.c = 0 ∧
@@ -181,7 +189,8 @@ theorem yieldCap_tangent_witness :
   ⟨3 / 5, 4 / 5, 1e7, -1e5, 0, by norm_num, by norm_num⟩
 
 /-- The same for the documented flow potential, "Q = τII - kq P - const or
-b (√(τII² + (P - pq)²) - Rf)", for a dilation angle of at least zero: the shear line of slope `kq`
+b (√(τII² + (P - pq)²) - Rf)", for a dilation angle of at least zero, although the constructor also
+accepts negative ones: the shear line of slope `kq`
 through `(pdf, sdf)` touches the circle there, the circle ends at the tensile strength `pT`, and
 `(pd, τd)` lies on the ray from the center `(pq, 0)` through `(pdf, sdf)`, at `normvRf` times its
 distance. -/
@@ -207,7 +216,8 @@ theorem flowCap_tangent (sinϕ cosϕ C pT : ℝ) (hψ : 0 ≤ sinψ) :
 theorem flowCap_tangent_witness : ∃ sinψ _sinϕ _cosϕ _C _pT : ℝ, 0 ≤ sinψ :=
   ⟨1 / 2, 3 / 5, 4 / 5, 1e7, -1e5, by norm_num⟩
 
-/-- Invariant: for friction and dilation angles of at least zero, the pressures are ordered
+/-- Invariant: for friction angles of at least zero, which the constructor requires, and dilation
+angles of at least zero, which it does not, the pressures are ordered
 `pT ≤ pd ≤ py` and `pd ≤ pq`, and the radii and the stress `τd` at the delimiter are not
 negative. -/
 theorem cap_order (cosϕ C pT : ℝ) (hϕ : 0 ≤ sinϕ) (hψ : 0 ≤ sinψ) :
@@ -227,20 +237,105 @@ theorem cap_order (cosϕ C pT : ℝ) (hϕ : 0 ≤ sinϕ) (hψ : 0 ≤ sinψ) :
 theorem cap_order_witness : ∃ sinϕ sinψ _cosϕ _C _pT : ℝ, 0 ≤ sinϕ ∧ 0 ≤ sinψ :=
   ⟨1 / 2, 1 / 2, 4 / 5, 1e7, -1e5, by norm_num, by norm_num⟩
 
-/-- The pressure at which the yield function changes branch is
-`pd = pT (1 + sin α) + C cos ϕ cos α`. -/
-theorem modeSwitchPressure (sinψ : ℝ) (hv : ValidCap sinϕ cosϕ C pT) :
-    (tensileCap sinϕ cosϕ sinψ C pT).pd =
-      pT * (1 + sinα sinϕ) + C * cosϕ * cosα sinϕ := by
+/-- `radius` is positive for `pT` above the apex. -/
+private theorem radius_pos (h : 0 < C * cosϕ + pT * sinϕ) : 0 < radius sinϕ cosϕ C pT := by
+  have : 0 < max (sinϕ * pT + C * cosϕ) 0 := lt_max_of_lt_left (by linarith)
+  exact div_pos (mul_pos this (cosα_pos _)) (sinα_lt_one _)
+
+/-- The delimiter pressure is `pd = pT (1 + sin α) + C cos ϕ cos α`, and at the stress `τII = τd` of
+the delimiter point the yield function changes from the cap to its shear branch at `P = pd`. The
+pressure at which the test `τII (py - pd) ≥ τd (py - P)` changes depends on `τII`. `pT` lies above
+the apex of the shear line; the constructor also accepts the apex itself, where `τd = 0`. -/
+theorem modeSwitchPressure (sinψ : ℝ) (h : 0 < C * cosϕ + pT * sinϕ) :
+    let cap := tensileCap sinϕ cosϕ sinψ C pT
+    cap.pd = pT * (1 + sinα sinϕ) + C * cosϕ * cosα sinϕ ∧
+      ∀ P, ismode2Yield cap.py cap.pd cap.τd cap.τd P = true ↔ cap.pd ≤ P := by
+  have hτ := mul_pos (radius_pos h) (cosα_pos sinϕ)
   have hg : max (sinϕ * pT + C * cosϕ) 0 = sinϕ * pT + C * cosϕ :=
-    max_eq_left (by linarith [hv.2])
-  simp only [cap_eq, radius, hg]
-  rw [div_mul_cancel₀ _ (sinα_lt_one sinϕ).ne']
-  simp only [sinα]; ring
+    max_eq_left (by linarith)
+  refine ⟨?_, fun P => ?_⟩
+  · simp only [cap_eq, radius, hg]
+    rw [div_mul_cancel₀ _ (sinα_lt_one sinϕ).ne']
+    simp only [sinα]; ring
+  · simp only [ismode2Yield, Scalar.le_real, decide_eq_true_eq, cap_eq]
+    rw [mul_le_mul_iff_right₀ hτ]
+    constructor <;> intro _ <;> linarith
 
 theorem modeSwitchPressure_witness :
-    ∃ sinϕ cosϕ C pT _sinψ : ℝ, ValidCap sinϕ cosϕ C pT :=
-  ⟨3 / 5, 4 / 5, 1e7, -1e5, 0, by norm_num, by norm_num⟩
+    ∃ sinϕ cosϕ C pT _sinψ : ℝ, 0 < C * cosϕ + pT * sinϕ :=
+  ⟨3 / 5, 4 / 5, 1e7, -1e5, 0, by norm_num⟩
+
+/-- "On the yield surface the branch thus changes at `P = pd`": at every point with `τII ≥ 0` where
+one of the two documented branches of `F` is zero, the test selects the shear branch exactly when
+`pd ≤ P`. The constructor requires `ϕ ≥ 0`; `pT` lies above the apex, as in `modeSwitchPressure`. -/
+theorem modeSwitch_on_yieldSurface (sinψ : ℝ) {τII P : ℝ} (hϕ : 0 ≤ sinϕ)
+    (h : 0 < C * cosϕ + pT * sinϕ) (hτ : 0 ≤ τII) :
+    let cap := tensileCap sinϕ cosϕ sinψ C pT
+    (τII - cap.k * P - cap.c = 0 ∨
+        cap.a * (Real.sqrt (τII ^ 2 + (P - cap.py) ^ 2) - cap.Ry) = 0) →
+      (ismode2Yield cap.py cap.pd cap.τd τII P = true ↔ cap.pd ≤ P) := by
+  have hR := radius_pos h
+  have hq := cosα_pos sinϕ
+  have hs : 0 ≤ sinα sinϕ := mul_nonneg hϕ hq.le
+  have hsq := sinα_sq sinϕ
+  have hg : max (sinϕ * pT + C * cosϕ) 0 = sinϕ * pT + C * cosϕ :=
+    max_eq_left (by linarith)
+  have hR' : radius sinϕ cosϕ C pT * (1 - sinα sinϕ) = (sinϕ * pT + C * cosϕ) * cosα sinϕ := by
+    rw [radius, hg, div_mul_cancel₀ _ (sinα_lt_one sinϕ).ne']
+  have hsk : sinα sinϕ = sinϕ * cosα sinϕ := rfl
+  simp only [ismode2Yield, Scalar.le_real, decide_eq_true_eq, cap_eq]
+  generalize radius sinϕ cosϕ C pT = R at *
+  generalize sinα sinϕ = s at *
+  generalize cosα sinϕ = q at *
+  -- The test compares `τII s + (P - py) q` with zero.
+  have htest : R * q * (pT + R - P) ≤ τII * (pT + R - (pT + R * (1 - s))) ↔
+      0 ≤ τII * s + (P - (pT + R)) * q := by
+    rw [← mul_le_mul_iff_right₀ hR (b := 0)]
+    constructor <;> intro _ <;> linarith
+  rw [htest]
+  rintro (hl | hc)
+  · -- On the line the compared quantity is `(P - pd) / q`.
+    have e : (τII * s + (P - (pT + R)) * q) * q = P - (pT + R * (1 - s)) := by
+      have hτ' : τII = sinϕ * P + C * cosϕ := by linarith
+      rw [hτ']
+      linear_combination (P - pT - R) * hsq - s * hR' + (s * pT - P * s) * hsk
+    constructor
+    · intro h0; nlinarith [mul_nonneg h0 hq.le]
+    · intro h0; exact nonneg_of_mul_nonneg_left (by linarith) hq
+  · have ha : Real.sqrt (1 + sinϕ ^ 2) ≠ 0 := by positivity
+    have hr : Real.sqrt (τII ^ 2 + (P - (pT + R)) ^ 2) = R := by
+      have := (mul_eq_zero.1 hc).resolve_left ha; linarith
+    have hr2 : τII ^ 2 + (P - (pT + R)) ^ 2 = R ^ 2 := by
+      rw [← Real.sq_sqrt (by positivity : 0 ≤ τII ^ 2 + (P - (pT + R)) ^ 2), hr]
+    generalize hu : P - (pT + R) = u at *
+    have hP : pT + R * (1 - s) ≤ P ↔ -(R * s) ≤ u := by
+      constructor <;> intro _ <;> linarith
+    rw [hP]
+    have key : (τII * s) ^ 2 - (u * q) ^ 2 = (R * s) ^ 2 - u ^ 2 := by
+      linear_combination s ^ 2 * hr2 - u ^ 2 * hsq
+    have hRs := mul_nonneg hR.le hs
+    have hτs := mul_nonneg hτ hs
+    constructor
+    · intro h0
+      by_contra hlt
+      rw [not_le] at hlt
+      have h1 : 0 ≤ -u * q := mul_nonneg (by linarith) hq.le
+      have h2 : (-u * q) ^ 2 ≤ (τII * s) ^ 2 := pow_le_pow_left₀ h1 (by linarith) 2
+      have h3 : (R * s) ^ 2 < (-u) ^ 2 := pow_lt_pow_left₀ (by linarith) hRs two_ne_zero
+      linarith [mul_pow (-u) q 2, mul_pow u q 2, neg_sq u]
+    · intro h0
+      by_contra hlt
+      rw [not_le] at hlt
+      have h1 : u < 0 := by
+        by_contra hu0
+        linarith [mul_nonneg (not_lt.1 hu0) hq.le]
+      have h2 : (τII * s) ^ 2 < (-u * q) ^ 2 := pow_lt_pow_left₀ (by linarith) hτs two_ne_zero
+      have h3 : (-u) ^ 2 ≤ (R * s) ^ 2 := pow_le_pow_left₀ (by linarith) (by linarith) 2
+      linarith [mul_pow (-u) q 2, mul_pow u q 2, neg_sq u]
+
+theorem modeSwitch_on_yieldSurface_witness :
+    ∃ sinϕ cosϕ C pT _sinψ τII _P : ℝ, 0 ≤ sinϕ ∧ 0 < C * cosϕ + pT * sinϕ ∧ 0 ≤ τII :=
+  ⟨3 / 5, 4 / 5, 1e7, -1e5, 0, 1e7, 1e7, by norm_num, by norm_num, by norm_num⟩
 
 /-- "With `pT` at the apex the cap vanishes": for `pT = -C cot ϕ`, both radii are zero and the
 delimiter point is the apex `(pT, 0)`. -/
@@ -322,6 +417,7 @@ def entries : List Registry.Entry := [
   { thm := ``flowCap_tangent, id := "druckerpragercap-flow-tangent" },
   { thm := ``cap_order, id := "druckerpragercap-order" },
   { thm := ``modeSwitchPressure, id := "druckerpragercap-switch-pressure" },
+  { thm := ``modeSwitch_on_yieldSurface, id := "druckerpragercap-switch-surface" },
   { thm := ``cap_at_apex, id := "druckerpragercap-apex" },
   { thm := ``softenedCap_similar, id := "druckerpragercap-softening-similar" },
   { thm := ``softenedCap_valid, id := "druckerpragercap-softening-valid" }]

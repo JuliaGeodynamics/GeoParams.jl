@@ -20,6 +20,7 @@
         s = new{T, U, U1, U2, S1, S2, S3}(
             softening_ϕ, softening_C, softening_Ψ, ϕ, Ψ, sinϕ, cosϕ, sinΨ, cosΨ, C, η_vp, pT
         )
+        check_angles(s)
         check_tensile_strength(s)
         return s
     end
@@ -32,9 +33,13 @@ function check_tensile_strength(s::DruckerPragerCap)
         throw(ArgumentError("DruckerPragerCap requires finite C and pT; got C = $(UnitValue(s.C)), pT = $(UnitValue(s.pT))"))
     pT ≤ 0 ||
         throw(ArgumentError("DruckerPragerCap requires a tensile strength pT ≤ 0; got pT = $(UnitValue(s.pT))"))
-    c, t = C * NumValue(s.cosϕ), pT * NumValue(s.sinϕ)
-    -t ≤ (1 + 16 * eps(Float32)) * c ||
+    above_apex(sinϕ, cosϕ) = -pT * sinϕ ≤ (1 + 16 * eps(Float32)) * C * cosϕ
+    above_apex(NumValue(s.sinϕ), NumValue(s.cosϕ)) ||
         throw(ArgumentError("DruckerPragerCap requires C cos(ϕ) + pT sin(ϕ) ≥ 0, a tensile strength not below the apex of the shear branch; got C = $(UnitValue(s.C)), pT = $(UnitValue(s.pT)), ϕ = $(UnitValue(s.ϕ))"))
+    ϕ = NumValue(s.ϕ)
+    ϕmax = max_friction_angle(s.softening_ϕ, ϕ)
+    ϕmax == ϕ || (ϕmax < 90 && above_apex(sincosd(ϕmax)...)) ||
+        throw(ArgumentError("DruckerPragerCap requires C cos(ϕ) + pT sin(ϕ) ≥ 0 at every friction angle that softening_ϕ gives; got C = $(UnitValue(s.C)), pT = $(UnitValue(s.pT)), and ϕ up to $ϕmax"))
     return nothing
 end
 
@@ -85,3 +90,21 @@ end
 
     return (; k, kq, c, a, b, py, Ry, pd, τd, pq, Rf, pdf, sdf, normvRf)
 end
+
+### src/Plasticity/DruckerPragerCap.jl => ValidCap
+max_friction_angle(softening::Union{LinearSoftening, NonLinearSoftening, DecaySoftening}, ϕ) =
+    max(ϕ, softening(zero(ϕ), ϕ), softening(oftype(ϕ, Inf), ϕ))
+max_friction_angle(::AbstractSoftening, ϕ) = ϕ
+
+### src/Plasticity/Plasticity.jl => ValidCap
+function check_angles(p::AbstractPlasticity)
+    ϕ, Ψ = NumValue(p.ϕ), NumValue(p.Ψ)
+    0 ≤ ϕ < 90 ||
+        throw(ArgumentError("$(nameof(typeof(p))) requires a friction angle 0 ≤ ϕ < 90 in degrees; got ϕ = $ϕ"))
+    isfinite(Ψ) ||
+        throw(ArgumentError("$(nameof(typeof(p))) requires a finite dilation angle Ψ; got Ψ = $Ψ"))
+    return nothing
+end
+
+### src/Plasticity/DruckerPragerCap.jl => ismode2Yield
+@inline ismode2_yield(py, pd, τd, τII, P) = τII * (py - pd) ≥ τd * (py - P)

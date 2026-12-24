@@ -15,8 +15,9 @@ Specification of `DruckerPrager` (without softening) in
 `∂Q∂τ` is the gradient of `Q = τII` with respect to the independent Voigt
 components, so its shear entries are engineering strains (twice the tensor
 component). The 2D form is the 3D gradient restricted to plane strain. Its keyword `τII`, "a
-previously computed second invariant of `τij`", is modeled at its default. The gradient "is `NaN`
-at zero stress", which the hypothesis `secondInvariant… ≠ 0` excludes.
+previously computed second invariant of `τij`", is modeled at its default. "At zero stress, the apex
+of the cone, `Q` has no gradient and zeros are returned by convention"; `divideByInvariant` has the
+same branch.
 -/
 
 @[expose] public section
@@ -34,15 +35,19 @@ def yieldFunction (sinϕ cosϕ C τII P Pf perturbationC : α) : α :=
   let C := C * perturbationC
   τII - cosϕ * C - sinϕ * (P - Pf)
 
+/-- `divide_by_invariant(x, τII)`: the quotient, or zero at zero stress. -/
+def divideByInvariant (x τII : α) : α :=
+  if isZero τII then 0 else x / τII
+
 /-- `∂Q∂τ(::DruckerPrager, τij::NTuple{3})` -/
 def dQdτ2 (xx yy xy : α) : α × α × α :=
-  let invτII := (secondInvariantVoigt2 xx yy xy)⁻¹
+  let invτII := divideByInvariant 1 (secondInvariantVoigt2 xx yy xy)
   let half := invτII / 2
   (xx * half, yy * half, xy * invτII)
 
 /-- `∂Q∂τ(::DruckerPrager, τij::NTuple{6})` -/
 def dQdτ3 (xx yy zz yz xz xy : α) : α × α × α × α × α × α :=
-  let invτII := (secondInvariantVoigt3 xx yy zz yz xz xy)⁻¹
+  let invτII := divideByInvariant 1 (secondInvariantVoigt3 xx yy zz yz xz xy)
   let half := invτII / 2
   (xx * half, yy * half, zz * half, yz * invτII, xz * invτII, xy * invτII)
 
@@ -72,13 +77,18 @@ def plasticStrain3 (xx yy zz yz xz xy lam : α) : α :=
 /-- `lambda(F, ::DruckerPrager, ηve, ηvp; K, dt, h, τij)` with
 `ps = plastic_strain(p, τij, 1)`. -/
 def lambda (sinϕ cosϕ sinΨ F ηve ηvp K dt h ps : α) : α :=
-  F * (ηve + ηvp + K * dt * sinΨ * sinϕ + h * cosϕ * dt * ps)⁻¹
+  let dilation := if isZero sinΨ then 0 else K * dt * sinΨ * sinϕ
+  F * (ηve + ηvp + dilation + h * cosϕ * dt * ps)⁻¹
 
 end Generic
 
 /-! ## Theorems over ℝ -/
 
 section Real
+
+/-- Over the reals the branch at zero stress agrees with `0⁻¹ = 0`. -/
+private theorem divideByInvariant_one (τII : ℝ) : divideByInvariant 1 τII = τII⁻¹ := by
+  by_cases h : τII = 0 <;> simp [divideByInvariant, h]
 
 /-- Derivative of `y ↦ √(S y)` for a quadratic `S y = a y² + b`. -/
 private theorem hasDerivAt_sqrt_quad {a b x : ℝ} (S : ℝ → ℝ) (hS : ∀ y, S y = a * y * y + b)
@@ -95,7 +105,7 @@ private theorem hasDerivAt_sqrt_quad {a b x : ℝ} (S : ℝ → ℝ) (hS : ∀ y
 shear stress exceeds C + σn tan(ϕ), with σn the effective normal stress on that plane". On the plane
 at angle `θ` of the Mohr circle with center `P - Pf` and radius `τII`, the normal stress is
 `P - Pf - τII sin θ` and the shear stress `τII cos θ`. `C * pert` is the perturbed cohesion;
-`0 < cos ϕ` holds for friction angles in the physical range `0 ≤ ϕ < 90°`, and `τII` is a square
+`0 < cos ϕ` holds because the constructor requires `0 ≤ ϕ < 90` in degrees, and `τII` is a square
 root. -/
 theorem yieldFunction_pos_iff_coulomb (C P Pf pert : ℝ) {ϕ τII : ℝ} (hϕ : 0 < Real.cos ϕ)
     (hτ : 0 ≤ τII) :
@@ -138,7 +148,8 @@ private theorem inv3_eq (xx yy zz yz xz xy : ℝ) :
 
 /-- "Returns the gradient of the plastic flow potential `Q` with respect to the deviatoric stress
 tensor `τij`": `Q = τII - sin(Ψ)(P - Pf)` depends on the stress through `τII`, and the 3D `∂Q∂τ` is
-the gradient of `τII` in the six independent Voigt components. -/
+the gradient of `τII` in the six independent Voigt components. Zero stress, where `Q` has no
+gradient, is excluded. -/
 theorem dQdτ3_hasDerivAt (h : secondInvariantVoigt3 xx yy zz yz xz xy ≠ 0) :
     let g := dQdτ3 xx yy zz yz xz xy
     HasDerivAt (fun x => secondInvariantVoigt3 x yy zz yz xz xy) g.1 xx ∧
@@ -148,7 +159,7 @@ theorem dQdτ3_hasDerivAt (h : secondInvariantVoigt3 xx yy zz yz xz xy ≠ 0) :
     HasDerivAt (fun v => secondInvariantVoigt3 xx yy zz yz v xy) g.2.2.2.2.1 xz ∧
     HasDerivAt (fun v => secondInvariantVoigt3 xx yy zz yz xz v) g.2.2.2.2.2 xy := by
   rw [inv3_eq, Real.sqrt_ne_zero'] at h
-  simp only [dQdτ3, inv3_eq]
+  simp only [dQdτ3, divideByInvariant_one, inv3_eq]
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
   · convert hasDerivAt_sqrt_quad (a := 1 / 2)
       (b := (yy * yy + zz * zz) / 2 + xy * xy + yz * yz + xz * xz)
@@ -180,7 +191,8 @@ theorem dQdτ3_hasDerivAt_witness :
   ⟨0, 0, 0, 0, 0, 1, by rw [secondInvariantVoigt3_eq, Ne, secondInvariant3_eq_zero]; norm_num⟩
 
 /-- The 2D `∂Q∂τ` is the 3D one under plane strain (`zz = -xx - yy`,
-`yz = xz = 0`), restricted to `(xx, yy, xy)`. -/
+`yz = xz = 0`), restricted to `(xx, yy, xy)`. At zero stress both are zero, which is not a
+gradient but the documented convention: "zeros are returned". -/
 theorem dQdτ2_eq_planar (xx yy xy : ℝ) :
     let g := dQdτ3 xx yy (-xx - yy) 0 0 xy
     dQdτ2 xx yy xy = (g.1, g.2.1, g.2.2.2.2.2) := by
@@ -189,7 +201,7 @@ theorem dQdτ2_eq_planar (xx yy xy : ℝ) :
   simp only [dQdτ3, dQdτ2, this]
 
 /-- Invariant: `plastic_strain`, "√(2/3 ε:ε)" of the plastic strain rate `λ̇ ∂Q/∂τ`, is `|λ̇| / √3`
-in 2D for every nonzero stress. -/
+in 2D for every nonzero stress. At zero stress it is zero, by the convention for `∂Q∂τ`. -/
 theorem plasticStrain2_eq (h : secondInvariantVoigt2 xx yy xy ≠ 0) (lam : ℝ) :
     plasticStrain2 xx yy xy lam = |lam| / Real.sqrt 3 := by
   set q := (xx * xx + yy * yy + (-xx - yy) * (-xx - yy)) / 2 + xy * xy with hq
@@ -197,7 +209,8 @@ theorem plasticStrain2_eq (h : secondInvariantVoigt2 xx yy xy ≠ 0) (lam : ℝ)
   rw [hinv, Real.sqrt_ne_zero'] at h
   have hS : Real.sqrt q * Real.sqrt q = q := Real.mul_self_sqrt h.le
   have hS0 : Real.sqrt q ≠ 0 := (Real.sqrt_pos.mpr h).ne'
-  simp only [plasticStrain2, dQdτ2, equivalentStrain2, hinv, Scalar.sqrt_real]
+  simp only [plasticStrain2, dQdτ2, divideByInvariant_one, equivalentStrain2, hinv,
+    Scalar.sqrt_real]
   have harg : ∀ S : ℝ, S * S = q → S ≠ 0 →
       2 * doubledot2 (xx * (S⁻¹ / 2) * lam) (yy * (S⁻¹ / 2) * lam) (xy * S⁻¹ * lam / 2)
         (xx * (S⁻¹ / 2) * lam) (yy * (S⁻¹ / 2) * lam) (xy * S⁻¹ * lam / 2) / 3 = lam * lam / 3 := by
@@ -212,7 +225,7 @@ theorem plasticStrain2_eq (h : secondInvariantVoigt2 xx yy xy ≠ 0) (lam : ℝ)
 theorem plasticStrain2_eq_witness : ∃ xx yy xy : ℝ, secondInvariantVoigt2 xx yy xy ≠ 0 :=
   ⟨0, 0, 1, by rw [secondInvariantVoigt2_eq, Ne, secondInvariant2_eq_zero]; norm_num⟩
 
-/-- Invariant: `plastic_strain` is `|λ̇| / √3` in 3D as well. -/
+/-- Invariant: `plastic_strain` is `|λ̇| / √3` in 3D as well, for every nonzero stress. -/
 theorem plasticStrain3_eq (h : secondInvariantVoigt3 xx yy zz yz xz xy ≠ 0) (lam : ℝ) :
     plasticStrain3 xx yy zz yz xz xy lam = |lam| / Real.sqrt 3 := by
   set q := Q3 xx yy zz yz xz xy with hq
@@ -220,7 +233,8 @@ theorem plasticStrain3_eq (h : secondInvariantVoigt3 xx yy zz yz xz xy ≠ 0) (l
   have hq0 : q ≠ 0 := h.ne'
   have hS : Real.sqrt q * Real.sqrt q = q := Real.mul_self_sqrt h.le
   have hS0 : Real.sqrt q ≠ 0 := (Real.sqrt_pos.mpr h).ne'
-  simp only [plasticStrain3, dQdτ3, equivalentStrain3, inv3_eq, Scalar.sqrt_real]
+  simp only [plasticStrain3, dQdτ3, divideByInvariant_one, equivalentStrain3, inv3_eq,
+    Scalar.sqrt_real]
   have harg : ∀ S : ℝ, S * S = q → S ≠ 0 →
       2 * doubledot3 (xx * (S⁻¹ / 2) * lam) (yy * (S⁻¹ / 2) * lam) (zz * (S⁻¹ / 2) * lam)
         (yz * S⁻¹ * lam / 2) (xz * S⁻¹ * lam / 2) (xy * S⁻¹ * lam / 2) (xx * (S⁻¹ / 2) * lam)
@@ -246,8 +260,9 @@ pressure by `K dt sinΨ λ̇` and the perturbed cohesion by the hardening `h dt 
 function equals the regularization `ηvp λ̇`; without regularization the stress returns to the yield
 surface.
 
-`ηve` is a positive viscosity, the other coefficients are not negative, the friction and dilation
-angles lie between 0 and 90°, and `ps = plastic_strain(p, τij, 1)` is a square root. -/
+`ηve` is a positive viscosity and the other coefficients are not negative. The constructor requires
+`0 ≤ ϕ < 90` in degrees. It does not restrict the sign of the dilation angle, which here lies
+between 0 and 90°. `ps = plastic_strain(p, τij, 1)` is a square root. -/
 theorem lambda_consistency (C τII P Pf pert : ℝ) {sinϕ cosϕ sinΨ ηve ηvp K dt h ps : ℝ}
     (hsϕ : 0 ≤ sinϕ) (hcϕ : 0 ≤ cosϕ) (hsΨ : 0 ≤ sinΨ) (hve : 0 < ηve) (hvp : 0 ≤ ηvp)
     (hK : 0 ≤ K) (hdt : 0 ≤ dt) (hh : 0 ≤ h) (hps : 0 ≤ ps) :
@@ -258,7 +273,10 @@ theorem lambda_consistency (C τII P Pf pert : ℝ) {sinϕ cosϕ sinΨ ηve ηvp
   intro F l
   have hD : ηve + ηvp + K * dt * sinΨ * sinϕ + h * cosϕ * dt * ps ≠ 0 := by positivity
   have hl : l * (ηve + ηvp + K * dt * sinΨ * sinϕ + h * cosϕ * dt * ps) = F := by
-    simp only [l, lambda]; rw [mul_assoc, inv_mul_cancel₀ hD, mul_one]
+    have hdil : (if Scalar.isZero sinΨ then 0 else K * dt * sinΨ * sinϕ) =
+        K * dt * sinΨ * sinϕ := by
+      by_cases h0 : sinΨ = 0 <;> simp [h0]
+    simp only [l, lambda, hdil]; rw [mul_assoc, inv_mul_cancel₀ hD, mul_one]
   simp only [F, yieldFunction] at hl ⊢
   linear_combination -hl
 

@@ -39,7 +39,7 @@ src/PhaseDiagrams/PhaseDiagrams.jl	excluded: phase diagrams
 src/Plasticity/DruckerPrager.jl	modeled	Plasticity.DruckerPrager; not modeled: yield function with softening, pressure derivatives, plastic strain-rate invariant
 src/Plasticity/DruckerPragerCap.jl	modeled	Plasticity.DruckerPragerCap; not modeled: yield function, potential and their derivatives (WP3.10), softening of the angles
 src/Plasticity/DruckerPrager_regularised.jl	excluded: not yet modeled (WP3.10)	
-src/Plasticity/Plasticity.jl	modeled	Plasticity.DruckerPrager
+src/Plasticity/Plasticity.jl	modeled	Plasticity.DruckerPrager, Plasticity.DruckerPragerCap
 src/Plotting/Plotting.jl	excluded: plotting	
 src/Plotting/RheologyFigures.jl	excluded: plotting	
 src/Plotting/StrengthEnvelope.jl	excluded: plotting	
