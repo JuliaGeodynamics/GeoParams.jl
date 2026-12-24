@@ -1,4 +1,4 @@
-key	606ffd6a2bea44cce60afd3c7d87c57a9fd82818ded14c8b42bc677a2be51dfe
+key	b3bedc69345995616965225b7fdcb41c242b6da77c4604dea4d3c3cec4fe57f0
 id	verdict	reason
 elasticity-derivative-pressure	FAITHFUL	No hypotheses: neither method divides, so dt = 0 is included. Documented as "`∂P/∂εvol = -Kb·dt`". Excludes a positive sign, or -1/(Kb dt)
 elasticity-derivative-strain-rate	FAITHFUL	G > 0 from "`G` is finite and positive, `Kb` and `E` are positive"; dt > 0 is the physical range of a time step, which keep the divisor nonzero. dεII_dτII is a hand-written method. Excludes a derivative 2 G dt, or 1/(G dt)

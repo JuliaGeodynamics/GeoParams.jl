@@ -1,4 +1,4 @@
-### src/Units.jl => Units, energy, volume, gas
+### src/Units.jl => Units, mass
 @with_kw_noshow struct GeoUnits{TYPE}
     # Selectable input parameters
     temperature = 1               #   Characteristic temperature  [C or K]
@@ -47,38 +47,169 @@
     cmYear = SecYear * 100     # to transfer m/s -> cm/yr
 end
 
-### src/Units.jl => energy, volume, gas, dislocation, diffusion
+### src/Units.jl => Units, Units.Valid
+function _check_characteristic_values(; values...)
+    for (name, v) in pairs(values)
+        (ustrip(v) > 0 && isfinite(ustrip(v))) ||
+            throw(ArgumentError("characteristic values must be finite and positive; got $name = $v"))
+    end
+    return nothing
+end
+
+### src/Units.jl => Units, Units.Valid
+function GEO_units(; length = 1000km, temperature = 1000C, stress = 10MPa, viscosity = 1.0e20Pas)
+    if unit(temperature) == NoUnits
+        temperature = temperature * C
+    end
+    if unit(length) == NoUnits
+        length = length * u"km"
+    end
+    if unit(stress) == NoUnits
+        stress = stress * u"MPa"
+    end
+    if unit(viscosity) == NoUnits
+        viscosity = viscosity * u"Pa*s"
+    end
+
+    T = uconvert(C, temperature)
+    Le = uconvert(km, length)
+    Sigma = uconvert(MPa, stress)
+    Eta = uconvert(Pas, viscosity)
+
+    # At least `Float64`: products such as the mass, 1e39 kg, and the volume exceed the range of
+    # `Float32` and `Int64`.
+    T_SI = 1.0 * uconvert(K, T)
+    Le_SI = uconvert(m, 1.0 * Le)
+    Sigma_SI = uconvert(Pa, 1.0 * Sigma)
+    _check_characteristic_values(; length = Le_SI, temperature = T_SI, stress = Sigma_SI, viscosity = Eta)
+    Time_SI = Eta / Sigma_SI
+    Amount_SI = upreferred(Sigma_SI * Le_SI^3 / (Unitful.R * T_SI))   # gas constant becomes 1
+    t = uconvert(Myr, Time_SI)
+
+    return GeoUnits{GEO}(;
+        length = Le,
+        temperature = T,
+        stress = Sigma,
+        viscosity = Eta,
+        time = t,
+        m = Le_SI,
+        K = T_SI,
+        Pa = Sigma_SI,
+        s = Time_SI,
+        Amount = Amount_SI,
+    )
+end
+
+### src/Units.jl => Units, Units.Valid
+function SI_units(; length = 1000m, temperature = 1000K, stress = 10Pa, viscosity = 1.0e20Pas)
+    if unit(temperature) == NoUnits
+        temperature = temperature * K
+    end
+    if unit(length) == NoUnits
+        length = length * u"m"
+    end
+    if unit(stress) == NoUnits
+        stress = stress * u"Pa"
+    end
+    if unit(viscosity) == NoUnits
+        viscosity = viscosity * u"Pa*s"
+    end
+
+    T = uconvert(K, temperature)
+    Le = uconvert(m, length)
+    Sigma = uconvert(Pa, stress)
+    Eta = uconvert(Pas, viscosity)
+
+    # At least `Float64`: products such as the mass, 1e39 kg, and the volume exceed the range of
+    # `Float32` and `Int64`.
+    T_SI = 1.0 * uconvert(K, T)
+    Le_SI = uconvert(m, 1.0 * Le)
+    Sigma_SI = uconvert(Pa, 1.0 * Sigma)
+    _check_characteristic_values(; length = Le_SI, temperature = T_SI, stress = Sigma_SI, viscosity = Eta)
+    Time_SI = Eta / Sigma_SI
+    Amount_SI = upreferred(Sigma_SI * Le_SI^3 / (Unitful.R * T_SI))   # gas constant becomes 1
+    t = uconvert(s, Time_SI)
+
+    return GeoUnits{SI}(;
+        length = Le,
+        temperature = T,
+        stress = Sigma,
+        viscosity = Eta,
+        time = t,
+        m = Le_SI,
+        K = T_SI,
+        Pa = Sigma_SI,
+        s = Time_SI,
+        Amount = Amount_SI,
+    )
+end
+
+### src/Units.jl => characteristic, stressDim, energyDim, volumeDim, gasDim, prefactorDim, energy, volume, gas
 function compute_units(
         param::GeoUnit{<:Union{T, AbstractArray{T}}, U}, g::GeoUnits
     ) where {T, U}
-    dim = Unitful.dimension(param.unit)              # Basic SI units
-    value::T = if dim == NoDims
-        one(T)
-    else
-        prod(dimension_types(dim)) do y
-            val::T = upreferred(getproperty(g, Unitful.name(y))).val      # Retrieve the characteristic value from structure g
-            pow = Float64(y.power)                                  # power by which it should be multiplied
-            val^pow                                     # multiply characteristic value
-        end
-    end
-    char_val_out = upreferred(param.unit) * value               # this is done for type-stability
-
-    return char_val_out
+    value = convert(T, _characteristic_value(param, g))
+    _isnormal(float(value)) ||
+        throw(ArgumentError("the characteristic value of $(param.unit) is outside the range of $T"))
+    return upreferred(param.unit) * value               # this is done for type-stability
 end
 
-### src/Units.jl => dislocation, diffusion
+### src/Units.jl => characteristic, stressDim, energyDim, volumeDim, gasDim, prefactorDim, energy, volume, gas
+_characteristic_value(param::GeoUnit, g::GeoUnits) =
+    _characteristic_value(promote_type(Float64, precision_of(param.val)), param, g)
+
+### src/Units.jl => characteristic, stressDim, energyDim, volumeDim, gasDim, prefactorDim, energy, volume, gas
+function _characteristic_value(::Type{W}, param, g) where {W}
+    dim = Unitful.dimension(param.unit)              # Basic SI units
+    dim == NoDims && return one(W)
+    g isa GeoUnits{NONE} && throw(ArgumentError("NO_units() cannot scale dimensional values, got one with unit $(param.unit); use GEO_units or SI_units"))
+    bases = map(dimension_types(dim)) do y
+        convert(W, upreferred(getproperty(g, Unitful.name(y))).val)::W      # Retrieve the characteristic value from structure g
+    end
+    powers = map(y -> Float64(y.power), dimension_types(dim))             # power by which it should be multiplied
+    factors = map(^, bases, powers)
+    (all(_isnormal, factors) && all(_isnormal, cumprod(factors))) && return prod(factors)
+    # Powers of the mass and the time in units such as Pa^-8 leave the Float64 range while their
+    # product is inside it. Logarithms avoid that, at the cost of a few digits.
+    return exp(sum(map((b, p) -> p * log(b), bases, powers)))
+end
+
+### src/Units.jl => nondimensionalize, dislocation, diffusion
 function nondimensionalize(param::GeoUnit{T, U}, g::Union{GeoUnits, Nothing}) where {T, U}
 
     if param.isdimensional
-        char_val = compute_units(param, g)
-        val_ND = upreferred.(param.val * param.unit) / char_val
-        val_ND_number = convert(T, val_ND)
-        param_ND = GeoUnit{T, U}(val_ND_number, param.unit, false)          # store new value, but keep original dimensions
+        # `1.0 *`: characteristic values such as the mass, 1e39 kg, exceed the Float32 range
+        val = upreferred.(1.0 * param.val * param.unit)
+        val_ND = val / (upreferred(param.unit) * _characteristic_value(param, g))
+        param_ND = GeoUnit{T, U}(_narrow(T, val_ND, val, param), param.unit, false)          # store new value, but keep original dimensions
 
     else
         param_ND = param
     end
     return param_ND
+end
+
+### src/Units.jl => nondimensionalize, dimensionalize
+function _narrow(::Type{T}, x, ref, param) where {T}
+    y = convert(T, x)
+    any(_out_of_range.(y, ustrip.(ref))) && _throw_out_of_range(precision_of(param.val), param)
+    return y
+end
+
+### src/Units.jl => nondimensionalize, dimensionalize
+@inline _out_of_range(y, ref) =
+    isfinite(_plain(ref)) && !(iszero(_plain(ref)) ? iszero(_plain(y)) : _isnormal(float(y)))
+
+### src/Units.jl => dimensionalize
+function dimensionalize(param_ND::GeoUnit{T, U}, g::GeoUnits) where {T, U}
+    param = if isdimensional(param_ND) == false
+        char_val = upreferred(param_ND.unit) * _characteristic_value(param_ND, g)   # Determine characteristic units
+        val = ustrip.(uconvert.(param_ND.unit, 1.0 * param_ND.val * char_val))      # dimensionalize
+        GeoUnit{T, U}(_narrow(T, val, param_ND.val, param_ND), param_ND.unit, true) # store new value, but keep original dimensions
+    else
+        param_ND
+    end
+    return param
 end
 
 ### src/Units.jl => dislocation, diffusion
@@ -90,7 +221,7 @@ end
     N = length(Keys)
     return quote
         Vals = Base.@ntuple $N i ->
-        _nondimensionalize(getfield(MatParam, $Keys[i]), g)
+        _in_field(_nondimensionalize, MatParam, $Keys[i], getfield(MatParam, $Keys[i]), g)
         strip_type_parameters(MatParam)(Vals...)
     end
 end
@@ -103,7 +234,17 @@ end
     return nondimensionalize(z, g)
 end
 
-### src/CreepLaw/DislocationCreep.jl => dislocation
+### src/Units.jl => dislocation, diffusion
+@inline function _in_field(f::F, p, name, args::Vararg{Any, N}) where {F, N}
+    return try
+        f(args...)
+    catch e
+        e isa ArgumentError || rethrow()
+        throw(ArgumentError("$(nameof(typeof(p))).$name: $(e.msg)"))
+    end
+end
+
+### src/CreepLaw/DislocationCreep.jl => dislocation, prefactorDim, energyDim, volumeDim, gasDim
     function DislocationCreep(;
             Name = "",
             n = 1NoUnits,
@@ -141,14 +282,14 @@ end
         return law
     end
 
-### src/CreepLaw/DislocationCreep.jl => dislocation
+### src/CreepLaw/DislocationCreep.jl => dislocation, prefactorDim, energyDim, volumeDim, gasDim
     function DislocationCreep(Name, n, r, A, E, V, R, Apparatus, FT, FE)
         return DislocationCreep(;
             Name = Name, n = n, r = r, A = A, E = E, V = V, R = R, Apparatus = Apparatus
         )
     end
 
-### src/CreepLaw/DiffusionCreep.jl => diffusion
+### src/CreepLaw/DiffusionCreep.jl => diffusion, prefactorDim, energyDim, volumeDim, gasDim
     function DiffusionCreep(;
             Name = "",
             d = 5.0e-3m,
@@ -192,7 +333,7 @@ end
         return law
     end
 
-### src/CreepLaw/DiffusionCreep.jl => diffusion
+### src/CreepLaw/DiffusionCreep.jl => diffusion, prefactorDim, energyDim, volumeDim, gasDim
 function DiffusionCreep(Name, d, n, r, p, A, E, V, R, Apparatus, FT, FE)
     return DiffusionCreep(;
         Name = Name, d = d, n = n, r = r, p = p, A = A, E = E, V = V, R = R, Apparatus = Apparatus

@@ -2,6 +2,7 @@
 using Test
 using GeoParams
 using Unitful
+using ForwardDiff
 
 @testset "GeoUnits" begin
     @testset "GeoUnit conversions & equality" begin
@@ -624,9 +625,8 @@ using Unitful
         oxd_wt = (62.4, 0.55, 20.01, 0.03, 3.22, 9.08, 3.52, 0.93, 2.0)
         ρ(law, F) = compute_density(law, (; P = F(1.0e8), T = F(1473.15), mH2O = F(0.05)))
         ε(law, F) = compute_εII(law, F(1.0e6); T = F(1473.15), mH2O = F(0.05))
-        # the characteristic mass of `GEO_units()`, 1e39 kg, exceeds the Float32 range
-        CD32 = GEO_units(; length = 10km, viscosity = 1.0e19Pas, stress = 1MPa, temperature = 800C)
-        for (CD, F) in ((GEO_units(), Float64), (CD32, Float64), (CD32, Float32)),
+        CD2 = GEO_units(; length = 10km, viscosity = 1.0e19Pas, stress = 1MPa, temperature = 800C)
+        for CD in (GEO_units(), CD2), F in (Float64, Float32),
                 (law, f) in (
                     (Melt_DensityX(), ρ), (Melt_DensityX(; oxd_wt), ρ),
                     (GiordanoMeltViscosity(), ε), (GiordanoMeltViscosity(; oxd_wt, η0 = 10Pas), ε),
@@ -653,5 +653,139 @@ using Unitful
         @test GeoParams.udim(0.1, u"Pa", CharDim) ≈ 1.0e6 rtol = 1.0e-12
         # no characteristic units -> returned (with a warning) un-dimensionalized
         @test dimensionalize(0.1, u"Pa", nothing) == 0.1
+    end
+
+    @testset "characteristic values beyond the range of the parameter type" begin
+        CD = GEO_units()
+        @test ustrip(CD.Mass) > floatmax(Float32)
+
+        # quantities, arrays and laws keep their precision and follow the Float64 result
+        @test nondimensionalize(3.0f3kg / m^3, CD) ≈ 3.0f-18
+        @test nondimensionalize(3.0f3kg / m^3, CD) isa Float32
+        @test nondimensionalize([3.0f3, 0.0f0]kg / m^3, CD) ≈ Float32[3.0e-18, 0]
+        ρ = GeoUnit(Float32[3000, 0]kg / m^3)
+        ρ_nd = @inferred nondimensionalize(ρ, CD)
+        @test ρ_nd.val ≈ Float32[3.0e-18, 0]
+        @test (@inferred dimensionalize(ρ_nd, CD)).val ≈ ρ.val
+        @test compute_units(GeoUnit(1.0f0kg / m^3), CD) ≈ 1.0f21kg / m^3
+        @test compute_units(GeoUnit(1.0f0kg / m^3), CD) isa Quantity{Float32}
+        @test_throws "characteristic value of kg is outside the range of Float32" compute_units(GeoUnit(1.0f0kg), CD)
+
+        for law in (PT_Density(), PowerlawViscous(), ConstantElasticity(), T_Conductivity_Whittington(), DruckerPrager())
+            law32 = convert_precision(Float32, law)
+            nd = nondimensionalize(law, CD)
+            nd32 = @inferred nondimensionalize(law32, CD)
+            back = @inferred dimensionalize(nd32, CD)
+            for name in fieldnames(typeof(law))
+                x = getfield(law, name)
+                x isa GeoUnit || continue
+                @test getfield(nd32, name).val isa Float32
+                @test getfield(nd32, name).val ≈ getfield(nd, name).val rtol = 1.0e-5
+                @test getfield(back, name).val ≈ x.val rtol = 1.0e-5
+            end
+        end
+
+        # Float32 characteristic values: the mass is their product
+        for units in (GEO_units, SI_units)
+            a = units(; length = 1.0f3m, stress = 1.0f7Pa, temperature = 1.0f3K, viscosity = 1.0f20Pas)
+            b = units(; length = 1.0e3m, stress = 1.0e7Pa, temperature = 1.0e3K, viscosity = 1.0e20Pas)
+            @test a.Mass ≈ b.Mass rtol = 1.0e-6
+            @test nondimensionalize(3.0e3kg / m^3, a) ≈ nondimensionalize(3.0e3kg / m^3, b) rtol = 1.0e-6
+        end
+        # characteristic values are divisors
+        for units in (GEO_units, SI_units), bad in ((; length = -10km), (; stress = 0MPa), (; viscosity = Inf * Pa * s), (; temperature = -300C))
+            @test_throws "characteristic values must be finite and positive; got $(only(keys(bad)))" units(; bad...)
+        end
+        @test_throws "got length = 0" NO_units(; length = 0)
+        @test GEO_units(; temperature = 0C).K == 273.15K
+        # integer characteristic lengths: the volume exceeds typemax(Int64)
+        @test GEO_units(; length = 2900km).volume ≈ 2.4389e19m^3
+        @test SI_units(; length = 2900km).volume ≈ 2.4389e19m^3
+
+        # powers of the characteristic mass and time leave the Float64 range, their product does not
+        for n in (8, 10, 20)
+            @test nondimensionalize(1.0e-20Pa^(-n) / s, CD) ≈ exp10(7.0 * n - 7) rtol = 1.0e-11
+            @test dimensionalize(exp10(7.0 * n - 7), Pa^(-n) / s, CD) ≈ 1.0e-20Pa^(-n) / s rtol = 1.0e-11
+        end
+    end
+
+    @testset "results beyond the range of the parameter type throw" begin
+        CD = GEO_units()
+        @test_throws "outside the range of Float32" nondimensionalize(1.0f0kg / m^3 * 1.0f-30, CD)
+        @test_throws "outside the range of Float32" nondimensionalize(1.0f35Pa^-1, CD)
+        @test_throws "outside the range of Float32" nondimensionalize(GeoUnit([1.0f0, 1.0f35] / Pa), CD)
+        @test_throws "outside the range of Float64" nondimensionalize(1.0e303Pa^-1, CD)
+        @test_throws "outside the range of Float32" nondimensionalize(ForwardDiff.Dual(1.0f35, 1.0f0) / Pa, CD)
+
+        # a subnormal result has lost digits; the characteristic density is 1e21 kg/m^3
+        @test_throws "outside the range of Float32" nondimensionalize(1.0f-18kg / m^3, CD)
+        @test_throws "outside the range of Float32" nondimensionalize(GeoUnit(Float32[1, 1.0e-18]kg / m^3), CD)
+        @test nondimensionalize(1.0f-16kg / m^3, CD) ≈ 1.0f-37
+        @test nondimensionalize(1.0e-18kg / m^3, CD) ≈ 1.0e-39
+        @test_throws ["ConstantDensity.ρ", "outside the range of Float32"] nondimensionalize(ConstantDensity(; ρ = 1.0f-18kg / m^3), CD)
+        nd = GeoUnit{Float32, typeof(Pa^-1)}(1.0f-32, Pa^-1, false)
+        @test_throws "outside the range of Float32" dimensionalize(nd, CD)
+
+        # laws name the parameter, through every enclosing law
+        law = DislocationCreep(; n = 5.0f0, r = 0.0f0, A = 1.0f0Pa^-5.0f0 / s, E = 4.0f5J / mol, V = 0.0f0m^3 / mol, R = 8.3145f0J / mol / K)
+        @test_throws ["DislocationCreep.A", "outside the range of Float32"] nondimensionalize(law, CD)
+        @test_throws ["MeltWeakening.law: DislocationCreep.A"] nondimensionalize(MeltWeakening(law; α = 1.0f0), CD)
+        nd = nondimensionalize(DislocationCreep(; A = 1.0e-55Pa^-3.5 / s, n = 3.5), CD)
+        nd32 = convert_precision(Float32, nd)
+        @test_throws ["DislocationCreep.A", "outside the range of Float32"] dimensionalize(nd32, CD)
+        # each molar weight, about 1e-37, fits; the sum over their inverses does not
+        melt = convert_precision(Float32, Melt_DensityX())
+        @test_throws "Melt_DensityX cannot compute the mean molar weight in Float32" nondimensionalize(melt, SI_units())
+        @test isfinite(nondimensionalize(melt, CD).sum_XMW.val)
+        # a law that is switched off stays so, and non-finite values are not the conversion's doing
+        off = DislocationCreep(; A = 0.0Pa^-3.5 / s, n = 3.5)
+        @test iszero(nondimensionalize(off, CD).A.val)
+        @test nondimensionalize(Inf32 * Pa, CD) === Inf32
+        @test isnan(nondimensionalize(NaN32 * Pa, CD))
+    end
+
+    @testset "NO_units cannot scale dimensional values" begin
+        CD = NO_units()
+        msg = "NO_units() cannot scale dimensional values"
+        @test_throws msg nondimensionalize(10.0Pa, CD)
+        @test_throws ["PT_Density.ρ0", msg] nondimensionalize(PT_Density(), CD)
+        @test_throws msg dimensionalize(2.0, Pa, CD)
+        @test_throws msg compute_units(GeoUnit(1.0Pa), CD)
+    end
+
+    @testset "laws with a dual number in one parameter" begin
+        d(f, x) = ForwardDiff.derivative(f, x)
+        fd(f, x) = (h = 1.0e-6 * x; (f(x + h) - f(x - h)) / 2h)
+        ϕ = 0.5
+        for (f, x) in (
+                (x -> PowerLawPermeability(; c = x, n = 3)(; ϕ), 1.0),
+                (x -> PowerLawPermeability(; c = 1.0, n = x)(; ϕ), 3.0),
+                (x -> PowerLawPermeability(; c = 1.0, n = x)(; ϕ), 1.0),
+                (x -> HazenPermeability(; C = x)(; ϕ), 1.0),
+                (x -> CarmanKozenyPermeability(; n = x)(; ϕ), 3.0),
+                (x -> compute_density(PT_Density(; ρ0 = x * kg / m^3), (; T = 1000.0, P = 1.0e9)), 2900.0),
+                (x -> compute_density(PT_Density(; α = x / K), (; T = 1000.0, P = 1.0e9)), 3.0e-5),
+                (x -> compute_εII(PowerlawViscous(; n = x), 2.0e18), 2.0),
+                (x -> compute_heatcapacity(T_HeatCapacity_Whittington(; a1 = x * J / mol / K), (; T = 900.0)), 199.5),
+                (x -> compute_conductivity(T_Conductivity_Whittington(; a1 = x * J / mol / K), (; T = 900.0)), 199.5),
+                (x -> compute_meltfraction(MeltingParam_Quadratic(; T_s = x * K), (; T = 1100.0)), 963.15),
+                (x -> compute_yieldfunction(DruckerPrager(; C = x * Pa); P = 1.0e7, τII = 1.0e7), 1.0e7),
+                (x -> SetConstantElasticity(; G = x * Pa, ν = 0.25).Kb.val, 5.0e10),
+                (x -> nondimensionalize(PT_Density(; ρ0 = x * kg / m^3), GEO_units()).ρ0.val, 2900.0),
+            )
+            @test d(f, x) ≈ fd(f, x) rtol = 1.0e-6
+            @test d(f, x) != 0
+        end
+        # nested derivatives: ∂²(c ϕⁿ)/∂c∂n
+        @test d(n -> d(c -> PowerLawPermeability(; c, n)(; ϕ), 1.0), 3.0) ≈
+            d(n -> PowerLawPermeability(; c = 1.0, n)(; ϕ), 3.0)
+
+        dual(x) = ForwardDiff.Dual(x, 1.0)
+        law = @inferred GeoParams.promote_construct(PowerLawPermeability, dual(1.0), 1.0m^2, 3, 0.1)
+        @test all(getfield(law, i).val isa typeof(dual(1.0)) for i in 1:4)
+        law = @inferred GeoParams.promote_construct(PowerLawPermeability, 1.0f0, 1.0m^2, 3, 0.1)
+        @test all(getfield(law, i).val isa Float64 for i in 1:4)
+        law = @inferred GeoParams.promote_construct(PT_Density, 2900 // 1 * kg / m^3, 3.0e-5 / K, 1.0e-9 / Pa, 0.0K, 0.0Pa)
+        @test law.ρ0.val === 2900.0
     end
 end
