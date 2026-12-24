@@ -93,8 +93,8 @@ variable {sinϕ cosϕ sinψ C pT : ℝ}
 /-- Conditions that the constructor enforces: "`pT ≤ 0` and `C cos(ϕ) + pT sin(ϕ) ≥ 0`". Julia
 admits a rounding error in the second condition, and also requires `0 ≤ ϕ < 90` in degrees, finite
 values, and the second condition at the friction angles that a softening law of GeoParams gives. The
-further condition `sin(Ψ) > sin(ϕ) - √(1 + sin(ϕ)²)`, under which `Rf` is positive, is not part of
-this definition, so the theorems also hold without it. -/
+further condition `sin(Ψ) > sin(ϕ) - √(1 + sin(ϕ)²)`, under which `Rf` is positive if `pT` is above
+the apex, is not part of this definition, so the theorems also hold without it. -/
 abbrev ValidCap (sinϕ cosϕ C pT : ℝ) : Prop := pT ≤ 0 ∧ 0 ≤ C * cosϕ + pT * sinϕ
 
 /-- `cos α` for `tan α = k`. -/

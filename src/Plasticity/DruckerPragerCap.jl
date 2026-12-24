@@ -35,9 +35,10 @@ either sign. For `Ψ < 0` the ray leans to pressures above ``p_q``, so that the 
 - `pT::T`: The tensile strength, a pressure at or below zero and not below the apex ``-C\\cot(ϕ)`` of the shear branch.
 
 The constructor throws an `ArgumentError` unless ``0 ≤ ϕ < 90``, `Ψ`, `C` and `pT` are finite, `pT ≤ 0`,
-``C\\cos(ϕ) + p_T\\sin(ϕ) ≥ 0`` and ``\\sin(Ψ) > \\sin(ϕ) - \\sqrt{1 + \\sin(ϕ)^2}``. The last condition puts the center
-``p_q`` of the flow potential above `pT` and the radius ``R_f`` above zero; the smallest dilation angle is -90° at
-``ϕ = 0`` and about -38° at ``ϕ = 30``. With `pT` at the apex the cap vanishes and the law is Drucker-Prager. The fields
+``C\\cos(ϕ) + p_T\\sin(ϕ) ≥ 0`` and ``\\sin(Ψ) > \\sin(ϕ) - \\sqrt{1 + \\sin(ϕ)^2}``. With `pT` above
+the apex, the last condition puts the center ``p_q`` of the flow potential above `pT` and the radius ``R_f`` above
+zero; the smallest dilation angle is -90° at ``ϕ = 0`` and about -38° at ``ϕ = 30``. With `pT` at the apex the cap
+vanishes, ``p_q = p_T`` and ``R_f = 0`` for any `Ψ`, and the law is Drucker-Prager. The fields
 `sinϕ`, `cosϕ`, `sinΨ` and `cosΨ` are computed from the angles, and giving other values throws an `ArgumentError`.
 
 If `softening_ϕ` or `softening_Ψ` is a [`LinearSoftening`](@ref), [`NonLinearSoftening`](@ref) or
@@ -103,7 +104,8 @@ function check_tensile_strength(s::DruckerPragerCap)
     return nothing
 end
 
-# The radius Rf of the flow potential cap is positive for sinΨ > sinϕ - √(1 + sinϕ²), a bound that rises with ϕ.
+# With pT above the apex, the radius Rf of the flow potential cap is positive for sinΨ > sinϕ - √(1 + sinϕ²), a
+# bound that rises with ϕ.
 # Below it the center pq lies below pT, and plastic flow at pressures between them compacts instead of dilating.
 function check_softened_dilation(s::DruckerPragerCap)
     Ψmin, Ψmax = softened_range(s.softening_Ψ, NumValue(s.Ψ))
