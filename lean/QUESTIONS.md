@@ -236,4 +236,4 @@ settled, add `(ruled: <decision>)` to its `Ruling` field. Do not delete items.
   Remedies: keep A and the docstring, which says that the field is not used; keep A and remove the
   field, which changes the positional constructor; or B, which multiplies every value by
   `ϕ_ref^(-n)`, a factor of `1e6` for the defaults; or C, which changes calls without a porosity.
-- Ruling: open
+- Ruling: A. The field is kept and the docstring states that it is not used.
