@@ -4,7 +4,7 @@ export compute_tensile_cap, compute_flowpotential, compute_flowpotential!
 
 # DruckerPragerCap  -------------------------------------------------------
 """
-    DruckerPragerCap(ϕ=30, Ψ=0, C=10e6Pa, η_vp=1e20Pa*s, Pt=-1e5Pa)
+    DruckerPragerCap(ϕ=30, Ψ=0, C=10e6Pa, η_vp=1e20Pa*s, pT=-1e5Pa)
 
 Sets parameters for Drucker-Prager-Cap plasticity, as described in Popov et al. (2025),
 Geoscientific Model Development. The yield surface has two branches selected by the stress state:
@@ -25,7 +25,10 @@ with `η_vp` providing Duvaut-Lions (Duretz-type) viscoplastic regularisation.
 - `ϕ::T`: The friction angle (in degrees).
 - `Ψ::T`: The dilatancy angle (in degrees).
 - `η_vp::T`: The Duvaut-Lions regularisation viscosity for the plasticity model.
-- `pT::T`: The tensile strength (should be < 0).
+- `pT::T`: The tensile strength, a pressure at or below zero and not below the apex ``-C\\cot(ϕ)`` of the shear branch.
+
+The constructor throws an `ArgumentError` unless `C` and `pT` are finite, `pT ≤ 0` and
+``C\\cos(ϕ) + p_T\\sin(ϕ) ≥ 0``. With `pT` at the apex the cap vanishes and the law is Drucker-Prager.
 
 When cohesion softens, `pT` is scaled by the same cohesion ratio to preserve the cap geometry.
 
@@ -49,6 +52,30 @@ DruckerPragerCap(ϕ=30.0, Ψ=0.0, C=1.0e7 Pa, η_vp=1.0e20 Pa s, pT=-100000.0 Pa
     C::GeoUnit{T, U1} = 10.0e6Pa           # Cohesion
     η_vp::GeoUnit{T, U2} = 1.0e20Pa * s      # regularisation viscosity
     pT::GeoUnit{T, U1} = -1.0e5Pa           # Tensile strength
+
+    function DruckerPragerCap{T, U, U1, U2, S1, S2, S3}(
+            softening_ϕ, softening_C, softening_Ψ, ϕ, Ψ, sinϕ, cosϕ, sinΨ, cosΨ, C, η_vp, pT
+        ) where {T, U, U1, U2, S1 <: AbstractSoftening, S2 <: AbstractSoftening, S3 <: AbstractSoftening}
+        s = new{T, U, U1, U2, S1, S2, S3}(
+            softening_ϕ, softening_C, softening_Ψ, ϕ, Ψ, sinϕ, cosϕ, sinΨ, cosΨ, C, η_vp, pT
+        )
+        check_tensile_strength(s)
+        return s
+    end
+end
+
+# The cap meets the shear branch only for a tensile strength between the apex -C cot(ϕ) and zero. The
+# tolerance admits the apex itself after rounding, also to Float32.
+function check_tensile_strength(s::DruckerPragerCap)
+    C, pT = NumValue(s.C), NumValue(s.pT)
+    isfinite(C) && isfinite(pT) ||
+        throw(ArgumentError("DruckerPragerCap requires finite C and pT; got C = $(UnitValue(s.C)), pT = $(UnitValue(s.pT))"))
+    pT ≤ 0 ||
+        throw(ArgumentError("DruckerPragerCap requires a tensile strength pT ≤ 0; got pT = $(UnitValue(s.pT))"))
+    c, t = C * NumValue(s.cosϕ), pT * NumValue(s.sinϕ)
+    -t ≤ (1 + 16 * eps(Float32)) * c ||
+        throw(ArgumentError("DruckerPragerCap requires C cos(ϕ) + pT sin(ϕ) ≥ 0, a tensile strength not below the apex of the shear branch; got C = $(UnitValue(s.C)), pT = $(UnitValue(s.pT)), ϕ = $(UnitValue(s.ϕ))"))
+    return nothing
 end
 
 DruckerPragerCap(args...) = _DruckerPragerCap(args[1:3]..., convert.(GeoUnit, args[4:end])...)
@@ -95,6 +122,8 @@ function _promote_cap_pressure_units(C::GeoUnit, pT::GeoUnit)
     elseif isdimensional(C) && !isdimensional(pT)
         @warn "DruckerPragerCap: pT was given without units but C carries units; interpreting pT in $(C.unit). " maxlog = 1
         return C, GeoUnit(pT.val * C.unit)
+    elseif isdimensional(C) && pT.unit != C.unit
+        return C, GeoUnit(uconvert(C.unit, pT.val * pT.unit))
     end
     return C, pT
 end
@@ -124,16 +153,19 @@ Compute smooth tensile-cap parameters from Popov et al. (2025).
     b = sqrt(one(T) + kq^2)
     cosa = inv(a)
     sina = k * cosa
-    py = (pT + c * cosa) * inv(one(T) - sina)
-    Ry = py - pT
+    # The radius Ry vanishes where pT reaches the apex -c/k of the shear branch. Every length below is
+    # a multiple of it, so that rounding there neither makes it negative nor divides zero by zero.
+    Ry = max(muladd(k, pT, c), zero(T)) * cosa * inv(one(T) - sina)
+    py = pT + Ry
     pd = @muladd py - Ry * sina
-    τd = @muladd k * pd + c # delimiter point
+    τd = Ry * cosa # delimiter point
     pq = @muladd pd + kq * τd
-    ## plotting parameters (not needed for the model, but useful for plotting the yield surface and flow potential)
     Rf = pq - pT
-    normvRf = sqrt((pd - pq)^2 + τd^2) * inv(Rf)
-    pdf = @muladd (pd - pq) * inv(normvRf) + pq
-    sdf = τd * inv(normvRf)
+    # point where the shear branch of the flow potential touches its cap, and the ratio of the
+    # distance between (pd, τd) and (pq, 0) to Rf
+    sdf = Rf * inv(b)
+    pdf = @muladd pq - kq * sdf
+    normvRf = b * cosa * inv(one(T) - sina + kq * cosa)
 
     return (; k, kq, c, a, b, py, Ry, pd, τd, pq, Rf, pdf, sdf, normvRf)
 end

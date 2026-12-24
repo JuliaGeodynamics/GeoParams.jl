@@ -624,6 +624,48 @@ using LaTeXStrings
         end
     end
 
+    @testset "DruckerPragerCap tensile strength" begin
+        # The cap lies between the apex -C cot(ϕ) of the Drucker-Prager line and zero pressure
+        for (C, pT) in ((1.0e7, 1.0e5), (0.0, -1.0e5), (1.0e4, -1.0e5), (1.0e7, -1.8e7), (1.0e7, NaN), (Inf, -1.0e5))
+            @test_throws ArgumentError DruckerPragerCap(; C = C * Pa, pT = pT * Pa)
+        end
+        @test_throws "pT ≤ 0" DruckerPragerCap(; pT = 1.0e5Pa)
+        @test_throws "C cos(ϕ) + pT sin(ϕ) ≥ 0" DruckerPragerCap(; C = 0.0Pa)
+        @test DruckerPragerCap(; C = 0.0Pa, ϕ = 0.0) isa DruckerPragerCap
+        @test_throws ArgumentError DruckerPragerCap(; C = 1.0e7, pT = -1.8e7)
+
+        # With pT at the apex the cap vanishes and the law is Drucker-Prager, also when rounding, here
+        # or by a change of units or precision, moves pT past the apex.
+        for T in (Float64, Float32), ϕ in T.(1:7:85), C in T.((1.0e6, 1.3e7, 3.7e7))
+            cap = DruckerPragerCap(; ϕ, C = C * Pa, pT = -C * cotd(ϕ) * Pa)
+            dp = DruckerPrager(; ϕ, C = C * Pa)
+            @test nondimensionalize(cap, CharUnits_GEO) isa DruckerPragerCap
+            @test convert_precision(Float32, cap) isa DruckerPragerCap{Float32}
+            for P in T.((0.0, 1.0e7, 1.0e9)), τII in T.((0.0, 1.0e6, 1.0e8))
+                @test compute_yieldfunction(cap; P, τII) ≈ compute_yieldfunction(dp; P, τII) atol = 10 * eps(T) * (C + P + τII)
+            end
+        end
+
+        # Without cohesion Q = τII - sin(Ψ) P
+        soft = DruckerPragerCap(; Ψ = 10.0, softening_C = LinearSoftening(0.0, 1.0e7, 0.0, 1.0))
+        for (p, state) in (
+                (DruckerPragerCap(; Ψ = 10.0, C = 0.0Pa, pT = 0.0Pa), (;)),
+                (DruckerPragerCap(; Ψ = 10.0), (; perturbation_C = 0.0)),
+                (soft, (; EII = 1.0)),
+            )
+            @test compute_flowpotential(p; P = 1.0e6, τII = 1.0e7, state...) ≈ 1.0e7 - sind(10) * 1.0e6
+            @test compute_yieldfunction(p; P = 1.0e6, τII = 1.0e7, state...) ≈ 1.0e7 - 0.5e6
+        end
+
+        # C and pT may be given in different units of stress, and pT defaults to Pa
+        state = (; P = 1.0, τII = 20.0)
+        cap = DruckerPragerCap(; C = 10.0MPa)
+        @test UnitValue(cap.pT) ≈ -0.1MPa
+        @test compute_yieldfunction(cap; state...) ≈ compute_yieldfunction(DruckerPragerCap(); P = 1.0e6, τII = 2.0e7) / 1.0e6
+        @test compute_yieldfunction(DruckerPragerCap(; pT = -0.1MPa); P = 1.0e6, τII = 2.0e7) ≈
+            compute_yieldfunction(DruckerPragerCap(); P = 1.0e6, τII = 2.0e7)
+    end
+
     @testset "DruckerPrager generic (args, kwargs) interfaces" begin
         p = DruckerPrager(; C = 1.0e6)
         a = (; P = 1.0e6, τII = 2.0e7)
