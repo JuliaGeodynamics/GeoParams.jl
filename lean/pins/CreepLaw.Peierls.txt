@@ -195,8 +195,10 @@ end
 ### src/Utils.jl => εII, τII, stressFraction, nonlinearεII
 @inline function fastpow(x::Number, n::AbstractFloat)
     isinteger(n) && return x^Int(n)
-    # `_plain`: a dual number of value zero compares by its partials, and `log(x)` would give `NaN` partials.
-    _plain(x) > 0 && return exp(log(x) * n)
+    # At zero and at subnormal numbers the derivative of `exp(log(x) * n)` is `0 * Inf`. `_plain`: a dual number
+    # of value zero compares by its partials.
+    v = _plain(x)
+    v >= floatmin(float(v)) && return exp(log(x) * n)
     return x^n
 end
 

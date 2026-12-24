@@ -58,8 +58,10 @@ Base.@propagate_inbounds argument_at(x, i) = x[i]
 
 @inline function fastpow(x::Number, n::AbstractFloat)
     isinteger(n) && return x^Int(n)
-    # `_plain`: a dual number of value zero compares by its partials, and `log(x)` would give `NaN` partials.
-    _plain(x) > 0 && return exp(log(x) * n)
+    # At zero and at subnormal numbers the derivative of `exp(log(x) * n)` is `0 * Inf`. `_plain`: a dual number
+    # of value zero compares by its partials.
+    v = _plain(x)
+    v >= floatmin(float(v)) && return exp(log(x) * n)
     return x^n
 end
 
@@ -85,6 +87,8 @@ end
 # The plain value of `x`, without dual-number partials.
 @inline _plain(x) = x
 @inline _plain(x::ForwardDiff.Dual) = _plain(ForwardDiff.value(x))
+# The unit stays, so that quantities in different units still compare.
+@inline _plain(x::Quantity{<:ForwardDiff.Dual}) = Quantity(_plain(ustrip(x)), unit(x))
 
 # Nonzero, finite and not subnormal.
 @inline _isnormal(x) = (v = abs(_plain(x)); floatmin(v) <= v <= floatmax(v))
