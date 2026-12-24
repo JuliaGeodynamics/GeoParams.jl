@@ -307,7 +307,7 @@ Latent_HeatCapacity(Cp::AbstractHeatCapacity, args...) = Latent_HeatCapacity(Cp,
 isdimensional(g::Latent_HeatCapacity) = isdimensional(g.Q_L)
 
 function param_info(s::Latent_HeatCapacity) # info about the struct
-    return MaterialParamsInfo(; Equation = L"Q_L = cst; c_p = Cp + \frac{\partial \phi}{\partial T}")
+    return MaterialParamsInfo(; Equation = L"Q_L = cst; c_p = C_p + Q_L \frac{\partial \phi}{\partial T}")
 end
 
 # Calculation routine

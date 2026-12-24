@@ -1034,3 +1034,83 @@ end
         @test ustrip(J / kg / K, compute_heatcapacity(law, (; T = T * K))) ≈ documented(T)
     end
 end
+
+@testset "depth-dependent radioactive heat: units and precision of the arguments" begin
+    H(law, z) = compute_radioactive_heat(law, (; z))
+    default = ExpDepthDependentRadioactiveHeat()
+    # lengths in different units are stored in m
+    for law in (
+            ExpDepthDependentRadioactiveHeat(; h_r = 10km),
+            ExpDepthDependentRadioactiveHeat(; h_r = 10.0f3m),
+            ExpDepthDependentRadioactiveHeat(1.0e-6Watt / m^3, 10km, 0m),
+            ExpDepthDependentRadioactiveHeat(1.0f-6Watt / m^3, 10.0e3m, 0m),
+        )
+        @test (law.h_r.val, law.h_r.unit) == (1.0e4, m)
+        @test H(law, 5.0e3) ≈ H(default, 5.0e3)
+        @test H(law, 5.0km) ≈ H(default, 5.0km)
+    end
+    offset = ExpDepthDependentRadioactiveHeat(; h_r = 10km, z_0 = 500m)
+    @test H(offset, 5.0e3) ≈ 1.0e-6 * exp(-0.45)
+    # one unit is kept
+    @test ExpDepthDependentRadioactiveHeat(; h_r = 10km, z_0 = 0km).h_r.unit == km
+    @test ExpDepthDependentRadioactiveHeat(1.0f-6, 1.0f4, 0.0f0) isa ExpDepthDependentRadioactiveHeat{Float32}
+    @test ExpDepthDependentRadioactiveHeat(1.0e-6, 10000, 0).h_r.val == 1.0e4
+    # a plain number next to a length has no unit to convert from
+    @test_throws "accepts arguments of types" ExpDepthDependentRadioactiveHeat(; h_r = 10000)
+    @test_throws "accepts arguments of types" ExpDepthDependentRadioactiveHeat(; h_r = 10K)
+    @test_throws "h_r > 0" ExpDepthDependentRadioactiveHeat(; h_r = -10km)
+    @test compute_radioactive_heat(default, [0.0], (; T = 900.0)) ≈ [1.0e-6]
+end
+
+@testset "shear heating in-place for material parameters" begin
+    materials = (
+        SetMaterialParams(; Phase = 1, ShearHeat = ConstantShearheating(1.0)),
+        SetMaterialParams(; Phase = 2, ShearHeat = ConstantShearheating(0.5)),
+        SetMaterialParams(; Phase = 3, Density = ConstantDensity()),
+    )
+    fields(x) = map(v -> v .* [1.0 2.0; 3.0 4.0], x)
+    τ, ε, ε_el = fields((1.0, 2.0, 3.0)), fields((1.0, 1.0, 1.0)), fields((0.1, 0.1, 0.1))
+    phases = [1 2; 3 1]
+    ratios = zeros(2, 2, 3)
+    ratios[:, :, 1] .= 0.25
+    ratios[:, :, 2] .= 0.75
+    allocations(H, xs::X) where {X} = @allocated compute_shearheating!(H, xs...)
+    for elastic in ((), (ε_el,))
+        at(x, I) = map(y -> y[I], x)
+        scalar(I, xs...) = compute_shearheating(xs..., at(τ, I), at(ε, I), map(x -> at(x, I), elastic)...)
+        H = zeros(2, 2)
+        for xs in ((materials[1],), (materials[3],), (materials, phases), (collect(materials), phases), (materials, ratios))
+            fill!(H, NaN)
+            @test compute_shearheating!(H, xs..., τ, ε, elastic...) === nothing
+            for I in CartesianIndices(H)
+                expected = length(xs) == 1 ? scalar(I, xs...) :
+                    xs[2] === phases ? scalar(I, materials, phases[I]) :
+                    scalar(I, materials, Tuple(ratios[I, :]))
+                @test H[I] ≈ expected
+            end
+            xs[1] isa Vector && continue
+            args = (xs..., τ, ε, elastic...)
+            allocations(H, args)
+            @test allocations(H, args) == 0
+        end
+    end
+    H = zeros(2, 2)
+    @test_throws "one dimension more" compute_shearheating!(H, materials, ratios[:, :, 1], τ, ε)
+    # the same error as for the pointwise call
+    law, message = ConstantShearheating(1.0), "same number of components"
+    @test_throws message compute_shearheating!(H, law, τ, ε[1:2])
+    @test_throws message compute_shearheating!(H, law, τ, ε, ε_el[1:2])
+    @test_throws message compute_shearheating!(H, law, τ[1:2], ε, ε_el)
+    @test_throws message compute_shearheating!(H, materials, phases, τ, ε[1:2])
+    @test_throws DimensionMismatch compute_shearheating!(H, materials[1], τ, ε[1:2])
+end
+
+@testset "equations of the energy laws" begin
+    equation(law) = string(param_info(law).Equation)
+    @test occursin(raw"C_p + Q_L \frac{\partial \phi}{\partial T}", equation(Latent_HeatCapacity()))
+    @test occursin(raw"H_0 \exp(", equation(ExpDepthDependentRadioactiveHeat()))
+    @test startswith(strip(equation(ConstantShearheating()), '\$'), raw"H_s = \Chi")
+    for law in (Latent_HeatCapacity(), ExpDepthDependentRadioactiveHeat(), ConstantShearheating())
+        @test !occursin("\\\\", equation(law)) && !occursin(raw"\H", equation(law))
+    end
+end

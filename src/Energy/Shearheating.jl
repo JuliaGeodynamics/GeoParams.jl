@@ -50,20 +50,28 @@ ConstantShearheating(args...) = promote_construct(ConstantShearheating, args...)
 
 function param_info(s::ConstantShearheating) # info about the struct
     return MaterialParamsInfo(;
-        Equation = L"\H_s = \Chi \tau_{ij}(\dot{\varepsilon}_{ij} - \dot{\varepsilon}^{el}_{ij})",
+        Equation = L"H_s = \Chi \tau_{ij}(\dot{\varepsilon}_{ij} - \dot{\varepsilon}^{el}_{ij})",
     )
 end
 
 # In-place routine
-function compute_shearheating!(H_s::AbstractArray, s::ConstantShearheating, τ::NTuple{N, AbstractArray}, ε::NTuple{N, AbstractArray}, ε_el::Union{Nothing, NTuple{N, AbstractArray}}) where {N}
+const TensorFields = Tuple{Vararg{AbstractArray}}   # one array per component
+
+function compute_shearheating!(
+        H_s::AbstractArray, s::Union{ConstantShearheating, AbstractMaterialParamsStruct},
+        τ::TensorFields, ε::TensorFields, ε_el::Union{Nothing, TensorFields} = nothing
+    )
+    return _compute_shearheating!(i -> (s,), H_s, τ, ε, ε_el)
+end
+
+# `law(i)` holds the leading arguments of `compute_shearheating` at point `i`
+@inline function _compute_shearheating!(law::F, H_s, τ, ε, ε_el) where {F}
+    check_components(τ, ε, ε_el)
     @inline f(x, i) = map(y -> y[i], x)
     @inline f(::Nothing, i) = nothing
 
     for i in eachindex(H_s)
-        τ_i = f(τ, i)
-        ε_i = f(ε, i)
-        ε_el_i = f(ε_el, i)
-        H_s[i] = compute_shearheating(s, τ_i, ε_i, ε_el_i)
+        H_s[i] = compute_shearheating(law(i)..., f(τ, i), f(ε, i), f(ε_el, i))
     end
     return
 end
@@ -202,8 +210,39 @@ H_s = \\Chi \\cdot \\tau_{ij}  \\dot{\\varepsilon}_{ij}
 - ``\\tau_{ij}`` : The full deviatoric stress tensor [4 components in 2D; 9 in 3D]
 - ``\\dot{\\varepsilon}_{ij}`` : The full deviatoric strainrate tensor
 """
-@inline function compute_shearheating!(H_s, s::AbstractShearheating, τ, ε)
-    return compute_shearheating!(H_s, s, τ, ε, nothing)
+compute_shearheating!(H_s, s::AbstractShearheating, τ, ε)
+
+"""
+    compute_shearheating!(H_s, MatParam::AbstractMaterialParamsStruct, τ, ε, [ε_el])
+    compute_shearheating!(H_s, MatParam, Phases, τ, ε, [ε_el])
+
+Computes the shear heating source term in-place from the `ShearHeat` law of a material, or from those of several
+materials. A material without such a law does not heat.
+
+`Phases` holds the phase number of every point. A floating-point array with one more dimension than `H_s` holds phase
+ratios instead, with the ratio of the `k`-th material at point `I` in `Phases[I, k]`.
+"""
+function compute_shearheating!(
+        H_s::AbstractArray, MatParam::NTuple{K, AbstractMaterialParamsStruct}, Phases::AbstractArray{<:Integer},
+        τ::TensorFields, ε::TensorFields, ε_el::Union{Nothing, TensorFields} = nothing
+    ) where {K}
+    return _compute_shearheating!(i -> (MatParam, Int(Phases[i])), H_s, τ, ε, ε_el)
+end
+
+function compute_shearheating!(
+        H_s::AbstractArray{<:Any, N}, MatParam::NTuple{K, AbstractMaterialParamsStruct}, PhaseRatios::AbstractArray{<:AbstractFloat, M},
+        τ::TensorFields, ε::TensorFields, ε_el::Union{Nothing, TensorFields} = nothing
+    ) where {N, M, K}
+    M == N + 1 || throw(DimensionMismatch("the phase ratios must have one dimension more than H_s"))
+    points = CartesianIndices(H_s)
+    return _compute_shearheating!(i -> (MatParam, ntuple(k -> PhaseRatios[points[i], k], Val(K))), H_s, τ, ε, ε_el)
+end
+
+function compute_shearheating!(
+        H_s::AbstractArray, MatParam::AbstractVector{<:AbstractMaterialParamsStruct}, Phases::AbstractArray,
+        τ::TensorFields, ε::TensorFields, ε_el::Union{Nothing, TensorFields} = nothing
+    )
+    return compute_shearheating!(H_s, Tuple(MatParam), Phases, τ, ε, ε_el)
 end
 
 function compute_shearheating(s::AbstractMaterialParamsStruct, args::Vararg{Any, N}) where {N}
@@ -217,6 +256,5 @@ end
 # `τ` and `ε` are the least this can be called with: a shorter call would dispatch
 # back here through `compute_param`, since no `compute_shearheating(s, args)` exists.
 compute_shearheating(MatParam, τ, ε, args::Vararg{Any, N}) where {N} = compute_param(compute_shearheating, MatParam, τ, ε, args...)
-compute_shearheating!(args::Vararg{Any, N}) where {N} = compute_param!(compute_shearheating!, args...)
 
 end

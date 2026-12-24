@@ -70,7 +70,7 @@ Sets an exponential depth-dependent radioactive
     H_r  = H_0 \\exp \\left( -\\frac{z - z_0}{h_r} \\right)
 ```
 where ``H_0`` is the radioactive heat source [``Watt/m^3``] at ``z=z_0`` which decays with depth over a characteristic distance ``h_r``, which must be
-positive. ``z`` increases with depth.
+positive. ``z`` increases with depth. If `h_r` and `z_0` are given in different units, both are stored in m.
 """
 @with_kw_noshow struct ExpDepthDependentRadioactiveHeat{T, U, U1} <:
     AbstractRadioactiveHeat{T}
@@ -84,12 +84,14 @@ positive. ``z`` increases with depth.
         return p
     end
 end
-function ExpDepthDependentRadioactiveHeat(args::Vararg{Any, N}) where {N}
-    return ExpDepthDependentRadioactiveHeat(convert.(GeoUnit, args)...)
-end
+# `h_r` and `z_0` share one unit type. `promote` leaves lengths in the same unit alone and converts others to m.
+_same_unit(h_r::Unitful.Length, z_0::Unitful.Length) = promote(h_r, z_0)
+_same_unit(h_r, z_0) = (h_r, z_0)
+ExpDepthDependentRadioactiveHeat(H_0, h_r, z_0) =
+    promote_construct(ExpDepthDependentRadioactiveHeat, H_0, _same_unit(h_r, z_0)...)
 
 function param_info(s::ExpDepthDependentRadioactiveHeat) # info about the struct
-    return MaterialParamsInfo(; Equation = L"H_r = H_0 \\exp(-(z-z_0)/h_r)")
+    return MaterialParamsInfo(; Equation = L"H_r = H_0 \exp(-(z-z_0)/h_r)")
 end
 
 # Calculation routines
@@ -119,7 +121,7 @@ end
 function compute_radioactive_heat(
         s::ExpDepthDependentRadioactiveHeat, z::AbstractArray{_T, N}, args...
     ) where {_T, N}
-    return s(z; args...)
+    return s(z)
 end
 
 # Print info
