@@ -95,6 +95,18 @@ using GeoParams
 
         # superscript override: rational exponent display path
         @test GeoParams.Unitful.superscript(1 // 2) isa String
+
+        # exponents that are written in scientific notation
+        for (power, plain, fancy) in (
+                (1.3e-16, "1.3e-16", "¹·³ᵉ⁻¹⁶"), (-2.0e10, "-2.0e10", "⁻²·⁰ᵉ¹⁰"), (2.5, "2.5", "²·⁵"),
+            )
+            x = 3.0 * m^power
+            @test sprint(show, x; context = :fancy_exponent => false) == "3.0 m^$plain"
+            @test sprint(show, x; context = :fancy_exponent => true) == "3.0 m$(replace(fancy, '·' => '\u0387'))"
+            @test sprint(show, GeoParams.Unitful.dimension(x); context = :fancy_exponent => true) isa String
+        end
+        @test GeoParams.Unitful.superscript(Inf) == "ᴵⁿᶠ"
+        @test GeoParams.Unitful.superscript(NaN) == "ᴺᵃᴺ"
     end
 
     # ---- Computations: phase-integer and SVector phase-ratio paths ----
