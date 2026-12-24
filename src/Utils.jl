@@ -78,6 +78,10 @@ end
     end
 end
 
+# A dual exponent takes no shortcut: `x^n` has a derivative with respect to `n` at `n = 1` too.
+@inline fastpow(x::Number, n::ForwardDiff.Dual) = x^n
+@inline pow_check(x, n::ForwardDiff.Dual) = x^n
+
 # The plain value of `x`, without dual-number partials.
 @inline _plain(x) = x
 @inline _plain(x::ForwardDiff.Dual) = _plain(ForwardDiff.value(x))

@@ -730,4 +730,40 @@ using ForwardDiff
         @test nondimensionalize(Inf32 * Pa, CD) === Inf32
         @test isnan(nondimensionalize(NaN32 * Pa, CD))
     end
+
+    @testset "laws with a dual number in one parameter" begin
+        d(f, x) = ForwardDiff.derivative(f, x)
+        fd(f, x) = (h = 1.0e-6 * x; (f(x + h) - f(x - h)) / 2h)
+        ϕ = 0.5
+        for (f, x) in (
+                (x -> PowerLawPermeability(; c = x, n = 3)(; ϕ), 1.0),
+                (x -> PowerLawPermeability(; c = 1.0, n = x)(; ϕ), 3.0),
+                (x -> PowerLawPermeability(; c = 1.0, n = x)(; ϕ), 1.0),
+                (x -> HazenPermeability(; C = x)(; ϕ), 1.0),
+                (x -> CarmanKozenyPermeability(; n = x)(; ϕ), 3.0),
+                (x -> compute_density(PT_Density(; ρ0 = x * kg / m^3), (; T = 1000.0, P = 1.0e9)), 2900.0),
+                (x -> compute_density(PT_Density(; α = x / K), (; T = 1000.0, P = 1.0e9)), 3.0e-5),
+                (x -> compute_εII(PowerlawViscous(; n = x), 2.0e18), 2.0),
+                (x -> compute_heatcapacity(T_HeatCapacity_Whittington(; a1 = x * J / mol / K), (; T = 900.0)), 199.5),
+                (x -> compute_conductivity(T_Conductivity_Whittington(; a1 = x * J / mol / K), (; T = 900.0)), 199.5),
+                (x -> compute_meltfraction(MeltingParam_Quadratic(; T_s = x * K), (; T = 1100.0)), 963.15),
+                (x -> compute_yieldfunction(DruckerPrager(; C = x * Pa); P = 1.0e7, τII = 1.0e7), 1.0e7),
+                (x -> SetConstantElasticity(; G = x * Pa, ν = 0.25).Kb.val, 5.0e10),
+                (x -> nondimensionalize(PT_Density(; ρ0 = x * kg / m^3), GEO_units()).ρ0.val, 2900.0),
+            )
+            @test d(f, x) ≈ fd(f, x) rtol = 1.0e-6
+            @test d(f, x) != 0
+        end
+        # nested derivatives: ∂²(c ϕⁿ)/∂c∂n
+        @test d(n -> d(c -> PowerLawPermeability(; c, n)(; ϕ), 1.0), 3.0) ≈
+            d(n -> PowerLawPermeability(; c = 1.0, n)(; ϕ), 3.0)
+
+        dual(x) = ForwardDiff.Dual(x, 1.0)
+        law = @inferred GeoParams.promote_construct(PowerLawPermeability, dual(1.0), 1.0m^2, 3, 0.1)
+        @test all(getfield(law, i).val isa typeof(dual(1.0)) for i in 1:4)
+        law = @inferred GeoParams.promote_construct(PowerLawPermeability, 1.0f0, 1.0m^2, 3, 0.1)
+        @test all(getfield(law, i).val isa Float64 for i in 1:4)
+        law = @inferred GeoParams.promote_construct(PT_Density, 2900 // 1 * kg / m^3, 3.0e-5 / K, 1.0e-9 / Pa, 0.0K, 0.0Pa)
+        @test law.ρ0.val === 2900.0
+    end
 end

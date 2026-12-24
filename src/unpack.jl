@@ -73,6 +73,8 @@ pass through so that they keep promoting the result to their own type.
 
 # Element-wise conversion of a `GeoUnit` payload, which may be an array.
 @inline _val_precision(::Type{T}, v::Number) where {T} = convert(T, v)
+# A dual parameter keeps its partials, so laws can be differentiated with respect to it.
+@inline _val_precision(::Type{T}, v::Dual) where {T <: AbstractFloat} = widen_precision(T, v)
 @inline _val_precision(::Type{T}, v) where {T} = T.(v)
 @inline _val_precision(::Type{T}, v::AbstractArray{T}) where {T} = v
 
