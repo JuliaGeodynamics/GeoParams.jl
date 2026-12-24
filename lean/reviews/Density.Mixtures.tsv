@@ -1,4 +1,4 @@
-key	3b9a762914fa39fdba054272fb68664e384d5907ca87d4cbdc2574e16cebc8b4
+key	c9710c52bfb7c682af17de425802666608736c51b0193eee7268b04e043eb530
 id	verdict	reason
 mixtures-average-between	FAITHFUL	The sum of 1 from "The fractions must add up to 1", which also leaves out the empty tuple; fractions ≥ 0 are the ordinary range. Excludes a sum that skips or repeats the first phase
 mixtures-average-not-normalized	FAITHFUL	At least one phase is required: for the empty tuple Julia throws a BoundsError. Documented as "The fractions must add up to 1; they are not normalized"; Julia gives 1320.0 = 0.6 * 2200 for the ratios (0.3, 0.3). Excludes division by the sum of the fractions

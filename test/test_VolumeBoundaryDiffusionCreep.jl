@@ -47,6 +47,10 @@ end
         @test dεII_dτII(p, τ, args) ≈ 1.0e-12 / τ
         @test dτII_dεII(p, 1.0e-12, args) ≈ τ / 1.0e-12
         @test ustrip(Pa, compute_τII(p, 1.0e-12 / s; T = T * K, d = 2.0e-4m)) ≈ τ
+        dε_units = dεII_dτII(p, τ * Pa; T = T * K, d = 2.0e-4m)
+        dτ_units = dτII_dεII(p, 1.0e-12 / s; T = T * K, d = 2.0e-4m)
+        @test unit(dε_units) == Pa^-1 * s^-1 && ustrip(dε_units) ≈ dεII_dτII(p, τ, args)
+        @test unit(dτ_units) == Pa * s && ustrip(dτ_units) ≈ dτII_dεII(p, 1.0e-12, args)
 
         τv = [1.0e4, 1.0e5, 1.0e6]
         εv = similar(τv)

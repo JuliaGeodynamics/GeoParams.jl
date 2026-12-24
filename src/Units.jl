@@ -1227,7 +1227,6 @@ end
 
 # This replaces the viewer of the Unitful package, such that the printing of units is done as floats (better)
 function Unitful.superscript(i::Rational{Int64}; io = nothing)
-    string(superscript(float(i)))
     if io === nothing
         iocontext_value = nothing
     else
@@ -1273,6 +1272,18 @@ function Unitful.superscript(i::Float64)
             '\u2070'
         elseif c == '.'
             '\u0387'
+        elseif c == 'e'
+            '\u1d49'
+        elseif c == 'I'
+            '\u1d35'
+        elseif c == 'n'
+            '\u207f'
+        elseif c == 'f'
+            '\u1da0'
+        elseif c == 'N'
+            '\u1d3a'
+        elseif c == 'a'
+            '\u1d43'
         else
             error("unexpected character")
         end

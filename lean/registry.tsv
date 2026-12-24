@@ -269,6 +269,17 @@ scaling-dislocation-covariant	Scaling	proven	GeoParamsSpec.Scaling.dislocation_s
 scaling-dislocation-divisors	Scaling	proven	GeoParamsSpec.Scaling.dislocation_eq
 scaling-round-trip	Scaling	proven	GeoParamsSpec.Scaling.dimensionalize_nondimensionalize
 scaling-stress-from-mass	Scaling	proven	GeoParamsSpec.Scaling.characteristic_stress
+scaling-viscous-arrhenius-covariant	Scaling.Viscous	proven	GeoParamsSpec.Scaling.Viscous.arrhenius_law_scaling
+scaling-viscous-bubbleflow-covariant	Scaling.Viscous	proven	GeoParamsSpec.Scaling.Viscous.bubbleFlow_scaling
+scaling-viscous-gbs-rate-covariant	Scaling.Viscous	proven	GeoParamsSpec.Scaling.Viscous.gbs_scaling
+scaling-viscous-gbs-stress-covariant	Scaling.Viscous	proven	GeoParamsSpec.Scaling.Viscous.gbs_stress_scaling
+scaling-viscous-giordanomelt-covariant	Scaling.Viscous	proven	GeoParamsSpec.Scaling.Viscous.giordanoMelt_scaling
+scaling-viscous-herschelbulkley-covariant	Scaling.Viscous	proven	GeoParamsSpec.Scaling.Viscous.herschelBulkley_scaling
+scaling-viscous-linearmelt-covariant	Scaling.Viscous	proven	GeoParamsSpec.Scaling.Viscous.linearMelt_scaling
+scaling-viscous-nonlinearpeierls-covariant	Scaling.Viscous	proven	GeoParamsSpec.Scaling.Viscous.nonlinearPeierls_scaling
+scaling-viscous-peierls-covariant	Scaling.Viscous	proven	GeoParamsSpec.Scaling.Viscous.peierls_scaling
+scaling-viscous-powerlaw-covariant	Scaling.Viscous	proven	GeoParamsSpec.Scaling.Viscous.powerlaw_scaling
+scaling-viscous-volumeboundarydiffusion-covariant	Scaling.Viscous	proven	GeoParamsSpec.Scaling.Viscous.volumeBoundaryDiffusion_scaling
 simpleviscous-arrhenius-rate-derivative	CreepLaw.SimpleViscous	proven	GeoParamsSpec.SimpleViscous.Arrhenius.hasDerivAt_εII
 simpleviscous-arrhenius-rate-inverts-stress	CreepLaw.SimpleViscous	proven	GeoParamsSpec.SimpleViscous.Arrhenius.εII_τII
 simpleviscous-arrhenius-reference-viscosity	CreepLaw.SimpleViscous	proven	GeoParamsSpec.SimpleViscous.Arrhenius.τII_reference
