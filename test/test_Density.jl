@@ -1,4 +1,5 @@
 using Test, GeoParams, StaticArrays, LaTeXStrings
+using Unitful: ustrip
 import ForwardDiff.derivative
 
 @testset "Density.jl" begin
@@ -17,7 +18,7 @@ import ForwardDiff.derivative
 
     x = PT_Density()
     @test isbits(x)
-    @test param_info(x).Equation === L"$\rho = \rho_0(1.0-\alpha (T-T_0) + \beta (P-P_0)$"
+    @test param_info(x).Equation === L"$\rho = \rho_0(1.0-\alpha (T-T_0) + \beta (P-P_0))$"
     @test isdimensional(x) === true
     @test sprint(show, x) isa String
     @test_throws "phase not found in MaterialParams" compute_density((SetMaterialParams(; Phase = 1, Density = x),), 7, (;))
@@ -33,7 +34,7 @@ import ForwardDiff.derivative
 
     x = MeltDependent_Density()
     @test isbits(x)
-    @test param_info(x).Equation === L"$\rho =  \phi \rho_{\textrm{melt}} + (1-\phi) \\rho_{\textrm{solid}}$"
+    @test param_info(x).Equation === L"$\rho =  \phi \rho_{\textrm{melt}} + (1-\phi) \rho_{\textrm{solid}}$"
     @test isdimensional(x) === true
     @test sprint(show, x) isa String
 
@@ -50,7 +51,7 @@ import ForwardDiff.derivative
 
     x = BubbleFlow_Density()
     @test isbits(x)
-    @test param_info(x).Equation === L"\rho = 1/((c_0-c)/rho_g + 1-(c_0-c)/\rho_m)"
+    @test param_info(x).Equation === L"\rho = 1/((c_0-c)/\rho_g + (1-(c_0-c))/\rho_m)"
     @test isdimensional(x) === true
     @test sprint(show, x) isa String
 
@@ -679,4 +680,104 @@ import ForwardDiff.derivative
     nmp = GeoParams.No_MaterialParam{Float64}()
     @test compute_density(nmp) == 0.0
     @test compute_density!(zeros(3), nmp) == 0.0
+end
+
+@testset "Conduit density parameters" begin
+    for (law, name) in (
+            (BubbleFlow_Density, :c0), (GasPyroclast_Density, :δ), (GasPyroclast_Density, :β),
+        )
+        for x in (0, 0.3, 1)
+            @test NumValue(getproperty(law(; name => x), name)) == x
+        end
+        for x in (-0.1, 1.5, NaN)
+            @test_throws "requires 0 ≤ $name ≤ 1; got $name = $x" law(; name => x)
+        end
+    end
+    for a in (-4.1e-6, Inf, NaN)
+        @test_throws "requires a finite a ≥ 0; got a = $a" BubbleFlow_Density(; a = a * Pa^(-1 // 2))
+    end
+    # Without solubility all volatiles are free gas at any pressure.
+    insoluble = BubbleFlow_Density(; c0 = 0.05, a = 0.0Pa^(-1 // 2))
+    @test compute_density(insoluble, (; P = 1.0e9)) ≈ inv(0.05 / 1 + 0.95 / 2200)
+
+    CD = GEO_units()
+    for law in (BubbleFlow_Density(; c0 = 0.05), GasPyroclast_Density(; δ = 0.2, β = 0.3))
+        @test dimensionalize(nondimensionalize(law, CD), CD) isa typeof(law)
+    end
+    @test occursin("ρ = ρgas*δ + ρmelt*(1-β)*(1-δ);", string(GasPyroclast_Density()))
+end
+
+@testset "BubbleFlow_Density evaluates its sub-laws at the pressure" begin
+    melt, gas = PT_Density(; ρ0 = 2200kg / m^3), IdealGas_Density()
+    law = BubbleFlow_Density(; ρmelt = melt, ρgas = gas, c0 = 0.05)
+    T = 1200.0
+    for P in (1.0e5, 5.0e7, 5.0e8)   # all volatiles are dissolved at the last one
+        x = 0.05 - min(0.05, 4.1e-6 * sqrt(P))
+        ρ = inv(x / compute_density(gas, (; P, T)) + (1 - x) / compute_density(melt, (; P, T)))
+        @test compute_density(law, (; P, T)) ≈ ρ
+        @test compute_density(law, (; P = P * Pa, T = T * K)) ≈ ρ * kg / m^3
+        @test compute_density(law, (; P = Float32(P), T = Float32(T))) ≈ ρ rtol = 1.0e-5
+        @test derivative(P -> compute_density(law, (; P, T)), P) > 0
+    end
+end
+
+@testset "ThreePhase_Density infers one type for dual states" begin
+    f(law, ϕ_gas) = (P, T) -> compute_density(law, (; P, T, ϕ_gas, ϕ_x = 0.2))
+    for gas in (IdealGas_Density(), RedlichKwong_Density(), HalbachChatterjee_Density(), ConstantDensity())
+        law = ThreePhase_Density(; ρgas = gas)
+        for ϕ_gas in (0.0, 0.1)
+            ρ = @inferred f(law, ϕ_gas)(1.0e8, 1200.0)
+            @test f(law, ϕ_gas)(1.0e8Pa, 1200.0K) ≈ ρ * kg / m^3
+            @test (@inferred derivative(P -> f(law, ϕ_gas)(P, 1200.0), 1.0e8)) ≈
+                ϕ_gas * derivative(P -> compute_density(gas, (; P, T = 1200.0)), 1.0e8)
+            @test (@inferred derivative(T -> f(law, ϕ_gas)(1.0e8, T), 1200.0)) ≈
+                ϕ_gas * derivative(T -> compute_density(gas, (; P = 1.0e8, T)), 1200.0)
+        end
+    end
+    @test compute_density(ThreePhase_Density(), (; P = 1.0f8, T = 1200.0f0, ϕ_gas = 0.1f0)) isa Float32
+end
+
+@testset "Phase averages with units" begin
+    phases = (
+        SetMaterialParams(; Phase = 1, Density = PT_Density()),
+        SetMaterialParams(; Phase = 2, Density = ConstantDensity(; ρ = 2200kg / m^3)),
+    )
+    args = (; P = 1.0e8Pa, T = 1000.0K)
+    ρ = 0.3 * compute_density(PT_Density(), args) + 0.7 * 2200kg / m^3
+    for ratios in ((0.3, 0.7), SVector(0.3, 0.7))
+        @test compute_density_ratio(ratios, phases, args) ≈ ρ
+        @test compute_density(phases, ratios, args) ≈ ρ
+        plain = map(ustrip, args)
+        @test (@inferred compute_density_ratio(ratios, phases, plain)) ≈ ustrip(ρ)
+        @test (@inferred compute_density(phases, ratios, plain)) ≈ ustrip(ρ)
+    end
+end
+
+@testset "BubbleFlow_Density evaluates the gas law only for free gas" begin
+    melt = PT_Density(; ρ0 = 2200kg / m^3)
+    f(law) = (P, T) -> compute_density(law, (; P, T))
+    # At these states the gas densities are zero and NaN.
+    for (gas, c0, P, T) in ((IdealGas_Density(), 0.0, 0.0, 1200.0), (HalbachChatterjee_Density(), 0.05, 1.0e9, 0.0))
+        law = BubbleFlow_Density(; ρmelt = melt, ρgas = gas, c0)
+        @test (@inferred f(law)(P, T)) == compute_density(melt, (; P, T))
+        @test f(law)(P * Pa, T * K) ≈ compute_density(melt, (; P, T)) * kg / m^3
+        @test f(law)(Float32(P), Float32(T)) isa Float32
+        @test (@inferred derivative(P -> f(law)(P, T), P)) ≈ 2200 * 1.0e-9
+    end
+    # One type below and above the cutoff, also if only one sub-law depends on the state
+    for gas in (ConstantDensity(; ρ = 1kg / m^3), IdealGas_Density(), HalbachChatterjee_Density()),
+            ρmelt in (ConstantDensity(; ρ = 2200kg / m^3), melt), P in (1.0e7, 1.0e9)
+
+        law = BubbleFlow_Density(; ρmelt, ρgas = gas, c0 = 0.05)
+        @test (@inferred derivative(P -> f(law)(P, 1200.0), P)) >= 0
+        @test (@inferred derivative(T -> f(law)(P, T), 1200.0)) <= 0
+        alloc(law, args) = @allocated compute_density(law, args)
+        alloc(law, (; P, T = 1200.0))
+        @test alloc(law, (; P, T = 1200.0)) == 0
+    end
+    # Without solubility the density does not depend on the pressure, also at P = 0.
+    insoluble = BubbleFlow_Density(; c0 = 0.05, a = 0.0Pa^(-1 // 2))
+    for P in (0.0, 1.0e7)
+        @test (@inferred derivative(P -> f(insoluble)(P, 1200.0), P)) == 0
+    end
 end

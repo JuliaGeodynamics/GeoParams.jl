@@ -1,0 +1,235 @@
+### src/CreepLaw/Suspension.jl => Law
+    function Roscoe1952_Crystals{T}(ϕ_max, n) where {T}
+        0 < ϕ_max <= 1 || throw(ArgumentError("Roscoe1952_Crystals: ϕ_max must lie in (0, 1], got $ϕ_max"))
+        (n > 0 && isfinite(n)) || throw(ArgumentError("Roscoe1952_Crystals: n must be positive and finite, got $n"))
+        return new{T}(ϕ_max, n)
+    end
+### src/CreepLaw/Suspension.jl => Law
+Roscoe1952_Crystals(; ϕ_max = 1 / 1.35, n = 2.5) = Roscoe1952_Crystals(ϕ_max, n)
+### src/CreepLaw/Suspension.jl => roscoe
+@inline function compute_relative_viscosity(f::Roscoe1952_Crystals, ϕ)
+    ϕ = float(ϕ)
+    ϕ_max = convert(typeof(ϕ), f.ϕ_max)
+    0 <= _plain(ϕ) <= _plain(ϕ_max) || return oftype(ϕ, NaN)
+    return (1 - ϕ / ϕ_max)^-convert(typeof(ϕ), f.n)
+end
+### src/CreepLaw/Suspension.jl => muellerPacking
+function Mueller2010_Crystals(; aspect_ratio)
+    aspect_ratio >= 1 || throw(ArgumentError("Mueller2010_Crystals: aspect_ratio must be at least 1, got $aspect_ratio"))
+    return Roscoe1952_Crystals(2 / (0.321 * aspect_ratio + 3.02), 2)
+end
+### src/CreepLaw/Suspension.jl => ishiiZuber
+@inline function compute_relative_viscosity(::IshiiZuber1979_Bubbles, ϕ)
+    ϕ = float(ϕ)
+    0 <= _plain(ϕ) <= 1 || return oftype(ϕ, NaN)
+    return inv(1 - ϕ)
+end
+### src/CreepLaw/Suspension.jl => noEffect
+@inline function compute_relative_viscosity(::Nothing, ϕ)
+    ϕ = float(ϕ)
+    0 <= _plain(ϕ) <= 1 || return oftype(ϕ, NaN)
+    return one(ϕ)
+end
+### src/CreepLaw/Suspension.jl => Law
+    function Mader2013_Bubbles(r, Γ)
+        rU, ΓU = convert(GeoUnit, r), convert(GeoUnit, Γ)
+        (rU.val > 0 && isfinite(rU.val)) || throw(ArgumentError("bubble radius r must be positive and finite, got $r"))
+        (ΓU.val > 0 && isfinite(ΓU.val)) || throw(ArgumentError("surface tension Γ must be positive and finite, got $Γ"))
+        T = float(promote_type(typeof(rU.val), typeof(ΓU.val)))
+        rU, ΓU = GeoUnit(T(rU.val), rU.unit, rU.isdimensional), GeoUnit(T(ΓU.val), ΓU.unit, ΓU.isdimensional)
+        return new{T, typeof(rU.unit), typeof(ΓU.unit)}(rU, ΓU)
+    end
+### src/CreepLaw/Suspension.jl => Law
+Mader2013_Bubbles(; r = 1.0e-4m, Γ = 0.3J / m^2) = Mader2013_Bubbles(r, Γ)
+### src/CreepLaw/Suspension.jl => maderY, mader, maderSlope
+@inline function relative_viscosity_and_slope(::Mader2013_Bubbles, ϕ, Ca)
+    ϕ, Ca = promote(float(ϕ), float(Ca))
+    Tc = typeof(ϕ)
+    0 <= _plain(ϕ) <= 1 || return Tc(NaN), Tc(NaN)
+    η0 = inv(1 - ϕ)
+    η∞ = (1 - ϕ)^(Tc(5) / 3)
+    y = (Tc(6) / 5 * Ca)^2
+    ηr = η∞ + (η0 - η∞) / (1 + y)
+    return ηr, -2 * (η0 - η∞) * y / ((1 + y)^2 * ηr)
+end
+### src/CreepLaw/Suspension.jl => Law
+    function Vona2011_Crystals(ϕ_max, a, γ̇0)
+        0 < ϕ_max <= 1 || throw(ArgumentError("Vona2011_Crystals: ϕ_max must lie in (0, 1], got $ϕ_max"))
+        (a >= 0 && isfinite(a)) || throw(ArgumentError("Vona2011_Crystals: a must be non-negative and finite, got $a"))
+        γU = convert(GeoUnit, γ̇0)
+        (γU.val > 0 && isfinite(γU.val)) ||
+            throw(ArgumentError("Vona2011_Crystals: the reference shear rate γ̇0 must be positive and finite, got $γ̇0"))
+        T = float(promote_type(typeof(ϕ_max), typeof(a), typeof(γU.val)))
+        γU = GeoUnit(T(γU.val), γU.unit, γU.isdimensional)
+        return new{T, typeof(γU.unit)}(ϕ_max, a, γU)
+    end
+### src/CreepLaw/Suspension.jl => Law
+Vona2011_Crystals(; aspect_ratio = 6.5, a = 0.06) = Vona2011_Crystals(Mueller2010_Crystals(; aspect_ratio).ϕ_max, a, 1.0 / s)
+### src/CreepLaw/Suspension.jl => absS, yMin, vona, vonaSlope
+@inline function relative_viscosity_and_slope(f::Vona2011_Crystals, ϕ, γ̇)
+    ϕ, γ̇ = promote(float(ϕ), float(γ̇))
+    Tc = typeof(ϕ)
+    @unpack_like γ̇ Tc γ̇0 = f
+    ϕ_max, a = convert(Tc, f.ϕ_max), convert(Tc, f.a)
+    0 <= _plain(ϕ) <= _plain(ϕ_max) || return Tc(NaN), Tc(NaN)
+    x = 1 - ϕ / ϕ_max
+    # η_r depends on |γ̇|, so τ(γ̇) is odd. Below |γ̇| / γ̇0 = 1e-30, far below geological rates, η_r is
+    # constant: it stays finite at γ̇ = 0, so that η_r γ̇ vanishes there, with the same value in every precision.
+    y = abs(γ̇) / γ̇0
+    y > Tc(1.0e-30) || return x^(-2 * (1 - a * log10(Tc(1.0e-30)))), zero(Tc)
+    return x^(-2 * (1 - a * log10(y))), 2 * a * log(x) / log(Tc(10))
+end
+### src/CreepLaw/Suspension.jl => Law.η
+@inline compute_relative_viscosity(f::AbstractRateDependentViscosity, ϕ, x) = first(relative_viscosity_and_slope(f, ϕ, x))
+### src/CreepLaw/Suspension.jl => Law.η, Law.slope
+@inline function relative_viscosity_and_slope(f::Union{Nothing, AbstractRelativeViscosity}, ϕ, x)
+    ηr = compute_relative_viscosity(f, ϕ)
+    return ηr, zero(ηr)
+end
+### src/CreepLaw/Suspension.jl => Law.fluidity
+@inline relative_fluidity(f::Union{Nothing, AbstractRelativeViscosity}, ϕ) = inv(compute_relative_viscosity(f, ϕ))
+### src/CreepLaw/Suspension.jl => Law.fluidity
+@inline function relative_fluidity(f::Roscoe1952_Crystals, ϕ)
+    ϕ = float(ϕ)
+    ϕ_max = convert(typeof(ϕ), f.ϕ_max)
+    0 <= _plain(ϕ) <= _plain(ϕ_max) || return oftype(ϕ, NaN)
+    return (1 - ϕ / ϕ_max)^convert(typeof(ϕ), f.n)
+end
+### src/CreepLaw/Suspension.jl => Law.fluidity
+@inline function relative_fluidity(::Union{IshiiZuber1979_Bubbles, Mader2013_Bubbles}, ϕ)
+    ϕ = float(ϕ)
+    0 <= _plain(ϕ) <= 1 || return oftype(ϕ, NaN)
+    return 1 - ϕ
+end
+### src/CreepLaw/Suspension.jl => Law.fluidity, yMin
+@inline function relative_fluidity(f::Vona2011_Crystals, ϕ)
+    ϕ = float(ϕ)
+    Tc = typeof(ϕ)
+    ϕ_max, a = convert(Tc, f.ϕ_max), convert(Tc, f.a)
+    0 <= _plain(ϕ) <= _plain(ϕ_max) || return Tc(NaN)
+    return (1 - ϕ / ϕ_max)^(2 * (1 - a * log10(Tc(1.0e-30))))
+end
+### src/CreepLaw/Suspension.jl => capillary
+@inline function capillary_number(f::AbstractCapillaryViscosity, TauII)
+    Tc = precision_of(TauII)
+    @unpack_like TauII Tc r, Γ = f
+    return r * TauII / Γ
+end
+### src/CreepLaw/Suspension.jl => Law
+    function Suspension(law::AbstractCreepLaw{T}, crystals, bubbles) where {T}
+        for f in (crystals, bubbles)
+            f isa Union{Nothing, AbstractRelativeViscosity} ||
+                throw(ArgumentError("Suspension: crystals and bubbles must be relative viscosities or nothing, got $f"))
+        end
+        crystals isa AbstractCapillaryViscosity &&
+            throw(ArgumentError("Suspension: crystals cannot depend on the capillary number, got $crystals"))
+        bubbles isa AbstractRateDependentViscosity && !(bubbles isa AbstractCapillaryViscosity) &&
+            throw(ArgumentError("Suspension: rate-dependent bubbles must depend on the capillary number, got $bubbles"))
+        return new{T, typeof(law), typeof(crystals), typeof(bubbles)}(law, crystals, bubbles)
+    end
+### src/CreepLaw/Suspension.jl => ηrConst
+@inline function compute_relative_viscosity(a::Suspension; ϕ_x, ϕ_gas, kwargs...)
+    return compute_relative_viscosity(a.crystals, ϕ_x) * compute_relative_viscosity(a.bubbles, ϕ_gas / (1 - ϕ_x))
+end
+### src/CreepLaw/Suspension.jl => ηr, ηrSlope
+@inline function relative_viscosity_and_slope(a::Suspension, EpsII, ϕ_x, ϕ_gas, slope; kwargs...)
+    ηrx, sx = relative_viscosity_and_slope(a.crystals, ϕ_x, 2 * EpsII)
+    ηrg, sg = bubble_viscosity_and_slope(a.bubbles, a.law, sqrt(ηrx / (1 - ϕ_x)) * EpsII, ϕ_gas / (1 - ϕ_x), slope; kwargs...)
+    return ηrx * ηrg, sx + sg * (1 + sx / 2)
+end
+### src/CreepLaw/Suspension.jl => bubbleη, bubbleSlope
+@inline function bubble_viscosity_and_slope(f, law, ε, ϕ, slope; kwargs...)
+    ηr = compute_relative_viscosity(f, ϕ)
+    return ηr, zero(ηr)
+end
+### src/CreepLaw/Suspension.jl => bubbleη, bubbleSlope
+@inline function bubble_viscosity_and_slope(f::AbstractCapillaryViscosity, law, ε, ϕ, slope; kwargs...)
+    τm = compute_τII(law, ε; kwargs...)
+    ηr, s = relative_viscosity_and_slope(f, ϕ, capillary_number(f, τm))
+    # at τm = 0 the slope of η_r,g vanishes and d ln τm / d ln ε is undefined
+    (slope && !iszero(τm)) || return ηr, zero(s)
+    return ηr, s * ε * dτII_dεII(law, ε; kwargs...) / τm
+end
+### src/CreepLaw/Suspension.jl => τII
+@inline function compute_τII(a::Suspension, EpsII; ϕ_x, ϕ_gas, kwargs...)
+    Tc = precision_of(EpsII)
+    ϕx, ϕg = convert_precision(Tc, ϕ_x), convert_precision(Tc, ϕ_gas)
+    ηr, _ = relative_viscosity_and_slope(a, EpsII, ϕx, ϕg, false; ϕ_x, ϕ_gas, kwargs...)
+    return compute_τII(a.law, ηr * EpsII; ϕ_x, ϕ_gas, kwargs...)
+end
+### src/CreepLaw/Suspension.jl => dτII_dεII
+@inline function dτII_dεII(a::Suspension, EpsII; ϕ_x, ϕ_gas, kwargs...)
+    Tc = precision_of(EpsII)
+    ϕx, ϕg = convert_precision(Tc, ϕ_x), convert_precision(Tc, ϕ_gas)
+    ηr, s = relative_viscosity_and_slope(a, EpsII, ϕx, ϕg, true; ϕ_x, ϕ_gas, kwargs...)
+    return ηr * (1 + s) * dτII_dεII(a.law, ηr * EpsII; ϕ_x, ϕ_gas, kwargs...)
+end
+### src/CreepLaw/Suspension.jl => fluidity
+@inline function relative_fluidity(a::Suspension, ::Type{Tc}, ϕ_x, ϕ_gas) where {Tc}
+    ϕx, ϕg = convert_precision(Tc, ϕ_x), convert_precision(Tc, ϕ_gas)
+    return relative_fluidity(a.crystals, ϕx) * relative_fluidity(a.bubbles, ϕg / (1 - ϕx))
+end
+### src/CreepLaw/Suspension.jl => εII
+@inline function compute_εII(a::Suspension, TauII; ϕ_x, ϕ_gas, kwargs...)
+    φ = relative_fluidity(a, precision_of(TauII), ϕ_x, ϕ_gas)
+    return simplify_rate(compute_εII(a.law, TauII; ϕ_x, ϕ_gas, kwargs...) * φ)
+end
+### src/CreepLaw/Suspension.jl => dεII_dτII
+@inline function dεII_dτII(a::Suspension, TauII; ϕ_x, ϕ_gas, kwargs...)
+    φ = relative_fluidity(a, precision_of(TauII), ϕ_x, ϕ_gas)
+    return simplify_rate(dεII_dτII(a.law, TauII; ϕ_x, ϕ_gas, kwargs...) * φ)
+end
+### src/CreepLaw/Suspension.jl => εII, dεII_dτII
+@inline is_rate_free(ε, φ) = iszero(_plain(ustrip(ε))) || !(_plain(φ) >= floatmin(_plain(φ)))
+### src/CreepLaw/Suspension.jl => εII, lnResidual
+@inline function compute_εII(a::RateDependentSuspension, TauII; ϕ_x, ϕ_gas, kwargs...)
+    Tc = precision_of(TauII)
+    _plain(ustrip(TauII)) < 0 && return -compute_εII(a, -TauII; ϕ_x, ϕ_gas, kwargs...)   # τ(ε̇) is odd
+    ε_law = simplify_rate(compute_εII(a.law, TauII; ϕ_x, ϕ_gas, kwargs...))  # η_r ε̇
+    φ = relative_fluidity(a, Tc, ϕ_x, ϕ_gas)
+    is_rate_free(ε_law, φ) && return ε_law * φ
+
+    u = oneunit(ε_law)
+    ϕx, ϕg = convert_precision(Tc, ϕ_x), convert_precision(Tc, ϕ_gas)
+    lnε = log(ε_law / u)
+    function residual(x)
+        ηr, slope = relative_viscosity_and_slope(a, exp(x) * u, ϕx, ϕg, true; ϕ_x, ϕ_gas, kwargs...)
+        return log(ηr) + x - lnε, 1 + slope
+    end
+    # η_r is largest at zero strain rate, so the residual is not positive at lnε + ln φ; no upper bound is known
+    lo, hi, width = _plain(lnε) + _plain(log(φ)) - 1, Tc(Inf), one(Tc)
+    x, _ = promote(lnε, φ)
+    for i in 1:200
+        g, dg = residual(x)
+        x0, g0 = _plain(x), _plain(g)
+        isnan(g0) && break
+        dx = g / dg
+        abs(_plain(dx)) < sqrt(eps(Tc)) && return exp(correct_partials(residual, x - dx)) * u
+        # the sum log(ηr) + x - lnε has no digits below a few eps of its terms
+        abs(g0) <= 4 * eps(Tc) * max(1, abs(x0), abs(_plain(lnε))) && return exp(correct_partials(residual, x)) * u
+        g0 < 0 ? (lo = x0) : (hi = x0)
+        if i <= 50 && lo < _plain(x - dx) < hi
+            x -= dx
+        elseif isinf(hi)
+            x += width
+            width *= 2
+        else
+            mid = lo + (hi - lo) / 2
+            lo < mid < hi || return exp(correct_partials(residual, x)) * u
+            x += mid - x0
+        end
+    end
+    return oftype(x, NaN) * u
+end
+### src/CreepLaw/Suspension.jl => dεII_dτII, dεII_dτII_rate
+@inline function dεII_dτII(a::RateDependentSuspension, TauII; ϕ_x, ϕ_gas, kwargs...)
+    Tc = precision_of(TauII)
+    _plain(ustrip(TauII)) < 0 && return dεII_dτII(a, -TauII; ϕ_x, ϕ_gas, kwargs...)   # τ(ε̇) is odd
+    dε_law = simplify_rate(dεII_dτII(a.law, TauII; ϕ_x, ϕ_gas, kwargs...))
+    φ = relative_fluidity(a, Tc, ϕ_x, ϕ_gas)
+    ε = compute_εII(a, TauII; ϕ_x, ϕ_gas, kwargs...)
+    is_rate_free(ε, φ) && return dε_law * φ * one(ε)   # `one` carries the Duals of ε
+    ϕx, ϕg = convert_precision(Tc, ϕ_x), convert_precision(Tc, ϕ_gas)
+    ηr, slope = relative_viscosity_and_slope(a, ε, ϕx, ϕg, true; ϕ_x, ϕ_gas, kwargs...)
+    return dε_law / (ηr * (1 + slope))
+end

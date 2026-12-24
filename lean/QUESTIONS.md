@@ -238,6 +238,39 @@ settled, add `(ruled: <decision>)` to its `Ruling` field. Do not delete items.
   `ϕ_ref^(-n)`, a factor of `1e6` for the defaults; or C, which changes calls without a porosity.
 - Ruling: A. The field is kept and the docstring states that it is not used.
 
+## BubbleFlow_Density: at which pressure are the melt and gas densities evaluated?
+
+- Julia: `src/Density/Density.jl`, call method of `BubbleFlow_Density`
+- Reading A: at the pressure of the call, as in `MeltDependent_Density`, `GasPyroclast_Density` and
+  `ThreePhase_Density`.
+- Reading B: at `P = 0`, so that only sub-laws without a pressure dependence are meaningful.
+- Modeled: A, in `bubbleFlow` and `mixtures-bubble-sublaw-state`
+- Why: under B an equation of state for the gas has no use: the ideal gas has no density at `P = 0`,
+  so the mixture has none either while there is free gas. With `c0 = 0.05`,
+  `ρmelt = PT_Density(; ρ0 = 2200kg / m^3)`, `P = 5e8` and `T = 1200.0`, where all volatiles are
+  dissolved, A gives the density of the melt, `3238.8`, and B gives `2138.8`.
+- Ruling: (ruled: A. Both sub-laws receive the pressure of the call.)
+
+## Density mixtures: what does `get_α` of a mixture mean?
+
+- Julia: `src/Density/Density.jl`, `get_α` of `MeltDependent_Density`, `BubbleFlow_Density` and
+  `GasPyroclast_Density`
+- Reading A: the thermal expansivity `-(dρ/dT) / ρ` of the mixture at fixed fractions. For the volume
+  fractions `ϕᵢ` of `MeltDependent_Density` and `GasPyroclast_Density` it is `Σ ϕᵢ ρᵢ αᵢ / ρ`, with
+  the weights that the density gives to `ρᵢ`. `BubbleFlow_Density` fixes mass fractions `xᵢ`, for
+  which it is `ρ Σ xᵢ αᵢ / ρᵢ`.
+- Reading B: an effective coefficient that applies the formula of the density to the coefficients.
+- Modeled: neither
+- Why: the code does B. Values at `P = 0` and the reference temperature, with `PT_Density` sub-laws:
+  - `GasPyroclast_Density` with `δ = 0`, `β = 0.5` and `α = 3e-5 / K` in both sub-laws: `get_α`
+    returns `1.5e-5`, A is `3.0e-5`.
+  - `MeltDependent_Density` with `ϕ = 0.5`, a solid of `2900 kg/m^3` and `1e-5 / K`, and a melt of
+    `2200 kg/m^3` and `5e-5 / K`: `get_α` returns `3.0e-5`, A is `2.725e-5`.
+  - `BubbleFlow_Density` with `c0 = 0.05`, a melt of `2200 kg/m^3` and `3e-5 / K`, and a gas of
+    `20 kg/m^3` and `1e-3 / K`: `get_α` returns `3.15e-5`, A is `8.57e-4`.
+
+  Remedies: return A, which changes the values of all three; or keep B and document it.
+- Ruling: open
 ## Shear heating: which arguments are in Voigt notation?
 
 - Julia: `src/Energy/Shearheating.jl`, methods of `_compute_shearheating` for `Voigt2D` and `Voigt3D`
