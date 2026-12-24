@@ -221,6 +221,13 @@ end
             @test convert_precision(Float32, p) isa law
         end
     end
+    # a negative cohesion is accepted where no law softens it
+    for law in (DruckerPrager, DruckerPrager_regularised)
+        softening_C = LinearSoftening(-5.0Pa, -1.0Pa, 0.0, 1.0)
+        @test_throws "a cohesion C ≥ 0 at every accumulated strain" law(; C = -10.0Pa, softening_C)
+        @test_throws "a cohesion C ≥ 0 at every accumulated strain" law(; C = -10.0Pa, softening_C = DecaySoftening())
+        @test law(; C = -10.0Pa) isa law
+    end
     # an infinite cohesion is a law that does not yield
     @test DruckerPrager(; C = Inf * Pa, softening_C = DecaySoftening()) isa DruckerPrager
 end

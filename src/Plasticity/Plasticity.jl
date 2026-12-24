@@ -45,14 +45,15 @@ function check_precomputed(p, name, expected, angle)
     return nothing
 end
 
-# A NaN cohesion compares as never yielding. An infinite one is a law that does not yield. The stored value is
-# otherwise free, and softening must not lower it below zero.
+# A NaN cohesion compares as never yielding. An infinite one is a law that does not yield. The stored value may be
+# negative, but the softening laws of GeoParams must not give a cohesion below zero.
 function check_cohesion(p)
     C = NumValue(p.C)
     isnan(C) && throw_parameter(p, :C, "a cohesion C that is a number")
     isinf(C) && return nothing
+    p.softening_C isa Union{LinearSoftening, NonLinearSoftening, DecaySoftening} || return nothing
     Cmin, Cmax = softened_range(p.softening_C, C)
-    Cmin ≥ min(C, zero(C)) ||
+    Cmin ≥ zero(C) ||
         throw(ArgumentError("$(nameof(typeof(p))) requires a cohesion C ≥ 0 at every accumulated strain; softening_C gives C between $Cmin and $Cmax"))
     return nothing
 end

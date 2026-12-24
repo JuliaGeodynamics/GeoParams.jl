@@ -133,8 +133,9 @@ function check_cohesion(p)
     C = NumValue(p.C)
     isnan(C) && throw_parameter(p, :C, "a cohesion C that is a number")
     isinf(C) && return nothing
+    p.softening_C isa Union{LinearSoftening, NonLinearSoftening, DecaySoftening} || return nothing
     Cmin, Cmax = softened_range(p.softening_C, C)
-    Cmin ≥ min(C, zero(C)) ||
+    Cmin ≥ zero(C) ||
         throw(ArgumentError("$(nameof(typeof(p))) requires a cohesion C ≥ 0 at every accumulated strain; softening_C gives C between $Cmin and $Cmax"))
     return nothing
 end
