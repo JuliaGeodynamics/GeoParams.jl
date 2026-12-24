@@ -7,6 +7,7 @@ module Conductivity
 
 using Parameters, LaTeXStrings, Unitful
 using ..Units
+using ..Units: _with_eltype
 using ..Density: AbstractDensity, ConstantDensity, HalbachChatterjee_Density, check_positive, compute_density
 using ..HeatCapacity: AbstractHeatCapacity, T_HeatCapacity_Moitra, T_HeatCapacity_Moitra_smoothed, compute_heatcapacity
 using GeoParams: AbstractMaterialParam, AbstractMaterialParamsStruct, @extractors, add_extractor_functions
@@ -312,6 +313,9 @@ where ``k`` is the conductivity [``W/K/m``], and ``a_k,b_k,c_k,d_k`` are paramet
 - ``b_k`` = 474Watt/m
 - ``c_k`` = 77K
 - ``d_k`` = 0/MPa
+
+The array call `compute_conductivity(s, P, T)` takes arrays `P` and `T` of the same size and returns an array of that
+size.
 """
 @with_kw_noshow struct TP_Conductivity{T, N, U1, U2, U3, U4} <: AbstractConductivity{T}
     Name::NTuple{N, Char} = ""            # The name is encoded as a NTuple{Char} to make it isbits
@@ -437,15 +441,14 @@ function (s::TP_Conductivity)(
     Tc = precision_of(T)
     @unpack_like zero(eltype(T)) Tc a, b, c, d = s   # an array of Quantities is not itself a Quantity
 
-    d_is_zero = ustrip(d) == 0
-    if !d_is_zero && size(T) != size(P)
-        error("Size of P and T arrays should be the same")
-    end
+    size(T) == size(P) || error("Size of P and T arrays should be the same; got size(P) = $(size(P)), size(T) = $(size(T))")
 
-    # `map` lets the output element type follow the computation (unitless or Quantity).
-    return map(eachindex(T)) do i
-        base = a + b / (T[i] + c)
-        d_is_zero ? base : base * (1 + d * P[i])
+    d_is_zero = ustrip(d) == 0
+    # `map` keeps the shape of `T` and lets the output element type follow the computation
+    # (unitless or Quantity).
+    return map(P, T) do Pi, Ti
+        base = a + b / (Ti + c)
+        d_is_zero ? base : base * (1 + d * Pi)
     end
 end
 
@@ -610,6 +613,13 @@ are ``T^*``, ``\\rho^*`` and ``\\lambda^*``; they are not material parameters, a
     end
 end
 IAPWS_H2O_Conductivity(args...) = promote_construct(IAPWS_H2O_Conductivity, args...)
+# The coefficients take the float type of the reference quantities.
+function IAPWS_H2O_Conductivity(ρ::AbstractDensity, Tref, ρref, kref, L0, L1)
+    refs = map(x -> convert(GeoUnit, x), (Tref, ρref, kref))
+    T = promote_type(map(x -> typeof(NumValue(x)), refs)...)
+    refs = map(x -> _with_eltype(T, x), refs)
+    return IAPWS_H2O_Conductivity(ρ, refs..., convert(NTuple{5, T}, L0), convert(NTuple{5, NTuple{6, T}}, L1))
+end
 
 function param_info(s::IAPWS_H2O_Conductivity)
     return MaterialParamsInfo(; Equation = L"\lambda = \lambda^* \bar\lambda_0(\bar T) \bar\lambda_1(\bar T, \bar\rho)")

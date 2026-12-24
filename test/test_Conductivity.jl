@@ -37,6 +37,34 @@ end
     @test param_info(TP_Conductivity(; Name = "Custom")) isa MaterialParamsInfo
 end
 
+@testset "TP_Conductivity: array calls keep the shape of T" begin
+    P, T = [0.0 100.0 200.0; 300.0 400.0 500.0], [300.0 500.0 700.0; 900.0 1100.0 1300.0]
+    for law in (TP_Conductivity(), Set_TP_Conductivity("Mantle"))   # without and with pressure dependence
+        k = @inferred compute_conductivity(law, P, T)
+        @test size(k) == size(T)
+        @test all(k[i] ≈ compute_conductivity(law, (; P = P[i], T = T[i])) for i in eachindex(P, T))
+        @test ustrip.(Watt / m / K, compute_conductivity(law, P * MPa, T * K)) ≈ k
+        # equal lengths, broadcastable shapes and different lengths
+        for P_bad in (vec(P), P', P[1:1, :], P[1:1, 1:1], P[:, 1:2])
+            @test_throws "Size of P and T arrays should be the same" compute_conductivity(law, P_bad, T)
+        end
+    end
+end
+
+@testset "IAPWS_H2O_Conductivity converts its coefficients" begin
+    ρ = ConstantDensity(; ρ = 100.0kg / m^3)
+    args = (; P = 1.0e8, T = 900.0)
+    L0, L1 = (3, 1, 2, 1, 1), ntuple(i -> ntuple(j -> i - j, 6), 5)
+    law = IAPWS_H2O_Conductivity(; ρ, L0 = Float64.(L0), L1 = map(L -> Float64.(L), L1))
+    @test IAPWS_H2O_Conductivity(; ρ, L0, L1) === law
+    @test IAPWS_H2O_Conductivity(; ρ, L0 = Float32.(L0), L1) === law
+    @test IAPWS_H2O_Conductivity(; ρ, L0 = (3, 1.0, 2.0f0, 1, 1), L1) === law
+    law32 = IAPWS_H2O_Conductivity(; ρ, Tref = 647.096f0K, ρref = 322.0f0kg / m^3, kref = 1.0f-3Watt / m / K, L0, L1)
+    @test law32.L0 isa NTuple{5, Float32}
+    @test compute_conductivity(law32, args) ≈ compute_conductivity(law, args) rtol = 1.0e-5
+    @test_throws Exception IAPWS_H2O_Conductivity(; L0 = (1, 2, 3))
+end
+
 @testset "Conductivity constructors" begin
     law = T_Conductivity_Whittington_parameterised(1, 2.0f0, 3.0, 4, 5)
     @test compute_conductivity(law, (; T = 6.0)) == 10.0

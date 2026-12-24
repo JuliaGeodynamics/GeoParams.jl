@@ -174,15 +174,14 @@ function (s::TP_Conductivity)(
     Tc = precision_of(T)
     @unpack_like zero(eltype(T)) Tc a, b, c, d = s   # an array of Quantities is not itself a Quantity
 
-    d_is_zero = ustrip(d) == 0
-    if !d_is_zero && size(T) != size(P)
-        error("Size of P and T arrays should be the same")
-    end
+    size(T) == size(P) || error("Size of P and T arrays should be the same; got size(P) = $(size(P)), size(T) = $(size(T))")
 
-    # `map` lets the output element type follow the computation (unitless or Quantity).
-    return map(eachindex(T)) do i
-        base = a + b / (T[i] + c)
-        d_is_zero ? base : base * (1 + d * P[i])
+    d_is_zero = ustrip(d) == 0
+    # `map` keeps the shape of `T` and lets the output element type follow the computation
+    # (unitless or Quantity).
+    return map(P, T) do Pi, Ti
+        base = a + b / (Ti + c)
+        d_is_zero ? base : base * (1 + d * Pi)
     end
 end
 
@@ -258,6 +257,14 @@ end
         check_positive(p, :Tref, :ρref, :kref)
         return p
     end
+end
+
+### src/Energy/Conductivity.jl => iapws
+function IAPWS_H2O_Conductivity(ρ::AbstractDensity, Tref, ρref, kref, L0, L1)
+    refs = map(x -> convert(GeoUnit, x), (Tref, ρref, kref))
+    T = promote_type(map(x -> typeof(NumValue(x)), refs)...)
+    refs = map(x -> _with_eltype(T, x), refs)
+    return IAPWS_H2O_Conductivity(ρ, refs..., convert(NTuple{5, T}, L0), convert(NTuple{5, NTuple{6, T}}, L1))
 end
 
 ### src/Energy/Conductivity.jl => iapws, iapwsDefault, evalpoly5, evalpoly6
